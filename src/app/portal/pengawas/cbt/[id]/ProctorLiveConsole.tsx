@@ -35,6 +35,7 @@ import {
 import { 
   toggleExamSession, 
   rotateExamToken,
+  extendExamRoomSessionAction,
   proctorResetStudentLoginAction,
   proctorAddExtraTimeAction,
   proctorToggleBlockAction,
@@ -185,6 +186,11 @@ export default function ProctorLiveConsole({
     minutes: number;
   } | null>(null);
 
+  // ⏱️ Modal Tambah Waktu & Token Baru (Ruangan / Siswa Aktif)
+  const [isExtendTimeModalOpen, setIsExtendTimeModalOpen] = useState(false);
+  const [selectedAddMinutes, setSelectedAddMinutes] = useState(30);
+  const [isSubmittingExtend, setIsSubmittingExtend] = useState(false);
+
   // Print Modals
   const [isPrintAttendanceModalOpen, setIsPrintAttendanceModalOpen] = useState(false);
   const [isPrintBapModalOpen, setIsPrintBapModalOpen] = useState(false);
@@ -243,6 +249,25 @@ export default function ProctorLiveConsole({
       alert(res.error || 'Gagal merotasi token.');
     }
     setIsRotatingToken(false);
+  };
+
+  // ⏱️ Perpanjang Waktu Ujian Ruangan & Rilis Token Baru Otomatis
+  const handleConfirmExtendSession = async () => {
+    setIsSubmittingExtend(true);
+    const res = await extendExamRoomSessionAction(exam.id, selectedAddMinutes);
+    if (res.success) {
+      if (res.displayToken) {
+        setExamToken(res.displayToken);
+        setTokenTimer(600);
+      }
+      setExamStatus('ACTIVE');
+      showToast(res.message || `Waktu pengerjaan diperpanjang +${selectedAddMinutes} menit. Token baru dirilis!`);
+      setIsExtendTimeModalOpen(false);
+      refreshAttemptsLive();
+    } else {
+      alert(res.error || 'Gagal memperpanjang waktu ujian.');
+    }
+    setIsSubmittingExtend(false);
   };
 
   // Copy token to clipboard
@@ -791,6 +816,15 @@ export default function ProctorLiveConsole({
                   </button>
 
                   <button
+                    onClick={() => setIsExtendTimeModalOpen(true)}
+                    className="px-3.5 py-2 rounded-xl bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 font-bold text-xs flex items-center gap-1.5 border border-amber-500/30 transition cursor-pointer shadow-sm"
+                    title="Perpanjang batas akhir waktu pengerjaan & rilis token baru otomatis"
+                  >
+                    <Clock size={13} className="text-amber-400" />
+                    <span>⏱️ Tambah Waktu & Token Baru</span>
+                  </button>
+
+                  <button
                     onClick={() => handleToggleSession(false)}
                     disabled={togglingSession}
                     className="px-3 py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 font-bold text-xs flex items-center gap-1.5 border border-rose-500/30 transition cursor-pointer"
@@ -800,14 +834,25 @@ export default function ProctorLiveConsole({
                   </button>
                 </>
               ) : (
-                <button
-                  onClick={() => handleToggleSession(true)}
-                  disabled={togglingSession}
-                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-2 shadow-lg shadow-emerald-600/30 transition cursor-pointer animate-pulse"
-                >
-                  <Play size={15} />
-                  <span>{scheduleState.state === 'ENDED' ? 'Buka Sesi Susulan & Rilis Token' : 'Mulai & Rilis Sesi Ujian'}</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handleToggleSession(true)}
+                    disabled={togglingSession}
+                    className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-2 shadow-lg shadow-emerald-600/30 transition cursor-pointer animate-pulse"
+                  >
+                    <Play size={15} />
+                    <span>{scheduleState.state === 'ENDED' ? 'Buka Sesi Susulan & Rilis Token' : 'Mulai & Rilis Sesi Ujian'}</span>
+                  </button>
+
+                  <button
+                    onClick={() => setIsExtendTimeModalOpen(true)}
+                    className="px-4 py-2.5 rounded-xl bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 font-bold text-xs flex items-center gap-1.5 border border-amber-500/30 transition cursor-pointer shadow-sm"
+                    title="Aktifkan kembali ujian dengan penambahan waktu & token baru"
+                  >
+                    <Clock size={14} className="text-amber-400" />
+                    <span>⏱️ Tambah Waktu & Token Baru</span>
+                  </button>
+                </div>
               )}
             </div>
           </div>
@@ -1905,6 +1950,111 @@ export default function ProctorLiveConsole({
               </div>
             </div>
       </CbtPrintModalWrapper>
+
+      {/* ⏱️ MODAL TAMBAH WAKTU & TOKEN BARU RUANGAN */}
+      {isExtendTimeModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-lg w-full p-6 shadow-2xl relative space-y-5">
+            <div className="flex items-start gap-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-amber-950/60 border border-amber-800 text-amber-400 flex items-center justify-center shrink-0">
+                <Clock size={24} />
+              </div>
+              <div className="flex-1 min-w-0">
+                <h3 className="font-bold text-lg text-white">
+                  Tambah Waktu & Rilis Token Baru
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Perpanjang durasi ujian ruangan & generate token baru otomatis
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsExtendTimeModalOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3 text-xs">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+                <span className="text-slate-400">Paket Ujian:</span>
+                <span className="font-bold text-white truncate max-w-[240px]">{exam.title}</span>
+              </div>
+              <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+                <span className="text-slate-400">Mata Pelajaran:</span>
+                <span className="font-semibold text-slate-200">{exam.subject}</span>
+              </div>
+              <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+                <span className="text-slate-400">Jadwal Selesai Saat Ini:</span>
+                <span className="font-mono font-bold text-slate-200">
+                  {exam.endTime ? new Date(exam.endTime).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '-'}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-slate-300 block">
+                Pilih Durasi Tambahan Waktu:
+              </label>
+              <div className="grid grid-cols-4 gap-2">
+                {[15, 30, 45, 60].map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    onClick={() => setSelectedAddMinutes(mins)}
+                    className={`py-2.5 rounded-xl font-bold text-xs border transition-all cursor-pointer ${
+                      selectedAddMinutes === mins
+                        ? 'bg-amber-600 text-white border-amber-500 shadow-md shadow-amber-600/30'
+                        : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:bg-slate-700'
+                    }`}
+                  >
+                    +{mins} Menit
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-amber-950/30 border border-amber-800/40 text-[11px] text-amber-200 space-y-1.5">
+              <div className="font-bold flex items-center gap-1.5 text-amber-300">
+                <Key size={13} /> Token Baru Otomatis Diterbitkan
+              </div>
+              <p className="text-slate-300 leading-relaxed">
+                Saat waktu diperpanjang, sistem akan <strong>otomatis me-refresh token baru 6 digit</strong>, mengaktifkan kembali sesi pengerjaan, dan menambahkan waktu dispensasi siswa yang masih aktif di ruangan ini.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsExtendTimeModalOpen(false)}
+                disabled={isSubmittingExtend}
+                className="px-4 py-2.5 rounded-xl border border-slate-700 text-slate-300 font-bold text-xs hover:bg-slate-800 transition cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmExtendSession}
+                disabled={isSubmittingExtend}
+                className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 active:scale-95 text-white font-bold text-xs transition-all shadow-md shadow-amber-600/30 flex items-center gap-2 cursor-pointer"
+              >
+                {isSubmittingExtend ? (
+                  <>
+                    <RefreshCw size={14} className="animate-spin" />
+                    <span>Memproses...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={14} />
+                    <span>Perpanjang +{selectedAddMinutes} Menit & Rilis Token</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ⚠️ MODAL PERINGATAN / NOTIFIKASI KETIDAKSESUAIAN JADWAL RILIS TOKEN */}
       {scheduleNoticeModal && (

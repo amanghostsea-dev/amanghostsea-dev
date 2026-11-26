@@ -119,10 +119,12 @@ export default function CbtProctorPlottingView({
     ? exams
     : exams.filter(e => {
         const u = currentUser?.name?.toLowerCase().trim() || '';
+        const a = e.authorName?.toLowerCase().trim() || '';
         const p1 = e.proctorName?.toLowerCase().trim() || '';
         const p2 = e.proctor2Name?.toLowerCase().trim() || '';
         return (p1 && (p1 === u || p1.includes(u) || u.includes(p1))) ||
-               (p2 && (p2 === u || p2.includes(u) || u.includes(p2)));
+               (p2 && (p2 === u || p2.includes(u) || u.includes(p2))) ||
+               (a && (a === u || a.includes(u) || u.includes(a)));
       });
   const totalExams = visibleProctorExams.length;
   const assignedCount = visibleProctorExams.filter(e => Boolean(e.proctorName)).length;
@@ -131,13 +133,15 @@ export default function CbtProctorPlottingView({
   // Filtered rows
   const filteredExams = useMemo(() => {
     return exams.filter(e => {
-      // Guru / Pengawas hanya melihat ujian di mana namanya di-plotting sebagai pengawas oleh Admin
+      // Guru / Pengawas hanya melihat ujian di mana namanya di-plotting sebagai pengawas oleh Admin atau ujian buatannya
       if (!isSuperAdmin) {
         const u = currentUser?.name?.toLowerCase().trim() || '';
+        const a = e.authorName?.toLowerCase().trim() || '';
         const p1 = e.proctorName?.toLowerCase().trim() || '';
         const p2 = e.proctor2Name?.toLowerCase().trim() || '';
         const isMyProctoring = (p1 && (p1 === u || p1.includes(u) || u.includes(p1))) ||
-                               (p2 && (p2 === u || p2.includes(u) || u.includes(p2)));
+                               (p2 && (p2 === u || p2.includes(u) || u.includes(p2))) ||
+                               (a && (a === u || a.includes(u) || u.includes(a)));
         if (!isMyProctoring) return false;
       }
 
@@ -256,30 +260,147 @@ export default function CbtProctorPlottingView({
     }
   };
 
-  // Strict access guard: only Admin Utama / Super Admin can plot proctors!
+  // Khusus Guru Pengawas (Bukan Admin): Tampilkan daftar jadwal & ruang ujian pengawasan secara langsung!
   if (!isSuperAdmin) {
     return (
-      <div className="p-8 text-center rounded-3xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 space-y-4 font-sans">
-        <div className="w-16 h-16 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto text-2xl font-black">
-          🔒
+      <div className="space-y-4 animate-fade-in font-sans">
+        {/* Header Banner Guru Pengawas */}
+        <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white shadow-md border border-blue-500/20 relative overflow-hidden">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-blue-200 text-xs font-semibold backdrop-blur-xs">
+                <ShieldCheck size={13} className="text-blue-300" />
+                <span>Portal Tugas Pengawas CBT • SMK Terpadu</span>
+              </div>
+              <h2 className="text-xl sm:text-2xl font-black text-white">
+                Jadwal &amp; Ruang Tugas Pengawasan Saya
+              </h2>
+              <p className="text-xs text-blue-200/90 leading-relaxed max-w-xl">
+                Halo <strong>{currentUser?.name}</strong>, berikut adalah daftar sesi ujian CBT di mana Anda ditugaskan sebagai pengawas ruangan atau ujian mapel yang Anda ampu.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/portal/pengawas/cbt"
+                className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-2 shadow-md transition shrink-0"
+              >
+                <ShieldCheck size={16} />
+                <span>Buka Portal Pengawas Live</span>
+                <ExternalLink size={13} />
+              </Link>
+            </div>
+          </div>
         </div>
-        <div className="space-y-1">
-          <h3 className="text-lg font-black text-slate-900 dark:text-white">
-            Wewenang Khusus Admin Utama
-          </h3>
-          <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
-            Fitur Plotting Pengawas Ruangan hanya dapat dikelola langsung oleh Admin Utama / Super Admin demi ketertiban jadwal ujian. Guru dan pengawas tidak dapat memilih atau mengubah jadwal sendiri.
-          </p>
+
+        {/* Search bar */}
+        <div className="flex items-center gap-3 p-3 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+          <div className="relative flex-1">
+            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari mata pelajaran, judul ujian, ruangan, atau kelas..."
+              className="w-full pl-9 pr-4 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+          <span className="text-xs text-slate-500 font-bold px-2 shrink-0">
+            {filteredExams.length} Paket Ditugaskan
+          </span>
         </div>
-        <div className="pt-2">
-          <Link
-            href="/portal/pengawas/cbt"
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-md shadow-blue-500/20"
-          >
-            <ShieldCheck size={16} />
-            <span>Lihat Jadwal Tugas Pengawasan Saya</span>
-          </Link>
-        </div>
+
+        {/* Exams Grid */}
+        {filteredExams.length === 0 ? (
+          <div className="p-10 text-center rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3 shadow-2xs">
+            <div className="w-14 h-14 rounded-full bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto text-2xl font-bold">
+              <Calendar size={28} />
+            </div>
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              {visibleProctorExams.length === 0
+                ? 'Belum Ada Jadwal Pengawasan yang Di-Plotting'
+                : 'Tidak Ditemukan Ujian yang Cocok'}
+            </h3>
+            <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+              {visibleProctorExams.length === 0
+                ? `Akun Anda (${currentUser?.name}) belum tercatat sebagai pengawas pada jadwal ujian CBT aktif saat ini. Plotting ruangan dan pengawas diatur oleh Admin Utama/Kurikulum.`
+                : 'Coba ubah kata kunci pencarian Anda untuk menemukan jadwal ujian.'}
+            </p>
+            <div className="pt-2">
+              <Link
+                href="/portal/pengawas/cbt"
+                className="inline-flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-bold transition"
+              >
+                <ShieldCheck size={14} />
+                <span>Lihat Semua Jadwal di Portal Pengawas</span>
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filteredExams.map((exam) => {
+              const isLive = exam.status === 'ACTIVE';
+              const sched = formatExamScheduleRange(exam.startTime, exam.endTime);
+              return (
+                <div
+                  key={exam.id}
+                  className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between space-y-3.5"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 flex items-center gap-1">
+                        <MapPin size={11} className="text-blue-500" />
+                        <span>{exam.roomName || 'Ruang 1'}</span>
+                      </span>
+                      {isLive ? (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300 animate-pulse">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                          <span>SEDANG UJIAN</span>
+                        </span>
+                      ) : exam.status === 'ARCHIVED' ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-500">
+                          SELESAI
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300">
+                          SIAP / AKTIF
+                        </span>
+                      )}
+                    </div>
+
+                    <div>
+                      <h4 className="font-bold text-sm text-slate-900 dark:text-white line-clamp-1">
+                        {exam.title}
+                      </h4>
+                      <p className="text-xs text-slate-500 line-clamp-1">
+                        {exam.subject} • Kelas {exam.classTarget}
+                      </p>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs space-y-1 border border-slate-100 dark:border-slate-800">
+                      <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300 text-[11px] font-medium">
+                        <Clock size={12} className="text-blue-500 shrink-0" />
+                        <span>{sched}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
+                        <span>Pengawas: <strong className="text-slate-700 dark:text-slate-300">{exam.proctorName || exam.authorName || '-'}</strong></span>
+                        <span>{exam._count?.attempts || 0} Siswa</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <Link
+                    href={`/portal/pengawas/cbt/${exam.id}`}
+                    className="w-full py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition"
+                  >
+                    <ShieldCheck size={14} />
+                    <span>Masuk Ruang Pengawas (Live)</span>
+                    <ExternalLink size={12} />
+                  </Link>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     );
   }

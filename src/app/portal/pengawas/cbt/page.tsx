@@ -56,10 +56,16 @@ export default async function ProctorSchedulePage() {
     }
     if (currentUser.name && currentUser.name !== 'Guru Pengawas') {
       proctorConditions.push({ proctorName: { equals: currentUser.name, mode: 'insensitive' } });
+      proctorConditions.push({ proctorName: { contains: currentUser.name, mode: 'insensitive' } });
       proctorConditions.push({ proctor2Name: { equals: currentUser.name, mode: 'insensitive' } });
+      proctorConditions.push({ proctor2Name: { contains: currentUser.name, mode: 'insensitive' } });
+      // Juga tampilkan ujian yang diampu / dibuat oleh guru ybs
+      proctorConditions.push({ authorName: { equals: currentUser.name, mode: 'insensitive' } });
+      proctorConditions.push({ authorName: { contains: currentUser.name, mode: 'insensitive' } });
     }
     if (currentUser.username && currentUser.username !== 'pengawas') {
       proctorConditions.push({ proctorName: { contains: currentUser.username, mode: 'insensitive' } });
+      proctorConditions.push({ authorName: { contains: currentUser.username, mode: 'insensitive' } });
     }
 
     // Only matches if teacher was specifically plotted by Admin Utama

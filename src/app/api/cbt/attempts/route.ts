@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { rotateExamToken } from '@/app/admin/cbt/actions';
+import { isExamTokenActive } from '@/lib/cbt-schedule';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,11 +25,45 @@ export async function GET(req: Request) {
         status: true,
         token: true,
         updatedAt: true,
+        startTime: true,
+        endTime: true,
+        duration: true,
       },
     });
 
     if (!exam) {
       return NextResponse.json({ error: 'Exam not found' }, { status: 404 });
+    }
+
+    const now = new Date();
+    const nowMs = now.getTime();
+    const startMs = exam.startTime ? new Date(exam.startTime).getTime() : null;
+    const endMs = exam.endTime ? new Date(exam.endTime).getTime() : null;
+    const updatedMs = exam.updatedAt ? new Date(exam.updatedAt).getTime() : null;
+
+    // 🔄 A. Otomatis Aktifkan Sesi jika sudah masuk jadwal (start <= now <= end) dan status masih PUBLISHED
+    if (exam.status === 'PUBLISHED' && startMs && nowMs >= startMs && (!endMs || nowMs <= endMs)) {
+      await prisma.exam.update({
+        where: { id: exam.id },
+        data: { status: 'ACTIVE', updatedAt: now },
+      });
+      exam.status = 'ACTIVE';
+      exam.updatedAt = now;
+    }
+
+    // 🔄 B. Otomatis Tutup Sesi jika sudah melewati jam selesai (now > end) dan status masih ACTIVE
+    // Kecuali jika ada sesi susulan aktif (diaktifkan pengawas setelah endTime dalam durasi + 15 menit)
+    if (exam.status === 'ACTIVE' && endMs && nowMs > endMs) {
+      const susulanWindowMs = ((exam.duration || 60) + 15) * 60 * 1000;
+      const isSusulanActive = updatedMs && updatedMs >= endMs && nowMs <= updatedMs + susulanWindowMs;
+      if (!isSusulanActive) {
+        await prisma.exam.update({
+          where: { id: exam.id },
+          data: { status: 'PUBLISHED', updatedAt: now },
+        });
+        exam.status = 'PUBLISHED';
+        exam.updatedAt = now;
+      }
     }
 
     // 2. 🔄 Dynamic 10-Minute Rolling Token Auto-Reset (600 detik)
@@ -44,6 +79,7 @@ export async function GET(req: Request) {
     }
 
     const remainingSeconds = Math.max(0, 600 - (elapsedSeconds % 600));
+    const tokenStatus = isExamTokenActive(exam, now);
 
     // 3. Ambil data attempts siswa di ruangan (mendukung multi-exam untuk sesi paralel agama)
     const attempts = await prisma.examAttempt.findMany({
@@ -75,7 +111,12 @@ export async function GET(req: Request) {
         id: exam.id,
         status: exam.status,
         token: exam.token,
-        displayToken: exam.token ? exam.token.split('|')[0].trim() : '',
+        displayToken: tokenStatus.isActive
+          ? (exam.token ? exam.token.split('|')[0].trim() : '')
+          : tokenStatus.displayToken,
+        isActive: tokenStatus.isActive,
+        isExpired: tokenStatus.isExpired,
+        isSusulan: tokenStatus.isSusulan,
         updatedAt: exam.updatedAt,
         remainingSeconds,
       },

@@ -789,9 +789,10 @@ export default function CbtDashboard({
     }, 2000);
   };
 
-  // Reactively sync active tab with URL search parameter
+  // Reactively sync active tab with URL search parameter on initial mount or popstate
   useEffect(() => {
     const tabParam = searchParams?.get('tab');
+    if (!tabParam) return;
     if (tabParam === 'jadwal') {
       setActiveMainTab('schedule');
     } else if (tabParam === 'laporan' || tabParam === 'reports') {
@@ -804,7 +805,7 @@ export default function CbtDashboard({
       setActiveMainTab('logins');
     } else if (tabParam === 'backup' || tabParam === 'cadangan') {
       setActiveMainTab('backup');
-    } else if (tabParam === 'ujian' || !tabParam) {
+    } else if (tabParam === 'ujian' || tabParam === 'exams') {
       setActiveMainTab('exams');
     }
   }, [searchParams]);
@@ -2203,7 +2204,7 @@ export default function CbtDashboard({
               }`}
             >
               <ShieldCheck size={16} className={`shrink-0 group-hover:scale-115 transition-transform duration-200 ${activeMainTab === 'proctors' ? 'text-white' : 'text-blue-500'}`} />
-              <span className="truncate">Plotting Pengawas</span>
+              <span className="truncate">{isSuperAdmin ? 'Plotting Pengawas' : 'Tugas Pengawas'}</span>
               {unassignedProctorsCount > 0 && isSuperAdmin && (
                 <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-white animate-pulse shrink-0">
                   {unassignedProctorsCount} Belum Di-plot

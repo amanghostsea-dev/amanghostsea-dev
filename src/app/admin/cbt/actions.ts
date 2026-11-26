@@ -116,7 +116,12 @@ export async function rotateExamToken(id: string, customToken?: string) {
   }
 }
 
-export async function toggleExamSession(id: string, openSession: boolean, customToken?: string) {
+export async function toggleExamSession(
+  id: string,
+  openSession: boolean,
+  customToken?: string,
+  extensionMinutes?: number
+) {
   try {
     const current = await prisma.exam.findUnique({
       where: { id },
@@ -131,6 +136,7 @@ export async function toggleExamSession(id: string, openSession: boolean, custom
         subject: true,
         title: true,
         sharedSessionId: true,
+        duration: true,
       },
     });
 
@@ -138,18 +144,46 @@ export async function toggleExamSession(id: string, openSession: boolean, custom
       return { error: 'Ujian tidak ditemukan.' };
     }
 
+    const now = new Date();
+    const isPostSchedule = Boolean(
+      current.endTime && now.getTime() > new Date(current.endTime).getTime()
+    );
+
+    // 🔑 JIKA DIAKTIFKAN KEMBALI SETELAH JAM SELESAI / REAKTIVASI / ADA PENAMBAHAN WAKTU:
+    // Wajib generate TOKEN BARU agar siswa memerlukan token baru sesuai instruksi!
     let token = customToken?.trim().toUpperCase();
-    if (openSession && !token) {
-      const currentPrimary = current?.token ? current.token.split('|')[0].trim() : '';
-      token = currentPrimary || generateRandomCbtToken();
+    if (openSession) {
+      if (isPostSchedule || (extensionMinutes && extensionMinutes > 0)) {
+        // Hasilkan token acak baru
+        token = generateRandomCbtToken();
+      } else if (!token) {
+        const currentPrimary = current?.token ? current.token.split('|')[0].trim() : '';
+        token = currentPrimary || generateRandomCbtToken();
+      }
     }
+
+    // Jika diaktifkan kembali setelah endTime, perpanjang endTime otomatis
+    let newEndTime = current.endTime;
+    if (openSession && (isPostSchedule || (extensionMinutes && extensionMinutes > 0))) {
+      const addMins = extensionMinutes || 30;
+      const baseMs = (current.endTime && new Date(current.endTime).getTime() > now.getTime())
+        ? new Date(current.endTime).getTime()
+        : now.getTime();
+      newEndTime = new Date(baseMs + addMins * 60 * 1000);
+    }
+
+    const currentPrimary = current?.token ? current.token.split('|')[0].trim() : '';
+    const combinedToken = token
+      ? (currentPrimary && currentPrimary !== token ? `${token} | ${currentPrimary}` : token)
+      : current?.token;
 
     const updated = await prisma.exam.update({
       where: { id },
       data: {
         status: openSession ? 'ACTIVE' : 'PUBLISHED',
-        updatedAt: new Date(),
-        ...(token ? { token } : {}),
+        updatedAt: now,
+        ...(token ? { token: combinedToken } : {}),
+        ...(newEndTime !== current.endTime ? { endTime: newEndTime } : {}),
       },
     });
 
@@ -178,8 +212,9 @@ export async function toggleExamSession(id: string, openSession: boolean, custom
         },
         data: {
           status: openSession ? 'ACTIVE' : 'PUBLISHED',
-          updatedAt: new Date(),
-          ...(token ? { token } : {}),
+          updatedAt: now,
+          ...(token ? { token: combinedToken } : {}),
+          ...(newEndTime !== current.endTime ? { endTime: newEndTime } : {}),
         },
       });
     }
@@ -195,11 +230,130 @@ export async function toggleExamSession(id: string, openSession: boolean, custom
       success: true,
       data: {
         ...updated,
-        displayToken: updated.token ? updated.token.split('|')[0].trim() : '',
+        displayToken: token || (updated.token ? updated.token.split('|')[0].trim() : ''),
       }
     };
   } catch (error: any) {
     return { error: error.message };
+  }
+}
+
+/**
+ * ⏱️ Tambah Waktu Ujian Ruangan & Rilis Token Baru (Oleh Pengawas / Admin)
+ * Sesuai kebutuhan: memperpanjang waktu ujian sekaligus menghasilkan TOKEN BARU.
+ */
+export async function extendExamRoomSessionAction(
+  examId: string,
+  additionalMinutes: number = 15
+) {
+  try {
+    const current = await prisma.exam.findUnique({
+      where: { id: examId },
+      select: {
+        id: true,
+        title: true,
+        subject: true,
+        classTarget: true,
+        startTime: true,
+        endTime: true,
+        token: true,
+        roomName: true,
+        sharedSessionId: true,
+        duration: true,
+      },
+    });
+
+    if (!current) {
+      return { error: 'Paket ujian tidak ditemukan.' };
+    }
+
+    const now = new Date();
+    const currentEndMs = current.endTime ? new Date(current.endTime).getTime() : now.getTime();
+    const baseTimeMs = Math.max(now.getTime(), currentEndMs);
+    const newEndTime = new Date(baseTimeMs + additionalMinutes * 60 * 1000);
+
+    // 🔑 Generate TOKEN BARU acak 6-karakter
+    const newToken = generateRandomCbtToken();
+    const currentPrimary = current.token ? current.token.split('|')[0].trim() : '';
+    const combinedToken = currentPrimary ? `${newToken} | ${currentPrimary}` : newToken;
+
+    // 1. Update paket ujian utama
+    const updated = await prisma.exam.update({
+      where: { id: examId },
+      data: {
+        status: 'ACTIVE',
+        endTime: newEndTime,
+        token: combinedToken,
+        updatedAt: now,
+      },
+    });
+
+    // 2. Sinkronkan ke paket ujian paralel di ruangan yang sama
+    const partnerConditions: any[] = [];
+    if (current.startTime && current.endTime && current.roomName && current.roomName.trim() !== '') {
+      partnerConditions.push({
+        roomName: { equals: current.roomName.trim(), mode: 'insensitive' as const },
+        startTime: current.startTime,
+        endTime: current.endTime,
+      });
+    }
+    if ((current as any).sharedSessionId) {
+      partnerConditions.push({ sharedSessionId: (current as any).sharedSessionId });
+    }
+
+    if (partnerConditions.length > 0) {
+      await prisma.exam.updateMany({
+        where: {
+          id: { not: examId },
+          status: { not: 'ARCHIVED' },
+          OR: partnerConditions,
+        },
+        data: {
+          status: 'ACTIVE',
+          endTime: newEndTime,
+          token: combinedToken,
+          updatedAt: now,
+        },
+      });
+    }
+
+    // 3. Tambahkan waktu ekstra ke seluruh siswa yang sedang aktif mengerjakan di sesi ini
+    const examIdsToUpdate = [examId];
+    if (partnerConditions.length > 0) {
+      const partners = await prisma.exam.findMany({
+        where: { id: { not: examId }, status: { not: 'ARCHIVED' }, OR: partnerConditions },
+        select: { id: true },
+      });
+      partners.forEach((p) => examIdsToUpdate.push(p.id));
+    }
+
+    await prisma.examAttempt.updateMany({
+      where: {
+        examId: { in: examIdsToUpdate },
+        status: 'IN_PROGRESS',
+      },
+      data: {
+        extraTimeMinutes: { increment: additionalMinutes },
+      },
+    });
+
+    revalidatePath('/admin/cbt');
+    revalidatePath(`/admin/cbt/${examId}`);
+    revalidatePath('/portal/pengawas/cbt');
+    revalidatePath(`/portal/pengawas/cbt/${examId}`);
+    revalidatePath('/portal/siswa/cbt');
+    revalidatePath(`/portal/siswa/cbt/${examId}`);
+    revalidatePath('/ujian');
+
+    return {
+      success: true,
+      displayToken: newToken,
+      newEndTime: newEndTime.toISOString(),
+      additionalMinutes,
+      message: `Waktu ujian berhasil diperpanjang +${additionalMinutes} menit. TOKEN BARU DIRILIS: ${newToken}`,
+    };
+  } catch (error: any) {
+    return { error: error.message || 'Gagal memperpanjang waktu ujian.' };
   }
 }
 

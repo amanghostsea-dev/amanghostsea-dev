@@ -81,14 +81,35 @@ export default async function ProctorLiveConsolePage({
   }
 
   const isSuperAdmin = currentUser.role === 'Super Admin' || currentUser.role === 'Admin Utama';
+  const cleanCurrentName = (currentUser.name || '').toLowerCase().trim();
+  const cleanAuthorName = (exam.authorName || '').toLowerCase().trim();
+  const cleanP1Name = (exam.proctorName || '').toLowerCase().trim();
+  const cleanP2Name = (exam.proctor2Name || '').toLowerCase().trim();
+
+  const isAuthor = Boolean(
+    cleanCurrentName && cleanAuthorName && (
+      cleanAuthorName === cleanCurrentName ||
+      cleanAuthorName.includes(cleanCurrentName) ||
+      cleanCurrentName.includes(cleanAuthorName)
+    )
+  );
+
   const isAssignedProctor =
     Boolean(exam.proctorId && currentUser.id && exam.proctorId === currentUser.id) ||
     Boolean(exam.proctor2Id && currentUser.id && exam.proctor2Id === currentUser.id) ||
-    Boolean(exam.proctorName && currentUser.name && exam.proctorName.toLowerCase().trim() === currentUser.name.toLowerCase().trim()) ||
-    Boolean(exam.proctor2Name && currentUser.name && exam.proctor2Name.toLowerCase().trim() === currentUser.name.toLowerCase().trim());
+    Boolean(cleanCurrentName && cleanP1Name && (
+      cleanP1Name === cleanCurrentName ||
+      cleanP1Name.includes(cleanCurrentName) ||
+      cleanCurrentName.includes(cleanP1Name)
+    )) ||
+    Boolean(cleanCurrentName && cleanP2Name && (
+      cleanP2Name === cleanCurrentName ||
+      cleanP2Name.includes(cleanCurrentName) ||
+      cleanCurrentName.includes(cleanP2Name)
+    ));
 
-  // Strict check: Only Admin Utama or the specifically plotted proctor can access this room!
-  if (!isSuperAdmin && !isAssignedProctor) {
+  // Strict check: Only Admin Utama, the specifically plotted proctor, or the author can access this room!
+  if (!isSuperAdmin && !isAssignedProctor && !isAuthor) {
     return (
       <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6 font-sans">
         <div className="max-w-md w-full bg-slate-900 border border-rose-500/30 rounded-3xl p-8 text-center space-y-4 shadow-2xl">

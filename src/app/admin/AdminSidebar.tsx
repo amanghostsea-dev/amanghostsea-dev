@@ -26,7 +26,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
-  Sparkles
+  Sparkles,
+  ShieldCheck
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -109,6 +110,7 @@ export default function AdminSidebar({ logoUrl, userRole = 'Super Admin', userNa
     { name: 'Dashboard Utama', path: '/admin', icon: <Activity size={18} />, category: 'Akademik & CBT' },
     { name: 'Plotting & Mapel', path: '/admin/mapel', icon: <BookOpen size={18} />, category: 'Akademik & CBT' },
     { name: 'Ujian Online & Jadwal (CBT)', path: '/admin/cbt', icon: <MonitorPlay size={18} />, category: 'Akademik & CBT', badge: 'Smart CBT' },
+    { name: 'Ruang Pengawas CBT', path: '/portal/pengawas/cbt', icon: <ShieldCheck size={18} />, category: 'Akademik & CBT', badge: 'Live' },
     { name: 'Tugas Siswa', path: '/admin/tugas', icon: <FileText size={18} />, category: 'Akademik & CBT' },
 
     // 💼 PPDB & BKK
@@ -151,6 +153,7 @@ export default function AdminSidebar({ logoUrl, userRole = 'Super Admin', userNa
     { name: 'Jadwal & Dashboard', path: '/portal/guru', icon: <Calendar size={18} />, category: 'Pembelajaran & CBT' },
     { name: 'Mata Pelajaran & Jadwal', path: '/admin/mapel', icon: <BookOpen size={18} />, category: 'Pembelajaran & CBT' },
     { name: 'Smart CBT & Jadwal Ujian', path: '/admin/cbt', icon: <MonitorPlay size={18} />, category: 'Pembelajaran & CBT', badge: 'CBT' },
+    { name: 'Tugas Pengawas CBT', path: '/portal/pengawas/cbt', icon: <ShieldCheck size={18} />, category: 'Pembelajaran & CBT', badge: 'Live' },
     { name: 'Tugas Siswa', path: '/admin/tugas', icon: <FileText size={18} />, category: 'Pembelajaran & CBT' },
     { name: 'Penilaian Siswa', path: '/portal/guru/nilai', icon: <Award size={18} />, category: 'Kelas & Penilaian' },
     { name: 'Kelas & Siswa', path: '/portal/guru/kelas', icon: <Users size={18} />, category: 'Kelas & Penilaian' },

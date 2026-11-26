@@ -41,5 +41,9 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+# scratch / temp scripts
+/scratch/
+scratch/
+
 .meta-panel-trigger
 meta.bat

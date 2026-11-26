@@ -416,14 +416,20 @@ export function isExamTokenActive(
   }
 
   // 4. Dalam rentang jadwal resmi (Ongoing) ATAU Fleksibel
-  if (status === 'ACTIVE') {
+  // ⚡ OTOMATIS AKTIF: Jika sekarang sudah memasuki jam mulai (now >= start dan now <= end),
+  // sesi otomatis TERBUKA dan token aktif baik berstatus ACTIVE maupun PUBLISHED!
+  const isScheduledOngoing = Boolean(
+    start && !isNaN(start.getTime()) && nowMs >= start.getTime() && (!end || nowMs <= end.getTime())
+  );
+
+  if (status === 'ACTIVE' || (isScheduledOngoing && status === 'PUBLISHED')) {
     return {
       isActive: true,
       isExpired: false,
       isSusulan: false,
       displayToken: rawToken || 'SMK2026',
       rawToken,
-      statusLabel: 'TOKEN LIVE:',
+      statusLabel: isScheduledOngoing && status !== 'ACTIVE' ? 'TOKEN (JADWAL OTOMATIS):' : 'TOKEN LIVE:',
       badgeText: 'AKTIF (LIVE)',
       badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800 animate-pulse',
       canReactivate: false,
@@ -588,6 +594,9 @@ export function getExamScheduleState(
     }
   }
 
+  // ⚡ Otomatis Live jika waktu masuk jadwal (baik status ACTIVE maupun PUBLISHED)
+  const isAutoLive = currentExamStatus === 'ACTIVE' || currentExamStatus === 'PUBLISHED';
+
   return {
     state: 'ONGOING',
     label: 'Sedang Berlangsung',
@@ -595,8 +604,8 @@ export function getExamScheduleState(
     countdown: remainingCountdown,
     isAccessible: true,
     isOngoingToday: true,
-    isLive: teacherOpened,
-    isTokenActive: teacherOpened,
+    isLive: isAutoLive,
+    isTokenActive: isAutoLive,
     isOutsideSchedule: false,
   };
 }
