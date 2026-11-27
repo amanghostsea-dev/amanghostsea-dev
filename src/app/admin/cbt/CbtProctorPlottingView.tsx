@@ -69,11 +69,23 @@ interface CbtProctorPlottingViewProps {
   exams: ProctorExamItem[];
   teachers: TeacherUserItem[];
   currentUser?: {
+    id?: string;
+    username?: string;
     name: string;
     role: string;
   };
   kopSuratConfig?: KopSuratConfig;
   onExamsUpdated?: (updatedExam: ProctorExamItem) => void;
+}
+
+function cleanTeacherBaseName(name: string): string {
+  if (!name) return '';
+  return name
+    .toLowerCase()
+    .replace(/[’']/g, "'")
+    .replace(/(,\s*(s\.pd|s\.kom|s\.sos|s\.ap|s\.th|s\.pd\.i|s\.sos\.i|m\.pd|m\.kom|m\.m|m\.si)\.?[a-z]*)/gi, '')
+    .replace(/^(drs\.|dra\.|dr\.|h\.|hj\.)\s*/gi, '')
+    .trim();
 }
 
 export default function CbtProctorPlottingView({
@@ -83,7 +95,8 @@ export default function CbtProctorPlottingView({
   kopSuratConfig,
   onExamsUpdated,
 }: CbtProctorPlottingViewProps) {
-  const isSuperAdmin = currentUser?.role === 'Super Admin' || currentUser?.role === 'Admin Utama';
+  const adminRoles = ['Super Admin', 'Admin Utama', 'ADMIN', 'Admin'];
+  const isSuperAdmin = adminRoles.includes(currentUser?.role || '');
 
   // Filter & Search states
   const [searchQuery, setSearchQuery] = useState('');
@@ -118,13 +131,26 @@ export default function CbtProctorPlottingView({
   const visibleProctorExams = isSuperAdmin
     ? exams
     : exams.filter(e => {
-        const u = currentUser?.name?.toLowerCase().trim() || '';
-        const a = e.authorName?.toLowerCase().trim() || '';
-        const p1 = e.proctorName?.toLowerCase().trim() || '';
-        const p2 = e.proctor2Name?.toLowerCase().trim() || '';
-        return (p1 && (p1 === u || p1.includes(u) || u.includes(p1))) ||
-               (p2 && (p2 === u || p2.includes(u) || u.includes(p2))) ||
-               (a && (a === u || a.includes(u) || u.includes(a)));
+        const uId = currentUser?.id;
+        if (uId && (e.proctorId === uId || e.proctor2Id === uId)) return true;
+
+        const uRaw = (currentUser?.name || '').toLowerCase().trim();
+        const u = cleanTeacherBaseName(currentUser?.name || '');
+        const a = cleanTeacherBaseName(e.authorName || '');
+        const p1 = cleanTeacherBaseName(e.proctorName || '');
+        const p2 = cleanTeacherBaseName(e.proctor2Name || '');
+
+        const rawMatch = 
+          (e.proctorName && (e.proctorName.toLowerCase().includes(uRaw) || uRaw.includes(e.proctorName.toLowerCase()))) ||
+          (e.proctor2Name && (e.proctor2Name.toLowerCase().includes(uRaw) || uRaw.includes(e.proctor2Name.toLowerCase()))) ||
+          (e.authorName && (e.authorName.toLowerCase().includes(uRaw) || uRaw.includes(e.authorName.toLowerCase())));
+
+        const baseMatch = 
+          (p1 && (p1 === u || p1.includes(u) || u.includes(p1))) ||
+          (p2 && (p2 === u || p2.includes(u) || u.includes(p2))) ||
+          (a && (a === u || a.includes(u) || u.includes(a)));
+
+        return rawMatch || baseMatch;
       });
   const totalExams = visibleProctorExams.length;
   const assignedCount = visibleProctorExams.filter(e => Boolean(e.proctorName)).length;
@@ -135,14 +161,26 @@ export default function CbtProctorPlottingView({
     return exams.filter(e => {
       // Guru / Pengawas hanya melihat ujian di mana namanya di-plotting sebagai pengawas oleh Admin atau ujian buatannya
       if (!isSuperAdmin) {
-        const u = currentUser?.name?.toLowerCase().trim() || '';
-        const a = e.authorName?.toLowerCase().trim() || '';
-        const p1 = e.proctorName?.toLowerCase().trim() || '';
-        const p2 = e.proctor2Name?.toLowerCase().trim() || '';
-        const isMyProctoring = (p1 && (p1 === u || p1.includes(u) || u.includes(p1))) ||
-                               (p2 && (p2 === u || p2.includes(u) || u.includes(p2))) ||
-                               (a && (a === u || a.includes(u) || u.includes(a)));
-        if (!isMyProctoring) return false;
+        const uId = currentUser?.id;
+        const isMatchedById = Boolean(uId && (e.proctorId === uId || e.proctor2Id === uId));
+
+        const uRaw = (currentUser?.name || '').toLowerCase().trim();
+        const u = cleanTeacherBaseName(currentUser?.name || '');
+        const a = cleanTeacherBaseName(e.authorName || '');
+        const p1 = cleanTeacherBaseName(e.proctorName || '');
+        const p2 = cleanTeacherBaseName(e.proctor2Name || '');
+
+        const rawMatch = 
+          (e.proctorName && (e.proctorName.toLowerCase().includes(uRaw) || uRaw.includes(e.proctorName.toLowerCase()))) ||
+          (e.proctor2Name && (e.proctor2Name.toLowerCase().includes(uRaw) || uRaw.includes(e.proctor2Name.toLowerCase()))) ||
+          (e.authorName && (e.authorName.toLowerCase().includes(uRaw) || uRaw.includes(e.authorName.toLowerCase())));
+
+        const baseMatch = 
+          (p1 && (p1 === u || p1.includes(u) || u.includes(p1))) ||
+          (p2 && (p2 === u || p2.includes(u) || u.includes(p2))) ||
+          (a && (a === u || a.includes(u) || u.includes(a)));
+
+        if (!isMatchedById && !rawMatch && !baseMatch) return false;
       }
 
       const q = searchQuery.toLowerCase();

@@ -44,6 +44,7 @@ next-env.d.ts
 # scratch / temp scripts
 /scratch/
 scratch/
+*.cjs
 
 .meta-panel-trigger
 meta.bat

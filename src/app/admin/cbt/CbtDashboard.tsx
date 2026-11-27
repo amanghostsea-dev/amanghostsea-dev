@@ -152,6 +152,8 @@ interface ExamItem {
 interface CbtDashboardProps {
   exams: ExamItem[];
   currentUser?: {
+    id?: string;
+    username?: string;
     name: string;
     role: string;
   };

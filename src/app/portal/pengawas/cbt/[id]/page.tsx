@@ -22,6 +22,16 @@ function getExamEffectiveReligion(targetReligion?: string | null, subject?: stri
   return 'ALL';
 }
 
+function cleanTeacherBaseName(name: string): string {
+  if (!name) return '';
+  return name
+    .toLowerCase()
+    .replace(/[’']/g, "'")
+    .replace(/(,\s*(s\.pd|s\.kom|s\.sos|s\.ap|s\.th|s\.pd\.i|s\.sos\.i|m\.pd|m\.kom|m\.m|m\.si)\.?[a-z]*)/gi, '')
+    .replace(/^(drs\.|dra\.|dr\.|h\.|hj\.)\s*/gi, '')
+    .trim();
+}
+
 export default async function ProctorLiveConsolePage({
   params,
 }: {
@@ -29,9 +39,14 @@ export default async function ProctorLiveConsolePage({
 }) {
   const { id } = await params;
   const cookieStore = await cookies();
-  const authName = cookieStore.get('auth_name')?.value || '';
-  const authUser = cookieStore.get('auth_user')?.value || '';
+  const rawAuthName = cookieStore.get('auth_name')?.value || '';
+  const rawAuthUser = cookieStore.get('auth_user')?.value || '';
   const authToken = cookieStore.get('auth_token')?.value || '';
+
+  let authName = rawAuthName;
+  let authUser = rawAuthUser;
+  try { authName = decodeURIComponent(rawAuthName).trim(); } catch {}
+  try { authUser = decodeURIComponent(rawAuthUser).trim(); } catch {}
 
   const [exam, kopSuratConfig] = await Promise.all([
     prisma.exam.findUnique({
@@ -58,13 +73,14 @@ export default async function ProctorLiveConsolePage({
     id: '',
   };
 
-  if (authUser) {
+  if (authUser || authName) {
     try {
       const user = await prisma.user.findFirst({
         where: {
           OR: [
-            { username: authUser },
-            { name: authName },
+            ...(authUser ? [{ username: { equals: authUser, mode: 'insensitive' as const } }] : []),
+            ...(authName ? [{ name: { equals: authName, mode: 'insensitive' as const } }] : []),
+            ...(authName ? [{ name: { contains: authName, mode: 'insensitive' as const } }] : []),
           ],
         },
         select: { id: true, name: true, username: true, role: true },
@@ -80,18 +96,29 @@ export default async function ProctorLiveConsolePage({
     } catch { }
   }
 
-  const isSuperAdmin = currentUser.role === 'Super Admin' || currentUser.role === 'Admin Utama';
+  const adminRoles = ['Super Admin', 'Admin Utama', 'ADMIN', 'Admin'];
+  const isSuperAdmin = adminRoles.includes(currentUser.role) || adminRoles.includes(authToken);
+
   const cleanCurrentName = (currentUser.name || '').toLowerCase().trim();
+  const baseCurrentName = cleanTeacherBaseName(currentUser.name);
   const cleanAuthorName = (exam.authorName || '').toLowerCase().trim();
+  const baseAuthorName = cleanTeacherBaseName(exam.authorName || '');
   const cleanP1Name = (exam.proctorName || '').toLowerCase().trim();
+  const baseP1Name = cleanTeacherBaseName(exam.proctorName || '');
   const cleanP2Name = (exam.proctor2Name || '').toLowerCase().trim();
+  const baseP2Name = cleanTeacherBaseName(exam.proctor2Name || '');
 
   const isAuthor = Boolean(
-    cleanCurrentName && cleanAuthorName && (
+    (cleanCurrentName && cleanAuthorName && (
       cleanAuthorName === cleanCurrentName ||
       cleanAuthorName.includes(cleanCurrentName) ||
       cleanCurrentName.includes(cleanAuthorName)
-    )
+    )) ||
+    (baseCurrentName && baseAuthorName && (
+      baseAuthorName === baseCurrentName ||
+      baseAuthorName.includes(baseCurrentName) ||
+      baseCurrentName.includes(baseAuthorName)
+    ))
   );
 
   const isAssignedProctor =
@@ -106,6 +133,16 @@ export default async function ProctorLiveConsolePage({
       cleanP2Name === cleanCurrentName ||
       cleanP2Name.includes(cleanCurrentName) ||
       cleanCurrentName.includes(cleanP2Name)
+    )) ||
+    Boolean(baseCurrentName && baseP1Name && (
+      baseP1Name === baseCurrentName ||
+      baseP1Name.includes(baseCurrentName) ||
+      baseCurrentName.includes(baseP1Name)
+    )) ||
+    Boolean(baseCurrentName && baseP2Name && (
+      baseP2Name === baseCurrentName ||
+      baseP2Name.includes(baseCurrentName) ||
+      baseCurrentName.includes(baseP2Name)
     ));
 
   // Strict check: Only Admin Utama, the specifically plotted proctor, or the author can access this room!
