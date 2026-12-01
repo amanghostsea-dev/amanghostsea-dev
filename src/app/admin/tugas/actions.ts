@@ -3,7 +3,7 @@
 import prisma from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
-import { computeFinalScore, computeGradePredicate, cleanupLegacyDummyAssignments, DUMMY_TEACHER_KEYWORDS } from '@/lib/subject-seed';
+import { computeSmartReportScore, computeGradePredicate, cleanupLegacyDummyAssignments, DUMMY_TEACHER_KEYWORDS } from '@/lib/subject-seed';
 import { findBestSubjectMatch } from '@/lib/subject-code';
 
 export async function createAssignment(data: {
@@ -187,7 +187,7 @@ export async function gradeSubmission(
 
           const midExam = existingGrade?.midExam || 0;
           const finalExam = existingGrade?.finalExam || 0;
-          const finalScore = computeFinalScore(avgAssignmentGrade, midExam, finalExam);
+          const finalScore = computeSmartReportScore(avgAssignmentGrade, midExam, finalExam);
           const finalGradeLetter = computeGradePredicate(finalScore);
 
           await prisma.studentGrade.upsert({

@@ -57,6 +57,7 @@ export const DUMMY_TEACHER_KEYWORDS = [
 ];
 
 export function computeGradePredicate(score: number): string {
+  if (score <= 0) return '-';
   if (score >= 90) return 'A';
   if (score >= 85) return 'A-';
   if (score >= 80) return 'B+';
@@ -66,7 +67,7 @@ export function computeGradePredicate(score: number): string {
 }
 
 export function computeFinalScore(assignment: number, midExam: number, finalExam: number): number {
-  return Math.round((assignment * 0.3 + midExam * 0.3 + finalExam * 0.4) * 10) / 10;
+  return computeSmartReportScore(assignment, midExam, finalExam);
 }
 
 /**

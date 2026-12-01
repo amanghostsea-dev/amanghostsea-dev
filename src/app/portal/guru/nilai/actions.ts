@@ -3,7 +3,7 @@
 import prisma from '@/lib/prisma';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
-import { computeFinalScore, computeGradePredicate, ensureDefaultSubjectsAndGrades } from '@/lib/subject-seed';
+import { computeSmartReportScore, computeGradePredicate, ensureDefaultSubjectsAndGrades } from '@/lib/subject-seed';
 import { isClassTargetMatch } from '@/lib/cbt-schedule';
 
 export async function getTeacherGradingData(selectedSubjectId?: string) {
@@ -176,7 +176,7 @@ export async function updateSingleGrade(
   const updaterName = cookieStore.get('auth_name')?.value || 'Guru Pengampu';
 
   try {
-    const finalScore = computeFinalScore(data.assignment, data.midExam, data.finalExam);
+    const finalScore = computeSmartReportScore(data.assignment, data.midExam, data.finalExam);
     const finalGrade = computeGradePredicate(finalScore);
 
     const updated = await prisma.studentGrade.update({
@@ -218,7 +218,7 @@ export async function batchSaveGrades(
 
   try {
     for (const row of gradeRows) {
-      const finalScore = computeFinalScore(row.assignment, row.midExam, row.finalExam);
+      const finalScore = computeSmartReportScore(row.assignment, row.midExam, row.finalExam);
       const finalGrade = computeGradePredicate(finalScore);
 
       await prisma.studentGrade.update({

@@ -4,6 +4,7 @@ import prisma from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { formatScheduleDate, formatScheduleTime, getExamScheduleState, isExamTokenActive, isClassTargetMatch, formatClassTargetDisplay } from '@/lib/cbt-schedule';
 import { findBestSubjectMatch, isUasExamTitle, isUtsExamTitle } from '@/lib/subject-code';
+import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 import { getCbtTimezone } from '@/lib/settings';
 
 export async function getExamSessionStatus(examId: string) {
@@ -557,23 +558,8 @@ export async function submitExam(
           assignment = finalScaledScore;
         }
 
-        const evaluatedParts = [
-          ...(assignment > 0 ? [{ v: assignment, w: 0.3 }] : []),
-          ...(midExam > 0 ? [{ v: midExam, w: 0.3 }] : []),
-          ...(finalExam > 0 ? [{ v: finalExam, w: 0.4 }] : []),
-        ];
-        const totalW = evaluatedParts.reduce((s, p) => s + p.w, 0);
-        const weightedScore =
-          totalW > 0
-            ? Math.round(evaluatedParts.reduce((s, p) => s + p.v * p.w, 0) / totalW)
-            : 0;
-        let finalGradeLetter = 'B';
-        if (weightedScore >= 90) finalGradeLetter = 'A';
-        else if (weightedScore >= 85) finalGradeLetter = 'A-';
-        else if (weightedScore >= 80) finalGradeLetter = 'B+';
-        else if (weightedScore >= 75) finalGradeLetter = 'B';
-        else if (weightedScore >= 70) finalGradeLetter = 'C';
-        else finalGradeLetter = 'D';
+        const weightedScore = computeSmartReportScore(assignment, midExam, finalExam);
+        const finalGradeLetter = computeGradePredicate(weightedScore);
 
         if (existingGrade) {
           await prisma.studentGrade.update({

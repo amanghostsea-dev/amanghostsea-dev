@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { isClassOverlap, CbtTimezone, DEFAULT_CBT_TIMEZONE, parseDateTimeInputToIso } from '@/lib/cbt-schedule';
 import { findBestSubjectMatch, generateSmartSubjectCode, isUasExamTitle, isUtsExamTitle } from '@/lib/subject-code';
+import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 import { isReligiousVariantParallel, normalizeReligion } from '@/lib/cbt-religion';
 import { getKopSuratConfig, getWebSettings, getCbtTimezone } from '@/lib/settings';
 import { getDynamicClassTargets, ensureDefaultJurusans } from '@/lib/jurusan-service';
@@ -1368,18 +1369,8 @@ export async function syncCbtScoresToStudentGradesAction(examId: string, customS
         assignment = score;
       }
 
-      const parts = [
-        ...(assignment > 0 ? [{ v: assignment, w: 0.3 }] : []),
-        ...(midExam > 0 ? [{ v: midExam, w: 0.3 }] : []),
-        ...(finalExam > 0 ? [{ v: finalExam, w: 0.4 }] : []),
-      ];
-      const totalW = parts.reduce((s, p) => s + p.w, 0);
-      const finalNumeric = totalW > 0 ? Math.round(parts.reduce((s, p) => s + p.v * p.w, 0) / totalW) : 0;
-      let finalGradeLetter = 'C';
-      if (finalNumeric >= 90) finalGradeLetter = 'A';
-      else if (finalNumeric >= 80) finalGradeLetter = 'B';
-      else if (finalNumeric >= 70) finalGradeLetter = 'C';
-      else finalGradeLetter = 'D';
+      const finalNumeric = computeSmartReportScore(assignment, midExam, finalExam);
+      const finalGradeLetter = computeGradePredicate(finalNumeric);
 
       const notes = `Sinkronisasi Otomatis CBT: ${exam.title} (Skor: ${score})`;
 

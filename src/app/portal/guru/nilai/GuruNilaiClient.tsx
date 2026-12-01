@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { updateSingleGrade, batchSaveGrades } from './actions';
-import { computeFinalScore, computeGradePredicate } from '@/lib/subject-seed';
+import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 
 interface SubjectItem {
   id: string;
@@ -107,7 +107,7 @@ export default function GuruNilaiClient({
           const numValue = Math.min(100, Math.max(0, Number(value) || 0));
           updated[field] = numValue;
 
-          const fScore = computeFinalScore(
+          const fScore = computeSmartReportScore(
             field === 'assignment' ? numValue : g.assignment,
             field === 'midExam' ? numValue : g.midExam,
             field === 'finalExam' ? numValue : g.finalExam
@@ -177,23 +177,24 @@ export default function GuruNilaiClient({
       (g.studentNis && g.studentNis.includes(searchTerm))
   );
 
-  // Statistics
+  // Statistics (disinkronkan dengan formula proporsional Kurikulum Merdeka E-Raport)
   const totalStudents = grades.length;
+  const evaluatedGrades = grades.filter((g) => g.assignment > 0 || g.midExam > 0 || g.finalExam > 0);
   const avgFinalScore =
-    totalStudents > 0
+    evaluatedGrades.length > 0
       ? Math.round(
-          grades.reduce(
-            (acc, g) => acc + computeFinalScore(g.assignment, g.midExam, g.finalExam),
+          evaluatedGrades.reduce(
+            (acc, g) => acc + computeSmartReportScore(g.assignment, g.midExam, g.finalExam),
             0
-          ) / totalStudents
+          ) / evaluatedGrades.length
         )
       : 0;
 
-  const passedCount = grades.filter(
-    (g) => computeFinalScore(g.assignment, g.midExam, g.finalExam) >= kkm
+  const passedCount = evaluatedGrades.filter(
+    (g) => computeSmartReportScore(g.assignment, g.midExam, g.finalExam) >= kkm
   ).length;
 
-  const passRate = totalStudents > 0 ? Math.round((passedCount / totalStudents) * 100) : 100;
+  const passRate = evaluatedGrades.length > 0 ? Math.round((passedCount / evaluatedGrades.length) * 100) : 100;
 
   if (subjects.length === 0 || !currentSubject) {
     return (
@@ -373,7 +374,7 @@ export default function GuruNilaiClient({
               Daftar Nilai Siswa — {currentSubject?.name}
             </h2>
             <p className="text-xs text-gray-500 mt-0.5">
-              Bobot perhitungan otomatis: <strong>30% Tugas & Kuis</strong> + <strong>30% UTS</strong> + <strong>40% UAS</strong>
+              Bobot otomatis: <strong>30% Tugas &amp; Kuis</strong> + <strong>30% UTS</strong> + <strong>40% UAS</strong> (proporsional untuk komponen &gt; 0, tersinkron 100% dengan E-Raport)
             </p>
           </div>
           <span className="text-xs font-semibold px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300">
@@ -399,8 +400,11 @@ export default function GuruNilaiClient({
             </thead>
             <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
               {filteredGrades.map((g, index) => {
-                const finalScore = computeFinalScore(g.assignment, g.midExam, g.finalExam);
-                const isPassed = finalScore >= kkm;
+                const isEvaluated = g.assignment > 0 || g.midExam > 0 || g.finalExam > 0;
+                const finalScore = isEvaluated ? computeSmartReportScore(g.assignment, g.midExam, g.finalExam) : 0;
+                const isPartial = isEvaluated && (g.assignment <= 0 || g.midExam <= 0 || g.finalExam <= 0);
+                const displayPredicate = isEvaluated ? computeGradePredicate(finalScore) : '-';
+                const isPassed = isEvaluated && finalScore >= kkm;
                 const isRowSaving = rowSavingId === g.id;
 
                 return (
@@ -457,39 +461,55 @@ export default function GuruNilaiClient({
                       />
                     </td>
 
-                    {/* Final Score (Auto-computed) */}
+                    {/* Final Score (Auto-computed, 100% match with E-Raport) */}
                     <td className="py-3 px-4 text-center">
-                      <span className="font-black text-sm text-gray-900 dark:text-white">
-                        {finalScore}
+                      <span className="font-black text-sm text-gray-900 dark:text-white block">
+                        {isEvaluated ? finalScore : '-'}
                       </span>
+                      {isPartial && (
+                        <span
+                          title="Dihitung proporsional dari komponen nilai yang sudah terisi (> 0)"
+                          className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400"
+                        >
+                          Proporsional
+                        </span>
+                      )}
                     </td>
 
                     {/* Predikat */}
                     <td className="py-3 px-4 text-center">
                       <span
                         className={`inline-flex w-8 h-8 items-center justify-center rounded-xl font-black text-xs ${
-                          g.finalGrade.includes('A')
+                          !isEvaluated
+                            ? 'bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500'
+                            : displayPredicate.includes('A')
                             ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
-                            : g.finalGrade.includes('B')
+                            : displayPredicate.includes('B')
                             ? 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300'
                             : 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300'
                         }`}
                       >
-                        {g.finalGrade}
+                        {displayPredicate}
                       </span>
                     </td>
 
                     {/* Status KKM */}
                     <td className="py-3 px-4 text-center">
-                      <span
-                        className={`inline-flex px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                          isPassed
-                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200'
-                            : 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400 border border-rose-200'
-                        }`}
-                      >
-                        {isPassed ? 'TUNTAS' : 'REMEDIAL'}
-                      </span>
+                      {!isEvaluated ? (
+                        <span className="inline-flex px-2.5 py-1 rounded-full text-[11px] font-bold bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400 border border-gray-200 dark:border-gray-700">
+                          BELUM DINILAI
+                        </span>
+                      ) : (
+                        <span
+                          className={`inline-flex px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                            isPassed
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200'
+                              : 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400 border border-rose-200'
+                          }`}
+                        >
+                          {isPassed ? 'TUNTAS' : 'REMEDIAL'}
+                        </span>
+                      )}
                     </td>
 
                     {/* Input: Catatan Guru */}
