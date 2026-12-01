@@ -28,17 +28,17 @@ export function CbtOfficialKopSurat({
   return (
     <div className="w-full min-w-[700px] print:min-w-0 text-black font-serif print:font-serif">
       {/* Kop Surat Header */}
-      <div className="flex items-center justify-between gap-4 pb-3">
+      <div className="flex items-center justify-between gap-4 sm:gap-5 pb-2.5 pt-0.5">
         {/* Logo Lambang Sekolah Kiri */}
-        <div className="w-[88px] h-[88px] flex-shrink-0 flex items-center justify-center">
+        <div className="w-[112px] h-[112px] sm:w-[122px] sm:h-[122px] flex-shrink-0 flex items-center justify-center">
           {cfg.logoLeftUrl ? (
             <img 
               src={cfg.logoLeftUrl} 
               alt={cfg.schoolName} 
-              className="max-w-[82px] max-h-[82px] object-contain" 
+              className="w-[110px] h-[110px] sm:w-[120px] sm:h-[120px] object-contain" 
             />
           ) : (
-            <svg viewBox="0 0 100 100" className="w-[84px] h-[84px] text-blue-900" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <svg viewBox="0 0 100 100" className="w-[104px] h-[104px] sm:w-[110px] sm:h-[110px] text-blue-900" fill="none" xmlns="http://www.w3.org/2000/svg">
               {/* Shield Outer */}
               <path d="M50 5 L88 20 C88 55 50 92 50 95 C50 92 12 55 12 20 Z" fill="#1e3a8a" stroke="#d97706" strokeWidth="3" />
               {/* Shield Inner */}
@@ -62,7 +62,7 @@ export function CbtOfficialKopSurat({
         </div>
 
         {/* Teks Lembaga & Sekolah */}
-        <div className="flex-1 text-center space-y-0.5">
+        <div className="flex-1 text-center space-y-0.5 px-1">
           <div className="text-[11px] sm:text-xs font-bold tracking-widest text-slate-800 uppercase">
             {cfg.yayasanName}
           </div>
@@ -86,27 +86,27 @@ export function CbtOfficialKopSurat({
         </div>
 
         {/* Logo Lambang Akreditasi Kanan */}
-        <div className="w-[88px] h-[88px] flex-shrink-0 flex flex-col items-center justify-center p-1 border-[1.5px] border-slate-700 rounded-lg bg-slate-50 text-center">
+        <div className="w-[100px] h-[100px] sm:w-[108px] sm:h-[108px] flex-shrink-0 flex flex-col items-center justify-center p-1.5 border-[1.5px] border-slate-700 rounded-lg bg-slate-50 text-center">
           {cfg.logoRightUrl ? (
             <img 
               src={cfg.logoRightUrl} 
               alt="Akreditasi" 
-              className="max-w-[80px] max-h-[80px] object-contain" 
+              className="w-[92px] h-[92px] sm:w-[98px] sm:h-[98px] object-contain" 
             />
           ) : (
             <>
-              <div className="text-[7.5px] font-bold text-slate-700 uppercase tracking-wider">BAN-S/M</div>
-              <div className="text-[7.5px] font-black text-amber-800 tracking-tight leading-none my-0.5 whitespace-nowrap">
+              <div className="text-[8px] font-bold text-slate-700 uppercase tracking-wider">BAN-S/M</div>
+              <div className="text-[8px] font-black text-amber-800 tracking-tight leading-none my-0.5 whitespace-nowrap">
                 TERAKREDITASI
               </div>
-              <div className="text-2xl font-black text-blue-900 leading-none my-0.5">{cfg.akreditasi.charAt(0) || 'A'}</div>
-              <div className="text-[7px] font-extrabold text-slate-800 uppercase leading-none">
+              <div className="text-3xl font-black text-blue-900 leading-none my-0.5">{cfg.akreditasi.charAt(0) || 'A'}</div>
+              <div className="text-[7.5px] font-extrabold text-slate-800 uppercase leading-none">
                 {cfg.akreditasi.includes('UNGGUL') ? 'UNGGUL' : 'RESMI'}
               </div>
               {cfg.akreditasiSk ? (
-                <div className="text-[6px] text-slate-600 mt-0.5 leading-none">{cfg.akreditasiSk}</div>
+                <div className="text-[6.5px] text-slate-600 mt-0.5 leading-none">{cfg.akreditasiSk}</div>
               ) : (
-                <div className="text-[6px] text-slate-500 mt-0.5 leading-none">KEMENDIKBUDRISTEK</div>
+                <div className="text-[6.5px] text-slate-500 mt-0.5 leading-none">KEMENDIKBUDRISTEK</div>
               )}
             </>
           )}
