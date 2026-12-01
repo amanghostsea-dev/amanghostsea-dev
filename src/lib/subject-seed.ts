@@ -179,8 +179,21 @@ export async function ensureDefaultSubjectsAndGrades(
     await cleanupLegacyDummyAssignments();
 
     // 2. Jika dipanggil khusus untuk 1 siswa tertentu:
-    // Buat placeholder nilai HANYA untuk mata pelajaran resmi yang memang sudah ada di database
+    // Pastikan target benar-benar akun ber-role 'Siswa' (jangan buat StudentGrade saat Admin/Guru preview Portal Siswa)
     if (targetStudentName) {
+      const matchedUser = await prisma.user.findFirst({
+        where: {
+          OR: [
+            { name: targetStudentName },
+            ...(targetStudentNis ? [{ nisn: targetStudentNis }, { username: targetStudentNis }] : []),
+          ],
+        },
+        select: { role: true },
+      });
+      if (!matchedUser || matchedUser.role !== 'Siswa') {
+        return;
+      }
+
       let studentClass = targetStudentClass || '';
       if (!studentClass) {
         const found = await prisma.studentGrade.findFirst({

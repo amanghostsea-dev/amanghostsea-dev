@@ -76,7 +76,7 @@ export async function getTeacherGradingData(selectedSubjectId?: string) {
   // 3. Pastikan siswa di kelas target memiliki record nilai
   const allStudents = await prisma.user.findMany({
     where: { role: 'Siswa', status: 'Aktif' },
-    select: { name: true, nisn: true, username: true },
+    select: { name: true, nisn: true, username: true, studentClass: true },
     orderBy: { name: 'asc' },
   });
 
@@ -91,13 +91,13 @@ export async function getTeacherGradingData(selectedSubjectId?: string) {
 
   // Filter siswa yang berada di kelas target mapel ini
   const targetStudents = allStudents.filter((st) => {
-    const sClass = studentClassMap.get(st.name) || '';
+    const sClass = st.studentClass || studentClassMap.get(st.name) || '';
     if (!sClass) return true;
     return isClassTargetMatch(activeSubject.classTarget, sClass);
   });
 
   for (const st of targetStudents) {
-    const sClass = studentClassMap.get(st.name) || activeSubject.classTarget;
+    const sClass = st.studentClass || studentClassMap.get(st.name) || activeSubject.classTarget;
     const existing = await prisma.studentGrade.findUnique({
       where: {
         subjectId_studentName: {
@@ -125,13 +125,28 @@ export async function getTeacherGradingData(selectedSubjectId?: string) {
     }
   }
 
-  // 4. Ambil data nilai HANYA untuk siswa kelas terkait
+  // 4. Ambil data nilai HANYA untuk siswa aktif ber-role Siswa di kelas terkait (cegah akun Admin/Guru ikut tampil)
+  const validStudentNames = new Set(allStudents.map((st) => st.name.trim().toLowerCase()));
+  const validStudentNisSet = new Set(
+    allStudents
+      .flatMap((st) => [st.nisn, st.username])
+      .filter(Boolean)
+      .map((v) => String(v).trim().toLowerCase())
+  );
+
   const allGrades = await prisma.studentGrade.findMany({
     where: { subjectId: activeSubject.id },
     orderBy: { studentName: 'asc' },
   });
 
-  const grades = allGrades.filter((g) => isClassTargetMatch(activeSubject.classTarget, g.studentClass));
+  const grades = allGrades.filter((g) => {
+    const matchesClass = isClassTargetMatch(activeSubject.classTarget, g.studentClass);
+    if (!matchesClass) return false;
+    const isRealStudentRow =
+      validStudentNames.has(g.studentName.trim().toLowerCase()) ||
+      (g.studentNis && validStudentNisSet.has(g.studentNis.trim().toLowerCase()));
+    return Boolean(isRealStudentRow);
+  });
 
   return {
     subjects: teacherSubjects,

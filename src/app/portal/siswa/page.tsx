@@ -24,6 +24,7 @@ export default async function PortalSiswa() {
   let studentName = authName || '';
   let studentNis = authUser || '';
   let studentClass = '';
+  let isRealStudent = authToken === 'Siswa';
 
   if (authUser) {
     try {
@@ -39,6 +40,7 @@ export default async function PortalSiswa() {
         studentId = user.id;
         studentName = user.name;
         studentNis = user.nisn || user.username;
+        isRealStudent = user.role === 'Siswa';
         if (user.studentClass) {
           studentClass = user.studentClass;
         }
@@ -109,11 +111,13 @@ export default async function PortalSiswa() {
     }
   }
 
-  // Pastikan master mapel dan nilai siswa tersinkronisasi di Postgres secara aman
-  try {
-    await ensureDefaultSubjectsAndGrades(studentName, studentNis, studentClass);
-  } catch (err) {
-    console.error('ensureDefaultSubjectsAndGrades error:', err);
+  // Pastikan master mapel dan nilai siswa tersinkronisasi HANYA jika akun benar-benar ber-role Siswa
+  if (isRealStudent) {
+    try {
+      await ensureDefaultSubjectsAndGrades(studentName, studentNis, studentClass);
+    } catch (err) {
+      console.error('ensureDefaultSubjectsAndGrades error:', err);
+    }
   }
 
   const initials = studentName
