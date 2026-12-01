@@ -421,7 +421,7 @@ export default function UsersCRUD({
     e.preventDefault();
     setLoading(true);
     try {
-      const isGuru = formData.role === 'Guru';
+      const isGuru = formData.role === 'Guru' || formData.role === 'Super Admin';
       const payload = {
         id: formData.id,
         name: formData.name,
@@ -1003,7 +1003,7 @@ export default function UsersCRUD({
   const waliClassOwnerMap = useMemo(() => {
     const map: Record<string, { id: string; name: string }> = {};
     (users || []).forEach((u) => {
-      if (u.role === 'Guru' && u.waliKelasTarget) {
+      if ((u.role === 'Guru' || u.role === 'Super Admin') && u.waliKelasTarget) {
         parseWaliKelasTargets(u.waliKelasTarget).forEach((cls) => {
           map[cls.toUpperCase()] = { id: u.id, name: u.name };
         });
@@ -1084,6 +1084,28 @@ export default function UsersCRUD({
       return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
     });
   }, [classTargets, studentClassMap]);
+
+  // Daftar rombel resmi aktif saja (dari academic_classes) untuk penunjukan Wali Kelas tanpa riwayat lama
+  const officialClassOptions = useMemo(() => {
+    const set = new Set<string>();
+    (classTargets || []).forEach(c => {
+      const trimmed = c.trim();
+      if (trimmed && !trimmed.toLowerCase().startsWith('semua')) {
+        set.add(trimmed);
+      }
+    });
+    return Array.from(set).sort((a, b) => {
+      const order = (name: string) => {
+        if (/^(X|10)\b/i.test(name)) return 1;
+        if (/^(XI|11)\b/i.test(name)) return 2;
+        if (/^(XII|12)\b/i.test(name)) return 3;
+        return 4;
+      };
+      const diff = order(a) - order(b);
+      if (diff !== 0) return diff;
+      return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+    });
+  }, [classTargets]);
 
   // Hitung jumlah siswa per kelas
   const studentCountByClass = useMemo(() => {
@@ -1803,7 +1825,7 @@ export default function UsersCRUD({
                                 <span className="text-[11px] text-amber-600 dark:text-amber-400 font-mono">NISN: Belum diisi</span>
                               )}
                             </div>
-                          ) : item.role === 'Guru' ? (
+                          ) : (item.role === 'Guru' || (item.role === 'Super Admin' && item.nip)) ? (
                             <div className="flex flex-wrap items-center gap-1.5 mt-1">
                               {item.nip ? (
                                 <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
@@ -1864,7 +1886,7 @@ export default function UsersCRUD({
                                 <span className="text-[10px] font-bold text-amber-600 dark:text-amber-300 underline ml-0.5 group-hover:text-amber-700">Atur</span>
                               </button>
                             );
-                          })() : item.role === 'Guru' ? (() => {
+                          })() : (item.role === 'Guru' || (item.role === 'Super Admin' && parseJabatanList(item.jabatan).length > 0)) ? (() => {
                             const itemJabatans = parseJabatanList(item.jabatan);
                             const waliTargets = parseWaliKelasTargets(item.waliKelasTarget);
 
@@ -2130,8 +2152,8 @@ export default function UsersCRUD({
                     </div>
                   )}
 
-                  {/* NIP, Jabatan & Wali Kelas Khusus Guru */}
-                  {formData.role === 'Guru' && (
+                  {/* NIP, Jabatan & Wali Kelas Guru / Pimpinan */}
+                  {(formData.role === 'Guru' || formData.role === 'Super Admin') && (
                     <div className="p-3.5 sm:p-4 bg-amber-50/70 dark:bg-amber-950/20 rounded-xl border border-amber-200 dark:border-amber-900/50 space-y-3.5">
                       <div className="flex items-center justify-between gap-2">
                         <label className="text-xs font-bold text-amber-950 dark:text-amber-300 flex items-center gap-1.5">
@@ -2216,13 +2238,13 @@ export default function UsersCRUD({
                               ✓ Sinkron ke Rombel
                             </span>
                           </div>
-                          {allClassOptions.length === 0 ? (
+                          {officialClassOptions.length === 0 ? (
                             <p className="text-[11px] text-rose-600 dark:text-rose-400">
                               Belum ada daftar kelas. Tambahkan kelas di menu Jurusan &amp; Rombel terlebih dahulu.
                             </p>
                           ) : (
                             <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-2 rounded-lg bg-white/80 dark:bg-gray-900/70 border border-purple-200 dark:border-purple-800/50">
-                              {allClassOptions.map((cls) => {
+                              {officialClassOptions.map((cls) => {
                                 const isSelected = formData.waliKelasList.some(
                                   (c) => c.toUpperCase() === cls.toUpperCase()
                                 );

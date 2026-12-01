@@ -42,7 +42,7 @@ export async function createUser(data: {
   try {
     const username = data.username.trim();
     const nisn = data.nisn && data.nisn.trim() !== '' ? data.nisn.trim() : null;
-    const isTeacher = data.role === 'Guru';
+    const isTeacher = data.role === 'Guru' || data.role === 'Super Admin';
 
     // Check username uniqueness
     const existingUsername = await prisma.user.findUnique({
@@ -154,6 +154,8 @@ export async function createUser(data: {
     revalidatePath('/portal/guru');
     revalidatePath('/portal/guru/kelas');
     revalidatePath('/portal/guru/nilai');
+    revalidatePath('/portal/guru/eraport');
+    revalidatePath('/portal/siswa');
     return { success: true, data: newUser };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Unknown error';
@@ -180,7 +182,7 @@ export async function updateUser(id: string, data: {
   try {
     const username = data.username.trim();
     const nisn = data.nisn && data.nisn.trim() !== '' ? data.nisn.trim() : null;
-    const isTeacher = data.role === 'Guru';
+    const isTeacher = data.role === 'Guru' || data.role === 'Super Admin';
 
     // Check username uniqueness
     const existingUser = await prisma.user.findUnique({
@@ -277,6 +279,8 @@ export async function updateUser(id: string, data: {
     revalidatePath('/portal/guru');
     revalidatePath('/portal/guru/kelas');
     revalidatePath('/portal/guru/nilai');
+    revalidatePath('/portal/guru/eraport');
+    revalidatePath('/portal/siswa');
     return { success: true, data: updated };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Unknown error';
@@ -290,7 +294,7 @@ export async function deleteUser(id: string) {
     const user = await prisma.user.findUnique({ where: { id } });
     await prisma.user.delete({ where: { id } });
 
-    if (user?.role === 'Guru') {
+    if (user?.role === 'Guru' || user?.role === 'Super Admin') {
       await clearDeletedTeachersFromClasses([user.id], [user.name]);
     }
 
@@ -312,6 +316,8 @@ export async function deleteUser(id: string) {
     revalidatePath('/admin/jurusan');
     revalidatePath('/portal/guru');
     revalidatePath('/portal/guru/kelas');
+    revalidatePath('/portal/guru/eraport');
+    revalidatePath('/portal/siswa');
     return { success: true };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Unknown error';
@@ -342,7 +348,7 @@ export async function deleteBulkUsers(ids: string[]) {
     }
 
     const safeIds = safeUsers.map(u => u.id);
-    const teacherUsers = safeUsers.filter(u => u.role === 'Guru');
+    const teacherUsers = safeUsers.filter(u => u.role === 'Guru' || u.role === 'Super Admin');
     const studentNames = safeUsers.filter(u => u.role === 'Siswa').map(u => u.name);
     const studentNisns = safeUsers.filter(u => u.role === 'Siswa' && u.nisn).map(u => u.nisn as string);
 
@@ -378,6 +384,8 @@ export async function deleteBulkUsers(ids: string[]) {
     revalidatePath('/admin/jurusan');
     revalidatePath('/portal/guru');
     revalidatePath('/portal/guru/kelas');
+    revalidatePath('/portal/guru/eraport');
+    revalidatePath('/portal/siswa');
     return {
       success: true,
       deletedCount: deleteResult.count,

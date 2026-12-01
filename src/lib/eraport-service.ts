@@ -112,7 +112,7 @@ export async function resolveClassWaliKelas(className: string): Promise<{
   try {
     const gurus = await prisma.user.findMany({
       where: {
-        role: 'Guru',
+        role: { in: ['Guru', 'Super Admin', 'Admin Utama', 'ADMIN', 'Admin'] },
         status: 'Aktif',
       },
       select: {

@@ -100,12 +100,16 @@ export async function deleteJurusan(id: string) {
       where: { id },
     });
 
-    // Bersihkan rombel kelas jurusan yang dihapus
+    // Bersihkan rombel kelas jurusan yang dihapus & sinkronkan ke profil Wali Kelas
     if (j?.code) {
       try {
         const currentClasses = await getManagedClasses();
+        const removed = currentClasses.filter(c => c.jurusanCode.toUpperCase() === j.code.toUpperCase());
         const filtered = currentClasses.filter(c => c.jurusanCode.toUpperCase() !== j.code.toUpperCase());
         await saveManagedClasses(filtered);
+        for (const rm of removed) {
+          await syncClassWaliToTeachers({ className: rm.name, isDelete: true });
+        }
       } catch (err) {
         console.error('Error cleaning up classes on jurusan delete:', err);
       }
@@ -116,7 +120,10 @@ export async function deleteJurusan(id: string) {
     revalidatePath('/admin/users');
     revalidatePath('/admin/cbt');
     revalidatePath('/admin/tugas');
+    revalidatePath('/portal/guru');
     revalidatePath('/portal/guru/kelas');
+    revalidatePath('/portal/guru/eraport');
+    revalidatePath('/portal/siswa');
     revalidatePath('/ppdb');
     revalidatePath('/');
     return { success: true };
@@ -195,6 +202,8 @@ export async function saveClassAction(data: {
     revalidatePath('/admin/tugas');
     revalidatePath('/portal/guru');
     revalidatePath('/portal/guru/kelas');
+    revalidatePath('/portal/guru/eraport');
+    revalidatePath('/portal/siswa');
 
     return { success: true, data: classItem };
   } catch (error: any) {
@@ -223,6 +232,8 @@ export async function deleteClassAction(classId: string) {
     revalidatePath('/admin/tugas');
     revalidatePath('/portal/guru');
     revalidatePath('/portal/guru/kelas');
+    revalidatePath('/portal/guru/eraport');
+    revalidatePath('/portal/siswa');
 
     return { success: true };
   } catch (error: any) {
