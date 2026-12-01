@@ -3,6 +3,8 @@
  * Keeps Subject codes human-readable and aligned with subject name + classTarget.
  */
 
+import { isClassTargetMatch } from './cbt-schedule';
+
 function resolveSubjectPrefix(rawName: string): string {
   const upper = (rawName || '').toUpperCase().trim();
   if (!upper) return 'MPL';
@@ -157,4 +159,76 @@ export function formatShortTeacherName(teacherName?: string | null): string {
   // Skip common initials like "M." when picking concise display name
   if (parts[0].length <= 2) return `${parts[0]} ${parts[1]}`;
   return `${parts[0]} ${parts[1]}`;
+}
+
+export interface SubjectMatchCandidate {
+  id: string;
+  code: string;
+  name: string;
+  classTarget: string;
+  status?: string;
+}
+
+function normalizeSubjectLabel(raw: string): string {
+  return (raw || '')
+    .toUpperCase()
+    .replace(/&/g, ' DAN ')
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isUtsExamTitle(title?: string | null): boolean {
+  return /\b(uts|pts)\b|tengah\s+semester/i.test(title || '');
+}
+
+export function isUasExamTitle(title?: string | null): boolean {
+  return /\b(uas|pas|sas|psas)\b|akhir\s+semester|sumatif\s+akhir|penilian\s+akhir|penilaian\s+akhir/i.test(
+    title || ''
+  );
+}
+
+/**
+ * Class-aware Subject matcher: prevents grades from landing in another class's subject
+ * even when subjects share names (e.g. Informatika, Sejarah, DPK, Bahasa Inggris).
+ */
+export function findBestSubjectMatch<T extends SubjectMatchCandidate>(
+  subjects: T[],
+  rawSubjectName?: string | null,
+  studentOrExamClass?: string | null
+): T | null {
+  const cleanQuery = (rawSubjectName || '').trim();
+  if (!cleanQuery || subjects.length === 0) return null;
+
+  const activeSubjects = subjects.filter((s) => !s.status || s.status === 'ACTIVE');
+  const targetClassClean = (studentOrExamClass || '').trim();
+  const isConcreteClass =
+    Boolean(targetClassClean) &&
+    !/^(semua kelas|semua siswa|all|seluruh kelas)$/i.test(targetClassClean);
+
+  const scoped = isConcreteClass
+    ? activeSubjects.filter((s) => isClassTargetMatch(s.classTarget, targetClassClean))
+    : activeSubjects;
+
+  if (scoped.length === 0) return null;
+
+  const normQuery = normalizeSubjectLabel(cleanQuery);
+  const queryUpper = cleanQuery.toUpperCase();
+  const queryPrefix = resolveSubjectPrefix(cleanQuery);
+
+  const exact = scoped.find(
+    (s) =>
+      s.code.trim().toUpperCase() === queryUpper ||
+      normalizeSubjectLabel(s.name) === normQuery
+  );
+  if (exact) return exact;
+
+  const byPrefix = scoped.find((s) => resolveSubjectPrefix(s.name) === queryPrefix);
+  if (byPrefix) return byPrefix;
+
+  const bySubstring = scoped.find((s) => {
+    const normSubj = normalizeSubjectLabel(s.name);
+    return normSubj.includes(normQuery) || normQuery.includes(normSubj);
+  });
+  return bySubstring || null;
 }

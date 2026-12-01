@@ -4,6 +4,7 @@ import prisma from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { computeFinalScore, computeGradePredicate, cleanupLegacyDummyAssignments, DUMMY_TEACHER_KEYWORDS } from '@/lib/subject-seed';
+import { findBestSubjectMatch } from '@/lib/subject-code';
 
 export async function createAssignment(data: {
   title: string;
@@ -146,16 +147,15 @@ export async function gradeSubmission(
       });
 
       if (assignment && updated.studentName) {
-        // Cari mapel terkait di database
-        const subject = await prisma.subject.findFirst({
-          where: {
-            OR: [
-              { name: { equals: assignment.subject, mode: 'insensitive' } },
-              { name: { contains: assignment.subject, mode: 'insensitive' } },
-              { code: { equals: assignment.subject, mode: 'insensitive' } },
-            ],
-          },
+        const allSubjects = await prisma.subject.findMany({
+          where: { status: 'ACTIVE' },
+          select: { id: true, code: true, name: true, classTarget: true, status: true },
         });
+        const subject = findBestSubjectMatch(
+          allSubjects,
+          assignment.subject,
+          updated.studentClass || assignment.classTarget
+        );
 
         if (subject) {
           // Hitung rata-rata nilai seluruh tugas siswa pada mapel ini
@@ -226,6 +226,7 @@ export async function gradeSubmission(
     revalidatePath('/portal/siswa/tugas');
     revalidatePath('/portal/siswa');
     revalidatePath('/portal/guru/nilai');
+    revalidatePath('/portal/guru/eraport');
     return { success: true, data: updated };
   } catch (error: any) {
     return { error: error.message };

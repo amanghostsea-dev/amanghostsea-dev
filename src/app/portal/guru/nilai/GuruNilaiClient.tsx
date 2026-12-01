@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { 
   Award, 
   BookOpen, 
@@ -73,6 +73,12 @@ export default function GuruNilaiClient({
   const [isSaving, setIsSaving] = useState(false);
   const [rowSavingId, setRowSavingId] = useState<string | null>(null);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // Sinkronkan state tabel nilai setiap kali guru berpindah mata pelajaran atau data server diperbarui
+  useEffect(() => {
+    setGrades(initialGrades);
+    setSelectedSubjectId(activeSubject?.id || '');
+  }, [initialGrades, activeSubject?.id]);
 
   const showNotify = (type: 'success' | 'error', message: string) => {
     setNotification({ type, message });

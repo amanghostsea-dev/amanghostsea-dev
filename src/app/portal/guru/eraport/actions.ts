@@ -20,6 +20,7 @@ import {
   serializePklItems,
 } from '@/lib/eraport-types';
 import { isClassTargetMatch } from '@/lib/cbt-schedule';
+import { findBestSubjectMatch, isUasExamTitle, isUtsExamTitle } from '@/lib/subject-code';
 import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 
 async function getCurrentAuthParams() {
@@ -336,18 +337,16 @@ export async function syncClassCbtGradesToEReportAction(className: string) {
     let syncedCount = 0;
 
     for (const exam of relevantExams) {
-      // Cari subject yang cocok berdasarkan nama mapel
-      const examSubjLower = (exam.subject || '').trim().toLowerCase();
-      const targetSubject = relevantSubjects.find(
-        (s) =>
-          s.name.trim().toLowerCase() === examSubjLower ||
-          s.name.trim().toLowerCase().includes(examSubjLower) ||
-          examSubjLower.includes(s.name.trim().toLowerCase())
+      // Cari subject yang cocok secara class-aware (mendukung alias PABP/PAI, spasi, &/DAN)
+      const targetSubject = findBestSubjectMatch(
+        relevantSubjects,
+        exam.subject,
+        className
       );
       if (!targetSubject) continue;
 
-      const isUTS = /uts|pts|tengah semester/i.test(exam.title);
-      const isUAS = /uas|pas|sas|akhir semester/i.test(exam.title);
+      const isUTS = isUtsExamTitle(exam.title);
+      const isUAS = isUasExamTitle(exam.title);
 
       for (const att of exam.attempts) {
         if (att.studentClass && att.studentClass.trim().toUpperCase() !== className.trim().toUpperCase()) {

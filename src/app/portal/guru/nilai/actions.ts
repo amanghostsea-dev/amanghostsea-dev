@@ -76,7 +76,7 @@ export async function getTeacherGradingData(selectedSubjectId?: string) {
   // 3. Pastikan siswa di kelas target memiliki record nilai
   const allStudents = await prisma.user.findMany({
     where: { role: 'Siswa', status: 'Aktif' },
-    select: { name: true, nisn: true, username: true, studentClass: true },
+    select: { id: true, name: true, nisn: true, username: true, studentClass: true },
     orderBy: { name: 'asc' },
   });
 
@@ -111,6 +111,7 @@ export async function getTeacherGradingData(selectedSubjectId?: string) {
       await prisma.studentGrade.create({
         data: {
           subjectId: activeSubject.id,
+          studentId: st.id,
           studentName: st.name,
           studentNis: st.nisn || st.username,
           studentClass: sClass,
@@ -121,6 +122,11 @@ export async function getTeacherGradingData(selectedSubjectId?: string) {
           notes: '',
           updatedBy: teacherName,
         },
+      });
+    } else if (!existing.studentId) {
+      await prisma.studentGrade.update({
+        where: { id: existing.id },
+        data: { studentId: st.id, studentClass: sClass },
       });
     }
   }

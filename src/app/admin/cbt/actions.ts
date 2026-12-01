@@ -4,6 +4,7 @@ import prisma from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { isClassOverlap, CbtTimezone, DEFAULT_CBT_TIMEZONE, parseDateTimeInputToIso } from '@/lib/cbt-schedule';
+import { findBestSubjectMatch, generateSmartSubjectCode, isUasExamTitle, isUtsExamTitle } from '@/lib/subject-code';
 import { isReligiousVariantParallel, normalizeReligion } from '@/lib/cbt-religion';
 import { getKopSuratConfig, getWebSettings, getCbtTimezone } from '@/lib/settings';
 import { getDynamicClassTargets, ensureDefaultJurusans } from '@/lib/jurusan-service';
@@ -1304,45 +1305,48 @@ export async function syncCbtScoresToStudentGradesAction(examId: string, customS
       return { error: 'Belum ada siswa yang menyelesaikan (submit) ujian ini.' };
     }
 
-    // Cari subject terkait di tabel Subject
-    let targetSubject = null;
-    if (customSubjectId) {
-      targetSubject = await prisma.subject.findUnique({ where: { id: customSubjectId } });
-    }
+    const allActiveSubjects = await prisma.subject.findMany({
+      where: { status: 'ACTIVE' },
+      select: { id: true, code: true, name: true, classTarget: true, status: true },
+    });
 
-    if (!targetSubject) {
-      targetSubject = await prisma.subject.findFirst({
-        where: {
-          OR: [
-            { name: { equals: exam.subject, mode: 'insensitive' } },
-            { name: { contains: exam.subject, mode: 'insensitive' } },
-          ],
-        },
-      });
-    }
+    // Cari subject terkait secara class-aware (cegah nilai masuk ke mapel kelas lain)
+    let fallbackSubject = customSubjectId
+      ? allActiveSubjects.find((s) => s.id === customSubjectId) || null
+      : findBestSubjectMatch(allActiveSubjects, exam.subject, exam.classTarget);
 
-    if (!targetSubject) {
-      // Buat subject baru jika belum ada agar nilai tetap tersimpan rapi di kurikulum
-      targetSubject = await prisma.subject.create({
+    if (!fallbackSubject && !customSubjectId) {
+      // Buat subject baru hanya jika memang belum ada mapel aktif untuk target kelas ini
+      const newCode = generateSmartSubjectCode(
+        exam.subject,
+        exam.classTarget || 'Semua Kelas',
+        allActiveSubjects.map((s) => s.code)
+      );
+      fallbackSubject = await prisma.subject.create({
         data: {
-          code: `CBT-${(exam.subject || 'MAPEL').slice(0, 4).toUpperCase()}-${Date.now().toString().slice(-4)}`,
-          name: exam.subject,
+          code: newCode,
+          name: exam.subject.trim(),
           category: 'Muatan Kejuruan',
           classTarget: exam.classTarget || 'Semua Kelas',
           teacherName: exam.authorName || 'Guru Pengampu',
           kkm: 75,
         },
+        select: { id: true, code: true, name: true, classTarget: true, status: true },
       });
     }
 
-    const isUTS = /uts|pts|tengah semester/i.test(exam.title);
-    const isUAS = /uas|pas|akhir semester/i.test(exam.title);
+    const isUTS = isUtsExamTitle(exam.title);
+    const isUAS = isUasExamTitle(exam.title);
 
     let syncedCount = 0;
 
     for (const attempt of exam.attempts) {
       const score = Math.round(attempt.score);
       const studentClass = attempt.studentClass || exam.classTarget || 'Semua Kelas';
+      const targetSubject = customSubjectId
+        ? fallbackSubject
+        : findBestSubjectMatch(allActiveSubjects, exam.subject, studentClass) || fallbackSubject;
+      if (!targetSubject) continue;
 
       // Cari atau buat StudentGrade
       const existingGrade = await prisma.studentGrade.findFirst({
@@ -1352,9 +1356,9 @@ export async function syncCbtScoresToStudentGradesAction(examId: string, customS
         },
       });
 
-      let assignment = existingGrade && existingGrade.assignment > 0 ? existingGrade.assignment : 85;
-      let midExam = existingGrade && existingGrade.midExam > 0 ? existingGrade.midExam : 80;
-      let finalExam = existingGrade && existingGrade.finalExam > 0 ? existingGrade.finalExam : 85;
+      let assignment = existingGrade && existingGrade.assignment > 0 ? existingGrade.assignment : 0;
+      let midExam = existingGrade && existingGrade.midExam > 0 ? existingGrade.midExam : 0;
+      let finalExam = existingGrade && existingGrade.finalExam > 0 ? existingGrade.finalExam : 0;
 
       if (isUTS) {
         midExam = score;
@@ -1364,8 +1368,13 @@ export async function syncCbtScoresToStudentGradesAction(examId: string, customS
         assignment = score;
       }
 
-      // Hitung final grade
-      const finalNumeric = Math.round(assignment * 0.3 + midExam * 0.3 + finalExam * 0.4);
+      const parts = [
+        ...(assignment > 0 ? [{ v: assignment, w: 0.3 }] : []),
+        ...(midExam > 0 ? [{ v: midExam, w: 0.3 }] : []),
+        ...(finalExam > 0 ? [{ v: finalExam, w: 0.4 }] : []),
+      ];
+      const totalW = parts.reduce((s, p) => s + p.w, 0);
+      const finalNumeric = totalW > 0 ? Math.round(parts.reduce((s, p) => s + p.v * p.w, 0) / totalW) : 0;
       let finalGradeLetter = 'C';
       if (finalNumeric >= 90) finalGradeLetter = 'A';
       else if (finalNumeric >= 80) finalGradeLetter = 'B';
@@ -1410,6 +1419,7 @@ export async function syncCbtScoresToStudentGradesAction(examId: string, customS
 
     revalidatePath('/admin/cbt');
     revalidatePath('/portal/guru/nilai');
+    revalidatePath('/portal/guru/eraport');
     revalidatePath('/portal/guru/kelas');
 
     return {

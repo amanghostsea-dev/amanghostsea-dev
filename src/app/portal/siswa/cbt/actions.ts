@@ -3,6 +3,7 @@
 import prisma from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { formatScheduleDate, formatScheduleTime, getExamScheduleState, isExamTokenActive, isClassTargetMatch, formatClassTargetDisplay } from '@/lib/cbt-schedule';
+import { findBestSubjectMatch, isUasExamTitle, isUtsExamTitle } from '@/lib/subject-code';
 import { getCbtTimezone } from '@/lib/settings';
 
 export async function getExamSessionStatus(examId: string) {
@@ -501,20 +502,36 @@ export async function submitExam(
       },
     });
 
-    // 🎓 Auto-Sync Nilai Ujian ke Transkrip Nilai Siswa (StudentGrade)
+    // 🎓 Auto-Sync Nilai Ujian ke Transkrip Nilai Siswa (StudentGrade) secara class-aware
     try {
       const studentName = attempt.studentName;
-      const examTitleUpper = (attempt.exam.title || '').toUpperCase();
+      const matchedUser = studentName
+        ? await prisma.user.findFirst({
+            where: {
+              role: 'Siswa',
+              OR: [
+                { name: studentName },
+                ...(attempt.studentNis
+                  ? [{ nisn: attempt.studentNis }, { username: attempt.studentNis }]
+                  : []),
+              ],
+            },
+            select: { id: true, studentClass: true, nisn: true, username: true },
+          })
+        : null;
 
-      // Cari mapel terkait di database
-      const matchedSubject = await prisma.subject.findFirst({
-        where: {
-          OR: [
-            { name: { contains: attempt.exam.subject, mode: 'insensitive' } },
-            { code: { contains: attempt.exam.subject, mode: 'insensitive' } },
-          ],
-        },
+      const resolvedStudentClass =
+        matchedUser?.studentClass || attempt.studentClass || attempt.exam.classTarget || '';
+
+      const allSubjects = await prisma.subject.findMany({
+        where: { status: 'ACTIVE' },
+        select: { id: true, code: true, name: true, classTarget: true, status: true },
       });
+      const matchedSubject = findBestSubjectMatch(
+        allSubjects,
+        attempt.exam.subject,
+        resolvedStudentClass
+      );
 
       if (matchedSubject && studentName) {
         const existingGrade = await prisma.studentGrade.findFirst({
@@ -524,16 +541,12 @@ export async function submitExam(
           },
         });
 
-        const isMidExam = examTitleUpper.includes('UTS') || examTitleUpper.includes('PTS') || examTitleUpper.includes('TENGAH');
-        const isFinalExam = examTitleUpper.includes('UAS') || examTitleUpper.includes('PAS') || examTitleUpper.includes('AKHIR');
+        const isMidExam = isUtsExamTitle(attempt.exam.title);
+        const isFinalExam = isUasExamTitle(attempt.exam.title);
 
-        // 🛡️ ANTI-GRADE-DROP PROTECTION:
-        // Jika nilai tugas atau UTS sebelumnya masih 0 (belum diinput manual oleh guru),
-        // gunakan nilai baseline standar sekolah (85 tugas, 80 UTS) agar siswa yang baru menyelesaikan
-        // ujian UAS/CBT tidak terdzolimi mendapatkan nilai rapor 30-38 (Grade D).
-        let assignment = existingGrade && existingGrade.assignment > 0 ? existingGrade.assignment : 85;
-        let midExam = existingGrade && existingGrade.midExam > 0 ? existingGrade.midExam : 80;
-        let finalExam = existingGrade && existingGrade.finalExam > 0 ? existingGrade.finalExam : 85;
+        let assignment = existingGrade && existingGrade.assignment > 0 ? existingGrade.assignment : 0;
+        let midExam = existingGrade && existingGrade.midExam > 0 ? existingGrade.midExam : 0;
+        let finalExam = existingGrade && existingGrade.finalExam > 0 ? existingGrade.finalExam : 0;
 
         if (isMidExam) {
           midExam = finalScaledScore;
@@ -544,8 +557,16 @@ export async function submitExam(
           assignment = finalScaledScore;
         }
 
-        // Hitung nilai akhir berbobot: Tugas & Kuis 30%, UTS 30%, UAS 40%
-        const weightedScore = Math.round((assignment * 0.3) + (midExam * 0.3) + (finalExam * 0.4));
+        const evaluatedParts = [
+          ...(assignment > 0 ? [{ v: assignment, w: 0.3 }] : []),
+          ...(midExam > 0 ? [{ v: midExam, w: 0.3 }] : []),
+          ...(finalExam > 0 ? [{ v: finalExam, w: 0.4 }] : []),
+        ];
+        const totalW = evaluatedParts.reduce((s, p) => s + p.w, 0);
+        const weightedScore =
+          totalW > 0
+            ? Math.round(evaluatedParts.reduce((s, p) => s + p.v * p.w, 0) / totalW)
+            : 0;
         let finalGradeLetter = 'B';
         if (weightedScore >= 90) finalGradeLetter = 'A';
         else if (weightedScore >= 85) finalGradeLetter = 'A-';
@@ -558,6 +579,8 @@ export async function submitExam(
           await prisma.studentGrade.update({
             where: { id: existingGrade.id },
             data: {
+              studentId: existingGrade.studentId || matchedUser?.id || null,
+              studentClass: resolvedStudentClass || existingGrade.studentClass,
               assignment,
               midExam,
               finalExam,
@@ -570,9 +593,10 @@ export async function submitExam(
           await prisma.studentGrade.create({
             data: {
               subjectId: matchedSubject.id,
+              studentId: matchedUser?.id || null,
               studentName: studentName,
-              studentNis: attempt.studentNis || undefined,
-              studentClass: attempt.studentClass || 'XI TJKT 1',
+              studentNis: attempt.studentNis || matchedUser?.nisn || matchedUser?.username || undefined,
+              studentClass: resolvedStudentClass || 'XI TJKT 1',
               assignment,
               midExam,
               finalExam,
@@ -590,6 +614,7 @@ export async function submitExam(
     revalidatePath('/portal/siswa/cbt');
     revalidatePath('/portal/siswa');
     revalidatePath('/portal/guru/nilai');
+    revalidatePath('/portal/guru/eraport');
     revalidatePath('/admin/mapel');
 
     return {
