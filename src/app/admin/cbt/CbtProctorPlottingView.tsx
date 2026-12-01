@@ -63,6 +63,7 @@ export interface TeacherUserItem {
   username: string;
   role: string;
   nisn?: string | null;
+  nip?: string | null;
 }
 
 interface CbtProctorPlottingViewProps {
@@ -225,7 +226,7 @@ export default function CbtProctorPlottingView({
     const t = teachers.find(item => item.id === teacherId);
     if (t) {
       setFormProctor1Name(t.name);
-      setFormProctor1Nip(t.nisn || '');
+      setFormProctor1Nip(t.nip || t.nisn || '');
     }
   };
 

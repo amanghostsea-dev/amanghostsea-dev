@@ -27,17 +27,21 @@ import {
   PanelLeftOpen,
   Search,
   Sparkles,
-  ShieldCheck
+  ShieldCheck,
+  GraduationCap
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import SchoolLogo from '@/components/SchoolLogo';
 import { logoutAction } from '@/app/login/actions';
+import { parseJabatanList, parseWaliKelasTargets } from '@/lib/teacher-positions';
 
 interface AdminSidebarProps {
   logoUrl?: string | null;
   userRole?: string;
   userName?: string;
+  userJabatan?: string | null;
+  userWaliKelas?: string | null;
 }
 
 interface SubMenuItem {
@@ -58,7 +62,13 @@ interface MenuItem {
   subItems?: SubMenuItem[];
 }
 
-export default function AdminSidebar({ logoUrl, userRole = 'Super Admin', userName = 'Admin' }: AdminSidebarProps) {
+export default function AdminSidebar({
+  logoUrl,
+  userRole = 'Super Admin',
+  userName = 'Admin',
+  userJabatan = null,
+  userWaliKelas = null,
+}: AdminSidebarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -112,6 +122,7 @@ export default function AdminSidebar({ logoUrl, userRole = 'Super Admin', userNa
     { name: 'Ujian Online & Jadwal (CBT)', path: '/admin/cbt', icon: <MonitorPlay size={18} />, category: 'Akademik & CBT', badge: 'Smart CBT' },
     { name: 'Ruang Pengawas CBT', path: '/portal/pengawas/cbt', icon: <ShieldCheck size={18} />, category: 'Akademik & CBT', badge: 'Live' },
     { name: 'Tugas Siswa', path: '/admin/tugas', icon: <FileText size={18} />, category: 'Akademik & CBT' },
+    { name: 'E-Raport & Leger Nilai', path: '/portal/guru/eraport', icon: <GraduationCap size={18} />, category: 'Akademik & CBT', badge: 'Raport' },
 
     // 💼 PPDB & BKK
     { name: 'Modul PPDB', path: '/admin/ppdb', icon: <Database size={18} />, category: 'Kesiswaan & BKK' },
@@ -149,6 +160,10 @@ export default function AdminSidebar({ logoUrl, userRole = 'Super Admin', userNa
     { name: 'Tracer Study', path: '/admin/bkk/tracer-study', icon: <TrendingUp size={18} />, category: 'Bursa Kerja & Alumni' },
   ];
 
+  const parsedJabatanList = useMemo(() => parseJabatanList(userJabatan), [userJabatan]);
+  const parsedWaliKelasList = useMemo(() => parseWaliKelasTargets(userWaliKelas), [userWaliKelas]);
+  const isWaliKelasUser = parsedJabatanList.some(j => j.toLowerCase() === 'wali kelas') || parsedWaliKelasList.length > 0;
+
   const guruMenuItems: MenuItem[] = [
     { name: 'Jadwal & Dashboard', path: '/portal/guru', icon: <Calendar size={18} />, category: 'Pembelajaran & CBT' },
     { name: 'Mata Pelajaran & Jadwal', path: '/admin/mapel', icon: <BookOpen size={18} />, category: 'Pembelajaran & CBT' },
@@ -156,7 +171,8 @@ export default function AdminSidebar({ logoUrl, userRole = 'Super Admin', userNa
     { name: 'Tugas Pengawas CBT', path: '/portal/pengawas/cbt', icon: <ShieldCheck size={18} />, category: 'Pembelajaran & CBT', badge: 'Live' },
     { name: 'Tugas Siswa', path: '/admin/tugas', icon: <FileText size={18} />, category: 'Pembelajaran & CBT' },
     { name: 'Penilaian Siswa', path: '/portal/guru/nilai', icon: <Award size={18} />, category: 'Kelas & Penilaian' },
-    { name: 'Kelas & Siswa', path: '/portal/guru/kelas', icon: <Users size={18} />, category: 'Kelas & Penilaian' },
+    { name: 'Kelas & Siswa', path: '/portal/guru/kelas', icon: <Users size={18} />, category: 'Kelas & Penilaian', badge: isWaliKelasUser ? 'Wali Kelas' : null },
+    { name: 'E-Raport & Leger', path: '/portal/guru/eraport', icon: <GraduationCap size={18} />, category: 'Kelas & Penilaian', badge: isWaliKelasUser ? 'Raport' : null },
     { name: 'Presensi Siswa', path: '/portal/guru/presensi', icon: <CheckSquare size={18} />, category: 'Kelas & Penilaian' },
   ];
 
@@ -182,8 +198,22 @@ export default function AdminSidebar({ logoUrl, userRole = 'Super Admin', userNa
     return Array.from(map.entries());
   }, [filteredMenuItems]);
 
+  const jabatanSummaryLabel = useMemo(() => {
+    if (!isGuru || parsedJabatanList.length === 0) return null;
+    if (isWaliKelasUser && parsedWaliKelasList.length > 0) {
+      return `Wali Kelas ${parsedWaliKelasList[0]}${parsedWaliKelasList.length > 1 ? ` (+${parsedWaliKelasList.length - 1})` : ''}`;
+    }
+    return parsedJabatanList[0];
+  }, [isGuru, parsedJabatanList, isWaliKelasUser, parsedWaliKelasList]);
+
   const roleTitle = isPPDBPanitia ? 'Panitia PPDB' : isBKK ? 'Pengelola BKK' : isGuru ? 'Portal Guru' : 'SuperAdmin';
-  const roleSubtitle = isPPDBPanitia ? 'Verifikator Berkas' : isBKK ? 'Bursa Kerja Khusus' : isGuru ? `${userName}` : userName;
+  const roleSubtitle = isPPDBPanitia
+    ? 'Verifikator Berkas'
+    : isBKK
+    ? 'Bursa Kerja Khusus'
+    : isGuru
+    ? (jabatanSummaryLabel ? `${userName} • ${jabatanSummaryLabel}` : `${userName}`)
+    : userName;
 
   return (
     <>

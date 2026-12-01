@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import type { User } from '@prisma/client';
 import { 
   Users, 
@@ -32,11 +33,20 @@ import {
   UserCheck,
   Key,
   RefreshCw,
-  Lock
+  Lock,
+  Award
 } from 'lucide-react';
 import { createUser, updateUser, deleteUser, deleteBulkUsers, createBulkStudents, updateStudentClass, updateBulkStudentsClass, BulkStudentItem } from './actions';
 import ConfirmModal from '@/components/ConfirmModal';
 import { normalizeReligion, RELIGION_OPTIONS } from '@/lib/cbt-religion';
+import {
+  TEACHER_POSITION_OPTIONS,
+  parseJabatanList,
+  serializeJabatanList,
+  parseWaliKelasTargets,
+  serializeWaliKelasTargets,
+  getJabatanOptionMeta,
+} from '@/lib/teacher-positions';
 
 // Helper: Generator password acak bersih & unik (menghindari karakter ambigu 0, O, 1, l, I)
 function generateCleanRandomPassword(key: string, seed: number = 0): string {
@@ -182,6 +192,7 @@ export default function UsersCRUD({
   classTargets = [],
   studentClassMap = {},
 }: UsersCRUDProps) {
+  const router = useRouter();
   const [users, setUsers] = useState<User[]>(initialUsers || []);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [formData, setFormData] = useState({ 
@@ -192,6 +203,10 @@ export default function UsersCRUD({
     status: 'Aktif', 
     password: '',
     nisn: '',
+    nip: '',
+    jabatanList: [] as string[],
+    waliKelasList: [] as string[],
+    kaprogTarget: jurusans[0]?.code || 'TJKT',
     studentClass: classTargets.find(c => c !== 'Semua Kelas' && !c.includes('Semua Jurusan')) || 'XI TJKT 1',
     religion: 'ISLAM',
   });
@@ -344,6 +359,10 @@ export default function UsersCRUD({
       status: 'Aktif', 
       password: '', 
       nisn: '',
+      nip: '',
+      jabatanList: [],
+      waliKelasList: [],
+      kaprogTarget: defaultJurusan,
       studentClass: defaultClass,
       religion: 'ISLAM',
     });
@@ -357,6 +376,9 @@ export default function UsersCRUD({
     const matchedJurusan = jurusans.find(j => userClass.toUpperCase().includes(j.code.toUpperCase()))?.code || jurusans[0]?.code || 'TJKT';
     setSelectedJurusanCode(matchedJurusan);
 
+    const parsedJabatans = parseJabatanList((item as any).jabatan);
+    const parsedWaliTargets = parseWaliKelasTargets((item as any).waliKelasTarget);
+
     setFormData({ 
       id: item.id,
       name: item.name,
@@ -365,6 +387,10 @@ export default function UsersCRUD({
       status: item.status,
       password: '',
       nisn: item.nisn || '',
+      nip: (item as any).nip || '',
+      jabatanList: parsedJabatans,
+      waliKelasList: parsedWaliTargets,
+      kaprogTarget: (item as any).kaprogTarget || jurusans[0]?.code || 'TJKT',
       studentClass: userClass,
       religion: (item as any).religion || 'ISLAM',
     });
@@ -380,6 +406,7 @@ export default function UsersCRUD({
       if (res?.success) {
         setUsers(users.filter(u => u.id !== deleteTarget.id));
         setDeleteTarget(null);
+        router.refresh();
       } else {
         alert(res?.error || 'Gagal menghapus pengguna.');
       }
@@ -394,28 +421,83 @@ export default function UsersCRUD({
     e.preventDefault();
     setLoading(true);
     try {
+      const isGuru = formData.role === 'Guru';
+      const payload = {
+        id: formData.id,
+        name: formData.name,
+        username: formData.username,
+        role: formData.role,
+        status: formData.status,
+        password: formData.password,
+        nisn: formData.nisn,
+        nip: isGuru ? formData.nip : null,
+        jabatan: isGuru ? serializeJabatanList(formData.jabatanList) : null,
+        jabatanList: isGuru ? formData.jabatanList : [],
+        waliKelasTarget: isGuru && formData.jabatanList.includes('Wali Kelas')
+          ? serializeWaliKelasTargets(formData.waliKelasList)
+          : null,
+        kaprogTarget: isGuru && formData.jabatanList.includes('Kepala Program Keahlian')
+          ? formData.kaprogTarget
+          : null,
+        studentClass: formData.studentClass,
+        religion: formData.religion,
+      };
+
       if (isEditing) {
-        const res = await updateUser(formData.id, formData);
+        const res = await updateUser(formData.id, payload);
         if (res?.success && res.data) {
-          setUsers(users.map(u => u.id === formData.id ? res.data : u));
+          const newSaved = res.data as User;
+          const savedWaliSet = new Set(parseWaliKelasTargets(newSaved.waliKelasTarget).map(c => c.toUpperCase()));
+          setUsers(prev => prev.map(u => {
+            if (u.id === formData.id) return newSaved;
+            // Optimistik sinkronisasi jika kelas binaan diambil alih dari guru lain
+            if (savedWaliSet.size > 0 && u.waliKelasTarget) {
+              const rem = parseWaliKelasTargets(u.waliKelasTarget).filter(c => !savedWaliSet.has(c.toUpperCase()));
+              if (rem.length !== parseWaliKelasTargets(u.waliKelasTarget).length) {
+                const nextJ = rem.length === 0
+                  ? serializeJabatanList(parseJabatanList(u.jabatan).filter(j => j.toLowerCase() !== 'wali kelas'))
+                  : u.jabatan;
+                return { ...u, waliKelasTarget: serializeWaliKelasTargets(rem), jabatan: nextJ };
+              }
+            }
+            return u;
+          }));
           if (formData.role === 'Siswa' && formData.studentClass) {
             studentClassMap[formData.name] = formData.studentClass;
             if (formData.nisn) studentClassMap[formData.nisn] = formData.studentClass;
           }
           setIsModalOpen(false);
+          router.refresh();
         } else if (res?.error) {
           alert(res.error);
           return;
         }
       } else {
-        const res = await createUser(formData);
+        const res = await createUser(payload);
         if (res?.success && res.data) {
-          setUsers([res.data, ...users]);
+          const newSaved = res.data as User;
+          const savedWaliSet = new Set(parseWaliKelasTargets(newSaved.waliKelasTarget).map(c => c.toUpperCase()));
+          setUsers(prev => {
+            const cleanedPrev = prev.map(u => {
+              if (savedWaliSet.size > 0 && u.waliKelasTarget) {
+                const rem = parseWaliKelasTargets(u.waliKelasTarget).filter(c => !savedWaliSet.has(c.toUpperCase()));
+                if (rem.length !== parseWaliKelasTargets(u.waliKelasTarget).length) {
+                  const nextJ = rem.length === 0
+                    ? serializeJabatanList(parseJabatanList(u.jabatan).filter(j => j.toLowerCase() !== 'wali kelas'))
+                    : u.jabatan;
+                  return { ...u, waliKelasTarget: serializeWaliKelasTargets(rem), jabatan: nextJ };
+                }
+              }
+              return u;
+            });
+            return [newSaved, ...cleanedPrev];
+          });
           if (formData.role === 'Siswa' && formData.studentClass) {
             studentClassMap[formData.name] = formData.studentClass;
             if (formData.nisn) studentClassMap[formData.nisn] = formData.studentClass;
           }
           setIsModalOpen(false);
+          router.refresh();
         } else if (res?.error) {
           alert(res.error);
           return;
@@ -915,6 +997,41 @@ export default function UsersCRUD({
   const [filterJurusan, setFilterJurusan] = useState<string>('ALL');
   const [filterRole, setFilterRole] = useState<string>('ALL');
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
+  const [filterJabatan, setFilterJabatan] = useState<string>('ALL');
+
+  // Peta kepemilikan kelas Wali Kelas agar Admin tahu kelas mana yang sudah dipegang guru lain
+  const waliClassOwnerMap = useMemo(() => {
+    const map: Record<string, { id: string; name: string }> = {};
+    (users || []).forEach((u) => {
+      if (u.role === 'Guru' && u.waliKelasTarget) {
+        parseWaliKelasTargets(u.waliKelasTarget).forEach((cls) => {
+          map[cls.toUpperCase()] = { id: u.id, name: u.name };
+        });
+      }
+    });
+    return map;
+  }, [users]);
+
+  // Hitung jumlah guru per jabatan
+  const jabatanCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    let withJabatan = 0;
+    let withoutJabatan = 0;
+    (users || []).forEach((u) => {
+      if (u.role === 'Guru') {
+        const list = parseJabatanList(u.jabatan);
+        if (list.length > 0) {
+          withJabatan++;
+          list.forEach((j) => {
+            counts[j] = (counts[j] || 0) + 1;
+          });
+        } else {
+          withoutJabatan++;
+        }
+      }
+    });
+    return { counts, withJabatan, withoutJabatan };
+  }, [users]);
 
   // Helper untuk mendapatkan kelas siswa
   const getUserClass = (u: User) => {
@@ -1106,6 +1223,9 @@ export default function UsersCRUD({
       setFilterClass('ALL');
       setFilterJurusan('ALL');
     }
+    if (newRole !== 'ALL' && newRole !== 'Guru') {
+      setFilterJabatan('ALL');
+    }
   };
 
   // Cek apakah ada filter yang aktif
@@ -1114,6 +1234,7 @@ export default function UsersCRUD({
     filterJurusan !== 'ALL' || 
     filterRole !== 'ALL' || 
     filterStatus !== 'ALL' || 
+    filterJabatan !== 'ALL' ||
     searchQuery.trim() !== '';
 
   const handleResetFilters = () => {
@@ -1121,6 +1242,7 @@ export default function UsersCRUD({
     setFilterJurusan('ALL');
     setFilterRole('ALL');
     setFilterStatus('ALL');
+    setFilterJabatan('ALL');
     setSearchQuery('');
   };
 
@@ -1128,13 +1250,28 @@ export default function UsersCRUD({
   const filteredUsers = useMemo(() => {
     return (users || []).filter((item: User) => {
       const userClass = getUserClass(item);
+      const itemJabatans = parseJabatanList(item.jabatan);
 
       // 1. Filter Role
       if (filterRole !== 'ALL' && item.role !== filterRole) {
         return false;
       }
 
-      // 2. Filter Status
+      // 2. Filter Jabatan Guru
+      if (filterJabatan !== 'ALL') {
+        if (item.role !== 'Guru') return false;
+        if (filterJabatan === 'ANY_JABATAN') {
+          if (itemJabatans.length === 0) return false;
+        } else if (filterJabatan === 'NO_JABATAN') {
+          if (itemJabatans.length > 0) return false;
+        } else {
+          if (!itemJabatans.some((j) => j.toLowerCase() === filterJabatan.toLowerCase())) {
+            return false;
+          }
+        }
+      }
+
+      // 3. Filter Status
       if (filterStatus !== 'ALL') {
         const itemStatus = (item.status || 'Aktif').toLowerCase();
         if (itemStatus !== filterStatus.toLowerCase()) {
@@ -1142,7 +1279,7 @@ export default function UsersCRUD({
         }
       }
 
-      // 3. Filter Kelas (khusus role Siswa)
+      // 4. Filter Kelas (khusus role Siswa)
       if (filterClass !== 'ALL') {
         if (item.role !== 'Siswa') return false;
 
@@ -1167,7 +1304,7 @@ export default function UsersCRUD({
         }
       }
 
-      // 4. Filter Jurusan (khusus role Siswa)
+      // 5. Filter Jurusan (khusus role Siswa)
       if (filterJurusan !== 'ALL') {
         if (item.role !== 'Siswa') return false;
         const code = filterJurusan.toUpperCase();
@@ -1177,22 +1314,26 @@ export default function UsersCRUD({
         }
       }
 
-      // 5. Search Query (Nama, Username, NISN, Role, Kelas)
+      // 6. Search Query (Nama, Username, NISN/NIP, Role, Kelas, Jabatan Guru)
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
         const nameMatch = item.name?.toLowerCase().includes(q);
         const userMatch = item.username?.toLowerCase().includes(q);
         const roleMatch = item.role?.toLowerCase().includes(q);
         const nisnMatch = item.nisn && item.nisn.toLowerCase().includes(q);
+        const nipMatch = item.nip && item.nip.toLowerCase().includes(q);
         const classMatch = userClass.toLowerCase().includes(q);
-        if (!nameMatch && !userMatch && !roleMatch && !nisnMatch && !classMatch) {
+        const jabatanMatch = itemJabatans.some((j) => j.toLowerCase().includes(q));
+        const waliMatch = item.waliKelasTarget && item.waliKelasTarget.toLowerCase().includes(q);
+        const kaprogMatch = item.kaprogTarget && item.kaprogTarget.toLowerCase().includes(q);
+        if (!nameMatch && !userMatch && !roleMatch && !nisnMatch && !nipMatch && !classMatch && !jabatanMatch && !waliMatch && !kaprogMatch) {
           return false;
         }
       }
 
       return true;
     });
-  }, [users, filterRole, filterStatus, filterClass, filterJurusan, searchQuery, studentClassMap]);
+  }, [users, filterRole, filterStatus, filterClass, filterJurusan, filterJabatan, searchQuery, studentClassMap]);
 
   // Kalkulasi data akun terpilih untuk aksi massal
   const selectedUsers = useMemo(() => {
@@ -1295,7 +1436,7 @@ export default function UsersCRUD({
                   type="text" 
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
-                  placeholder="Cari nama, NISN, kelas, atau username..." 
+                  placeholder="Cari nama, NIP/NISN, kelas, jabatan, atau username..." 
                   className="w-full pl-10 pr-9 py-2.5 rounded-xl border border-gray-300 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:ring-2 focus:ring-indigo-500 outline-none text-sm transition-all" 
                 />
                 <Search className="absolute left-3.5 top-3 text-gray-400" size={18} />
@@ -1327,8 +1468,8 @@ export default function UsersCRUD({
               </div>
             </div>
 
-            {/* Baris 2: Grid 4 Filter (Kelas, Jurusan, Role, Status) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-gray-100 dark:border-gray-800/80">
+            {/* Baris 2: Grid Filter (Kelas, Jurusan, Role, Jabatan Guru, Status) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-3 border-t border-gray-100 dark:border-gray-800/80">
               {/* 1. Filter Kelas / Rombel */}
               <div>
                 <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1.5 flex items-center justify-between">
@@ -1416,16 +1557,46 @@ export default function UsersCRUD({
                 </select>
               </div>
 
-              {/* 4. Filter Status Akun */}
+              {/* 4. Filter Jabatan Guru */}
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1.5 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <Award size={14} className="text-amber-500" />
+                    Jabatan Guru:
+                  </span>
+                  {filterRole !== 'ALL' && filterRole !== 'Guru' && (
+                    <span className="text-[10px] text-gray-400 italic">Khusus Guru</span>
+                  )}
+                </label>
+                <select
+                  value={filterJabatan}
+                  onChange={(e) => setFilterJabatan(e.target.value)}
+                  disabled={filterRole !== 'ALL' && filterRole !== 'Guru'}
+                  className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-300 dark:border-gray-700 text-xs font-semibold text-gray-800 dark:text-gray-200 cursor-pointer focus:ring-2 focus:ring-amber-500 outline-none disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                >
+                  <option value="ALL">Semua Guru ({jabatanCounts.withJabatan + jabatanCounts.withoutJabatan})</option>
+                  <option value="ANY_JABATAN">Punya Jabatan ({jabatanCounts.withJabatan})</option>
+                  <option value="NO_JABATAN">Belum Ada Jabatan ({jabatanCounts.withoutJabatan})</option>
+                  <optgroup label="Daftar Jabatan Sekolah">
+                    {TEACHER_POSITION_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label} ({jabatanCounts.counts[opt.value] || 0})
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+              </div>
+
+              {/* 5. Filter Status Akun */}
               <div>
                 <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1.5 flex items-center gap-1.5">
-                  <CheckCircle2 size={14} className="text-amber-500" />
+                  <CheckCircle2 size={14} className="text-teal-500" />
                   Filter Status:
                 </label>
                 <select
                   value={filterStatus}
                   onChange={(e) => setFilterStatus(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-300 dark:border-gray-700 text-xs font-semibold text-gray-800 dark:text-gray-200 cursor-pointer focus:ring-2 focus:ring-amber-500 outline-none transition-all"
+                  className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-300 dark:border-gray-700 text-xs font-semibold text-gray-800 dark:text-gray-200 cursor-pointer focus:ring-2 focus:ring-teal-500 outline-none transition-all"
                 >
                   <option value="ALL">Semua Status ({users.length} Akun)</option>
                   <option value="Aktif">Status Aktif ({statusCounts.aktif} Akun)</option>
@@ -1459,11 +1630,18 @@ export default function UsersCRUD({
                     <button onClick={() => setFilterRole('ALL')} className="hover:text-emerald-900 dark:hover:text-emerald-100 transition-colors cursor-pointer" title="Hapus filter role"><X size={12} /></button>
                   </span>
                 )}
-                {filterStatus !== 'ALL' && (
+                {filterJabatan !== 'ALL' && (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-semibold">
+                    <Award size={12} />
+                    Jabatan: {filterJabatan === 'ANY_JABATAN' ? 'Punya Jabatan' : filterJabatan === 'NO_JABATAN' ? 'Belum Ada Jabatan' : filterJabatan}
+                    <button onClick={() => setFilterJabatan('ALL')} className="hover:text-amber-900 dark:hover:text-amber-100 transition-colors cursor-pointer" title="Hapus filter jabatan"><X size={12} /></button>
+                  </span>
+                )}
+                {filterStatus !== 'ALL' && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 font-semibold">
                     <CheckCircle2 size={12} />
                     Status: {filterStatus}
-                    <button onClick={() => setFilterStatus('ALL')} className="hover:text-amber-900 dark:hover:text-amber-100 transition-colors cursor-pointer" title="Hapus filter status"><X size={12} /></button>
+                    <button onClick={() => setFilterStatus('ALL')} className="hover:text-teal-900 dark:hover:text-teal-100 transition-colors cursor-pointer" title="Hapus filter status"><X size={12} /></button>
                   </span>
                 )}
                 {searchQuery.trim() && (
@@ -1561,8 +1739,8 @@ export default function UsersCRUD({
                       className="w-4 h-4 text-indigo-600 bg-gray-100 dark:bg-gray-700 border-gray-300 dark:border-gray-600 rounded focus:ring-indigo-500 cursor-pointer transition-all"
                     />
                   </th>
-                  <th className="p-4">Nama Lengkap & NISN</th>
-                  <th className="p-4">Kelas & Jurusan</th>
+                  <th className="p-4">Nama Lengkap &amp; NIP / NISN</th>
+                  <th className="p-4">Kelas / Jabatan Guru</th>
                   <th className="p-4">Username Login</th>
                   <th className="p-4">Password Awal</th>
                   <th className="p-4">Peran (Role)</th>
@@ -1625,6 +1803,16 @@ export default function UsersCRUD({
                                 <span className="text-[11px] text-amber-600 dark:text-amber-400 font-mono">NISN: Belum diisi</span>
                               )}
                             </div>
+                          ) : item.role === 'Guru' ? (
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              {item.nip ? (
+                                <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                  NIP: {item.nip}
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-gray-400 dark:text-gray-500 font-mono">NIP/NUPTK: Belum diisi</span>
+                              )}
+                            </div>
                           ) : null}
                         </td>
                         <td className="p-4">
@@ -1676,8 +1864,63 @@ export default function UsersCRUD({
                                 <span className="text-[10px] font-bold text-amber-600 dark:text-amber-300 underline ml-0.5 group-hover:text-amber-700">Atur</span>
                               </button>
                             );
+                          })() : item.role === 'Guru' ? (() => {
+                            const itemJabatans = parseJabatanList(item.jabatan);
+                            const waliTargets = parseWaliKelasTargets(item.waliKelasTarget);
+
+                            if (itemJabatans.length === 0) {
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => handleEdit(item)}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border border-dashed border-slate-300 dark:border-slate-700 hover:border-amber-400 hover:text-amber-700 dark:hover:text-amber-300 transition-colors cursor-pointer"
+                                  title="Klik untuk menetapkan jabatan & kelas binaan (misal: Wali Kelas)"
+                                >
+                                  <Award size={13} className="text-amber-500 shrink-0" />
+                                  <span>+ Atur Jabatan</span>
+                                </button>
+                              );
+                            }
+
+                            return (
+                              <div className="flex flex-col gap-1 items-start max-w-[260px]">
+                                <div className="flex flex-wrap gap-1">
+                                  {itemJabatans.map((jab) => {
+                                    const meta = getJabatanOptionMeta(jab);
+                                    const isWali = jab === 'Wali Kelas';
+                                    const isKaprog = jab === 'Kepala Program Keahlian';
+                                    return (
+                                      <span
+                                        key={jab}
+                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border shadow-2xs ${meta.badgeClass}`}
+                                        title={meta.description}
+                                      >
+                                        <Award size={11} className="shrink-0" />
+                                        <span>
+                                          {meta.shortLabel}
+                                          {isKaprog && item.kaprogTarget ? ` (${item.kaprogTarget})` : ''}
+                                        </span>
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                                {waliTargets.length > 0 && (
+                                  <div className="flex flex-wrap gap-1">
+                                    {waliTargets.map((cls) => (
+                                      <span
+                                        key={cls}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800"
+                                      >
+                                        <GraduationCap size={10} className="shrink-0" />
+                                        {cls}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
                           })() : (
-                            <span className="text-gray-300 dark:text-gray-600 font-mono text-xs pl-2" title="Bukan role siswa">-</span>
+                            <span className="text-gray-300 dark:text-gray-600 font-mono text-xs pl-2" title="Bukan role siswa / guru">-</span>
                           )}
                         </td>
                         <td className="p-4 text-gray-600 dark:text-gray-300 font-mono text-sm font-medium">
@@ -1689,6 +1932,7 @@ export default function UsersCRUD({
                         <td className="p-4">
                           <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-gray-700 dark:text-gray-300">
                             {item.role === 'Super Admin' && <Shield size={14} className="text-red-500"/>}
+                            {item.role === 'Guru' && <UserCheck size={14} className="text-emerald-500"/>}
                             {item.role === 'Admin BKK' && <Briefcase size={14} className="text-amber-500"/>}
                             {item.role === 'Panitia PPDB' && <CheckSquare size={14} className="text-blue-500"/>}
                             {item.role === 'Siswa' && <GraduationCap size={14} className="text-purple-500"/>}
@@ -1886,6 +2130,177 @@ export default function UsersCRUD({
                     </div>
                   )}
 
+                  {/* NIP, Jabatan & Wali Kelas Khusus Guru */}
+                  {formData.role === 'Guru' && (
+                    <div className="p-3.5 sm:p-4 bg-amber-50/70 dark:bg-amber-950/20 rounded-xl border border-amber-200 dark:border-amber-900/50 space-y-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-bold text-amber-950 dark:text-amber-300 flex items-center gap-1.5">
+                          <Award size={15} className="text-amber-600 shrink-0" /> Identitas &amp; Jabatan Guru (Persiapan E-Raport)
+                        </label>
+                        <span className="text-[10px] bg-amber-200/80 dark:bg-amber-800/60 text-amber-900 dark:text-amber-200 px-2 py-0.5 rounded-full font-bold shrink-0">
+                          Opsional / Multi-Jabatan
+                        </span>
+                      </div>
+
+                      {/* NIP / NUPTK */}
+                      <div>
+                        <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
+                          NIP / NUPTK Guru
+                        </label>
+                        <input
+                          type="text"
+                          value={formData.nip}
+                          onChange={(e) => setFormData((prev) => ({ ...prev, nip: e.target.value }))}
+                          placeholder="Contoh: 198805122015031002 atau -"
+                          className="w-full px-3.5 py-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white placeholder:text-gray-400 focus:ring-2 focus:ring-amber-500 outline-none transition-all font-mono text-xs font-semibold"
+                        />
+                        <p className="text-[10px] text-amber-800/80 dark:text-amber-300/80 mt-1">
+                          Dipakai otomatis untuk tanda tangan resmi E-Raport, SK, &amp; Berita Acara Pengawas CBT.
+                        </p>
+                      </div>
+
+                      {/* Pilihan Multi-Jabatan */}
+                      <div className="space-y-2 pt-2 border-t border-amber-200/70 dark:border-amber-800/40">
+                        <label className="block text-xs font-bold text-gray-700 dark:text-gray-300">
+                          Jabatan &amp; Tugas Tambahan (Bisa Pilih Lebih Dari 1)
+                        </label>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1">
+                          {TEACHER_POSITION_OPTIONS.map((opt) => {
+                            const checked = formData.jabatanList.includes(opt.value);
+                            return (
+                              <label
+                                key={opt.value}
+                                className={`flex items-start gap-2 p-2 rounded-lg border text-xs cursor-pointer transition-all ${
+                                  checked
+                                    ? 'bg-amber-100/90 dark:bg-amber-900/50 border-amber-400 dark:border-amber-600 text-amber-950 dark:text-amber-100 shadow-2xs'
+                                    : 'bg-white/80 dark:bg-gray-900/80 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-amber-300'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    setFormData((prev) => {
+                                      const exists = prev.jabatanList.includes(opt.value);
+                                      const nextJabatanList = exists
+                                        ? prev.jabatanList.filter((j) => j !== opt.value)
+                                        : [...prev.jabatanList, opt.value];
+                                      return {
+                                        ...prev,
+                                        jabatanList: nextJabatanList,
+                                      };
+                                    });
+                                  }}
+                                  className="mt-0.5 w-3.5 h-3.5 text-amber-600 rounded focus:ring-amber-500 cursor-pointer shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <div className="font-bold leading-tight">{opt.label}</div>
+                                  <div className="text-[10px] text-gray-500 dark:text-gray-400 leading-snug line-clamp-2 mt-0.5">
+                                    {opt.description}
+                                  </div>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Target Kelas Binaan jika Jabatan = Wali Kelas */}
+                      {formData.jabatanList.includes('Wali Kelas') && (
+                        <div className="pt-2.5 border-t border-amber-200/80 dark:border-amber-800/40 space-y-2 animate-in fade-in duration-150">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="text-xs font-bold text-purple-950 dark:text-purple-300 flex items-center gap-1">
+                              <GraduationCap size={14} className="text-purple-600 shrink-0" /> Pilih Kelas Binaan Wali Kelas *
+                            </label>
+                            <span className="text-[10px] font-semibold text-purple-700 dark:text-purple-300">
+                              ✓ Sinkron ke Rombel
+                            </span>
+                          </div>
+                          {allClassOptions.length === 0 ? (
+                            <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                              Belum ada daftar kelas. Tambahkan kelas di menu Jurusan &amp; Rombel terlebih dahulu.
+                            </p>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-2 rounded-lg bg-white/80 dark:bg-gray-900/70 border border-purple-200 dark:border-purple-800/50">
+                              {allClassOptions.map((cls) => {
+                                const isSelected = formData.waliKelasList.some(
+                                  (c) => c.toUpperCase() === cls.toUpperCase()
+                                );
+                                const owner = waliClassOwnerMap[cls.toUpperCase()];
+                                const ownedByOther = owner && owner.id !== formData.id;
+
+                                return (
+                                  <button
+                                    key={cls}
+                                    type="button"
+                                    onClick={() => {
+                                      setFormData((prev) => {
+                                        const exists = prev.waliKelasList.some(
+                                          (c) => c.toUpperCase() === cls.toUpperCase()
+                                        );
+                                        const nextWali = exists
+                                          ? prev.waliKelasList.filter(
+                                              (c) => c.toUpperCase() !== cls.toUpperCase()
+                                            )
+                                          : [...prev.waliKelasList, cls];
+                                        return { ...prev, waliKelasList: nextWali };
+                                      });
+                                    }}
+                                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer flex items-center gap-1 ${
+                                      isSelected
+                                        ? 'bg-purple-600 text-white border-purple-600 shadow-xs'
+                                        : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-purple-400'
+                                    }`}
+                                    title={ownedByOther ? `Saat ini dipegang oleh ${owner.name} (klik untuk memindahkan)` : `Pilih ${cls} sebagai kelas binaan`}
+                                  >
+                                    {isSelected && <Check size={11} className="shrink-0" />}
+                                    <span>{cls}</span>
+                                    {ownedByOther && (
+                                      <span className={`text-[9px] font-normal px-1 rounded ${
+                                        isSelected ? 'bg-white/20 text-white' : 'bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-300'
+                                      }`}>
+                                        ({owner.name.split(' ')[0]})
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                          {formData.waliKelasList.length === 0 ? (
+                            <p className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold">
+                              * Pilih minimal 1 kelas binaan untuk jabatan Wali Kelas.
+                            </p>
+                          ) : (
+                            <p className="text-[11px] text-purple-700 dark:text-purple-300 font-medium">
+                              Terpilih: <strong>{formData.waliKelasList.join(', ')}</strong> (Otomatis sinkron dengan Manajemen Kelas &amp; Portal Wali Kelas).
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Target Jurusan jika Jabatan = Kepala Program Keahlian (Kaprog) */}
+                      {formData.jabatanList.includes('Kepala Program Keahlian') && (
+                        <div className="pt-2.5 border-t border-amber-200/80 dark:border-amber-800/40 space-y-1.5 animate-in fade-in duration-150">
+                          <label className="block text-xs font-bold text-indigo-950 dark:text-indigo-300 flex items-center gap-1">
+                            <Layers size={13} className="text-indigo-600" /> Jurusan Binaan Kaprog
+                          </label>
+                          <select
+                            value={formData.kaprogTarget || jurusans[0]?.code || 'TJKT'}
+                            onChange={(e) => setFormData((prev) => ({ ...prev, kaprogTarget: e.target.value }))}
+                            className="w-full px-3 py-2 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white text-xs font-bold focus:ring-2 focus:ring-indigo-500 outline-none cursor-pointer"
+                          >
+                            {jurusans.map((j) => (
+                              <option key={j.id} value={j.code}>
+                                {j.code} - {j.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-2 gap-3 sm:gap-4">
                     <div>
                       <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 dark:text-gray-300 mb-1.5">Username Login *</label>
@@ -1895,7 +2310,7 @@ export default function UsersCRUD({
                         value={formData.username} 
                         onChange={e => setFormData({...formData, username: e.target.value})} 
                         className="w-full px-4 py-2.5 rounded-xl border border-gray-300 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:bg-white dark:focus:bg-gray-800 focus:ring-2 focus:ring-indigo-500 outline-none transition-all font-mono text-sm" 
-                        placeholder="username atau NISN"
+                        placeholder={formData.role === 'Guru' ? 'username login guru' : 'username atau NISN'}
                       />
                     </div>
                     <div>

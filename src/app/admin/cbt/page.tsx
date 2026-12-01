@@ -145,6 +145,7 @@ export default async function AdminCbtPage({
         username: true,
         role: true,
         nisn: true,
+        nip: true,
       },
       orderBy: { name: 'asc' },
     }),

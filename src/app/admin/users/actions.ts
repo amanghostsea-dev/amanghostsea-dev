@@ -4,6 +4,17 @@ import prisma from '@/lib/prisma'
 import { revalidatePath } from 'next/cache'
 import { requireSuperAdmin } from '@/lib/auth'
 import { normalizeReligion } from '@/lib/cbt-religion'
+import {
+  parseJabatanList,
+  serializeJabatanList,
+  parseWaliKelasTargets,
+  serializeWaliKelasTargets,
+  hasJabatan,
+} from '@/lib/teacher-positions'
+import {
+  syncTeacherWaliKelasToClasses,
+  clearDeletedTeachersFromClasses,
+} from '@/lib/teacher-sync-service'
 
 export async function getUsers() {
   await requireSuperAdmin();
@@ -18,6 +29,11 @@ export async function createUser(data: {
   role: string;
   status: string;
   nisn?: string | null;
+  nip?: string | null;
+  jabatan?: string | null;
+  jabatanList?: string[];
+  waliKelasTarget?: string | null;
+  kaprogTarget?: string | null;
   password?: string;
   studentClass?: string | null;
   religion?: string | null;
@@ -26,6 +42,7 @@ export async function createUser(data: {
   try {
     const username = data.username.trim();
     const nisn = data.nisn && data.nisn.trim() !== '' ? data.nisn.trim() : null;
+    const isTeacher = data.role === 'Guru';
 
     // Check username uniqueness
     const existingUsername = await prisma.user.findUnique({
@@ -49,6 +66,22 @@ export async function createUser(data: {
       ? data.password.trim()
       : (nisn || Math.random().toString(36).slice(-8));
 
+    const normalizedJabatan = isTeacher
+      ? serializeJabatanList(data.jabatanList ?? parseJabatanList(data.jabatan))
+      : null;
+    const isWaliKelas = isTeacher && hasJabatan(normalizedJabatan, 'Wali Kelas');
+    const isKaprog = isTeacher && hasJabatan(normalizedJabatan, 'Kepala Program Keahlian');
+
+    const normalizedWaliTarget = isWaliKelas
+      ? serializeWaliKelasTargets(parseWaliKelasTargets(data.waliKelasTarget))
+      : null;
+    const normalizedKaprogTarget = isKaprog ? (data.kaprogTarget?.trim() || null) : null;
+    const normalizedNip = isTeacher ? (data.nip?.trim() || null) : null;
+
+    if (isWaliKelas && !normalizedWaliTarget) {
+      return { error: 'Silakan pilih minimal 1 Kelas Binaan karena jabatan Wali Kelas dipilih.' };
+    }
+
     const newUser = await prisma.user.create({
       data: {
         name: data.name.trim(),
@@ -56,11 +89,25 @@ export async function createUser(data: {
         role: data.role,
         status: data.status,
         nisn,
+        nip: normalizedNip,
+        jabatan: normalizedJabatan,
+        waliKelasTarget: normalizedWaliTarget,
+        kaprogTarget: normalizedKaprogTarget,
         password,
         studentClass: data.role === 'Siswa' ? (data.studentClass?.trim() || null) : null,
         religion: data.role === 'Siswa' ? (data.religion?.trim() || null) : null,
       }
     });
+
+    // Sinkronkan jabatan Wali Kelas <-> Manajemen Kelas & Rombel (2 Arah)
+    if (isTeacher) {
+      await syncTeacherWaliKelasToClasses({
+        userId: newUser.id,
+        teacherName: newUser.name,
+        isWaliKelas,
+        waliKelasTarget: newUser.waliKelasTarget,
+      });
+    }
 
     // Jika role Siswa dan ada kelas/jurusan, sinkronkan ke buku nilai rapor (StudentGrade)
     if (data.role === 'Siswa' && data.studentClass) {
@@ -103,6 +150,8 @@ export async function createUser(data: {
     }
 
     revalidatePath('/admin/users');
+    revalidatePath('/admin/jurusan');
+    revalidatePath('/portal/guru');
     revalidatePath('/portal/guru/kelas');
     revalidatePath('/portal/guru/nilai');
     return { success: true, data: newUser };
@@ -118,6 +167,11 @@ export async function updateUser(id: string, data: {
   role: string;
   status: string;
   nisn?: string | null;
+  nip?: string | null;
+  jabatan?: string | null;
+  jabatanList?: string[];
+  waliKelasTarget?: string | null;
+  kaprogTarget?: string | null;
   password?: string;
   studentClass?: string | null;
   religion?: string | null;
@@ -126,6 +180,7 @@ export async function updateUser(id: string, data: {
   try {
     const username = data.username.trim();
     const nisn = data.nisn && data.nisn.trim() !== '' ? data.nisn.trim() : null;
+    const isTeacher = data.role === 'Guru';
 
     // Check username uniqueness
     const existingUser = await prisma.user.findUnique({
@@ -145,12 +200,32 @@ export async function updateUser(id: string, data: {
       }
     }
 
+    const normalizedJabatan = isTeacher
+      ? serializeJabatanList(data.jabatanList ?? parseJabatanList(data.jabatan))
+      : null;
+    const isWaliKelas = isTeacher && hasJabatan(normalizedJabatan, 'Wali Kelas');
+    const isKaprog = isTeacher && hasJabatan(normalizedJabatan, 'Kepala Program Keahlian');
+
+    const normalizedWaliTarget = isWaliKelas
+      ? serializeWaliKelasTargets(parseWaliKelasTargets(data.waliKelasTarget))
+      : null;
+    const normalizedKaprogTarget = isKaprog ? (data.kaprogTarget?.trim() || null) : null;
+    const normalizedNip = isTeacher ? (data.nip?.trim() || null) : null;
+
+    if (isWaliKelas && !normalizedWaliTarget) {
+      return { error: 'Silakan pilih minimal 1 Kelas Binaan karena jabatan Wali Kelas dipilih.' };
+    }
+
     const updateData: {
       name: string;
       username: string;
       role: string;
       status: string;
       nisn: string | null;
+      nip: string | null;
+      jabatan: string | null;
+      waliKelasTarget: string | null;
+      kaprogTarget: string | null;
       password?: string;
       studentClass?: string | null;
       religion?: string | null;
@@ -160,6 +235,10 @@ export async function updateUser(id: string, data: {
       role: data.role,
       status: data.status,
       nisn,
+      nip: normalizedNip,
+      jabatan: normalizedJabatan,
+      waliKelasTarget: normalizedWaliTarget,
+      kaprogTarget: normalizedKaprogTarget,
       studentClass: data.role === 'Siswa' ? (data.studentClass?.trim() || null) : null,
       religion: data.role === 'Siswa' ? (data.religion?.trim() || null) : null,
     };
@@ -171,6 +250,14 @@ export async function updateUser(id: string, data: {
     const updated = await prisma.user.update({
       where: { id },
       data: updateData
+    });
+
+    // Selalu sinkronkan Manajemen Kelas & Rombel (otomatis membersihkan jika role bukan lagi Guru / jabatan Wali Kelas dicabut)
+    await syncTeacherWaliKelasToClasses({
+      userId: updated.id,
+      teacherName: updated.name,
+      isWaliKelas,
+      waliKelasTarget: updated.waliKelasTarget,
     });
 
     // Jika role Siswa dan ada kelas/jurusan, perbarui kelas di buku rapor (StudentGrade)
@@ -186,6 +273,8 @@ export async function updateUser(id: string, data: {
     }
 
     revalidatePath('/admin/users');
+    revalidatePath('/admin/jurusan');
+    revalidatePath('/portal/guru');
     revalidatePath('/portal/guru/kelas');
     revalidatePath('/portal/guru/nilai');
     return { success: true, data: updated };
@@ -200,6 +289,10 @@ export async function deleteUser(id: string) {
   try {
     const user = await prisma.user.findUnique({ where: { id } });
     await prisma.user.delete({ where: { id } });
+
+    if (user?.role === 'Guru') {
+      await clearDeletedTeachersFromClasses([user.id], [user.name]);
+    }
 
     // Hapus juga grade terkait jika siswa dihapus
     if (user?.role === 'Siswa') {
@@ -216,6 +309,8 @@ export async function deleteUser(id: string) {
     }
 
     revalidatePath('/admin/users');
+    revalidatePath('/admin/jurusan');
+    revalidatePath('/portal/guru');
     revalidatePath('/portal/guru/kelas');
     return { success: true };
   } catch (error: unknown) {
@@ -247,6 +342,7 @@ export async function deleteBulkUsers(ids: string[]) {
     }
 
     const safeIds = safeUsers.map(u => u.id);
+    const teacherUsers = safeUsers.filter(u => u.role === 'Guru');
     const studentNames = safeUsers.filter(u => u.role === 'Siswa').map(u => u.name);
     const studentNisns = safeUsers.filter(u => u.role === 'Siswa' && u.nisn).map(u => u.nisn as string);
 
@@ -254,6 +350,13 @@ export async function deleteBulkUsers(ids: string[]) {
     const deleteResult = await prisma.user.deleteMany({
       where: { id: { in: safeIds } }
     });
+
+    if (teacherUsers.length > 0) {
+      await clearDeletedTeachersFromClasses(
+        teacherUsers.map(t => t.id),
+        teacherUsers.map(t => t.name)
+      );
+    }
 
     // Hapus juga data nilai rapor jika akun siswa dihapus
     if (studentNames.length > 0 || studentNisns.length > 0) {
@@ -272,6 +375,8 @@ export async function deleteBulkUsers(ids: string[]) {
     }
 
     revalidatePath('/admin/users');
+    revalidatePath('/admin/jurusan');
+    revalidatePath('/portal/guru');
     revalidatePath('/portal/guru/kelas');
     return {
       success: true,

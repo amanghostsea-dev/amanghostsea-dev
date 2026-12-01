@@ -32,9 +32,19 @@ import {
   Key,
   Search,
   Filter,
-  Layers
+  Layers,
+  Lock,
+  Trophy
 } from 'lucide-react';
 import { formatExamScheduleRange, getExamScheduleDetails, getExamScheduleState } from '@/lib/cbt-schedule';
+import type {
+  EReportSettingsConfig,
+  EReportSignatoryInfo,
+  EReportStudentRow,
+} from '@/lib/eraport-types';
+import type { KopSuratConfig } from '@/app/admin/settings/types';
+import ERaportDocumentView from '@/components/eraport/ERaportDocumentView';
+import { CbtPrintModalWrapper } from '@/components/cbt/CbtOfficialPrintComponents';
 
 interface ExamItem {
   id: string;
@@ -88,6 +98,15 @@ interface GradeItem {
   notes?: string;
 }
 
+interface StudentEReportBundle {
+  student: EReportStudentRow | null;
+  signatories: EReportSignatoryInfo;
+  settings: EReportSettingsConfig;
+  kopSuratConfig: KopSuratConfig;
+  jurusanName: string;
+  totalClassStudents: number;
+}
+
 interface SiswaDashboardClientProps {
   studentName: string;
   studentNis: string;
@@ -97,6 +116,7 @@ interface SiswaDashboardClientProps {
   schedule: ScheduleItem[];
   grades: GradeItem[];
   pendingAssignmentsCount?: number;
+  eReportData?: StudentEReportBundle | null;
   logoutAction: () => Promise<void>;
 }
 
@@ -109,11 +129,13 @@ export default function SiswaDashboardClient({
   schedule: initialSchedule,
   grades: initialGrades,
   pendingAssignmentsCount = 0,
+  eReportData = null,
   logoutAction,
 }: SiswaDashboardClientProps) {
-  // Navigation tabs: 'dashboard' | 'jadwal' | 'nilai'
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'jadwal' | 'nilai'>('dashboard');
+  // Navigation tabs: 'dashboard' | 'jadwal' | 'nilai' | 'eraport'
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'jadwal' | 'nilai' | 'eraport'>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isEReportPrintOpen, setIsEReportPrintOpen] = useState(false);
 
   // Absensi Modal State
   const [isAbsensiModalOpen, setIsAbsensiModalOpen] = useState(false);
@@ -335,6 +357,34 @@ export default function SiswaDashboardClient({
               }`}
             >
               {calculatedGpa > 0 ? `IPK ${calculatedGpa.toFixed(2)}` : `${fullGrades.length} Mapel`}
+            </span>
+          </button>
+
+          {/* 3b. E-Raport Resmi (Instant Tab) */}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('eraport');
+              setMobileMenuOpen(false);
+            }}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-medium text-sm transition-all cursor-pointer ${
+              activeTab === 'eraport'
+                ? 'bg-indigo-600 text-white font-bold shadow-md shadow-indigo-500/20'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Award size={19} />
+            <span className="flex-1 text-left">E-Raport Resmi</span>
+            <span
+              className={`text-[10px] px-2 py-0.5 rounded-full font-bold transition-colors ${
+                activeTab === 'eraport'
+                  ? 'bg-white/20 text-white'
+                  : eReportData?.student?.isPublishedToStudent
+                  ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              {eReportData?.student?.isPublishedToStudent ? 'Terbit' : 'Draft'}
             </span>
           </button>
 
@@ -844,7 +894,14 @@ export default function SiswaDashboardClient({
                   Rekapitulasi Tugas, Penilaian Tengah Semester (PTS), & Penilaian Akhir Semester (PAS) • <strong>{studentClass}</strong>
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('eraport')}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm shadow-indigo-500/20"
+                >
+                  <Award size={14} /> Buka E-Raport Resmi
+                </button>
                 <button
                   type="button"
                   onClick={() => window.print()}
@@ -1099,7 +1156,156 @@ export default function SiswaDashboardClient({
             </div>
           </div>
         )}
+
+        {/* ==================================================== */}
+        {/* 📜 VIEW 4: E-RAPORT RESMI SISWA (CURRICULUM MERDEKA) */}
+        {/* ==================================================== */}
+        {activeTab === 'eraport' && (
+          <div className="space-y-6 animate-in fade-in duration-200">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 p-5 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-sm">
+              <div>
+                <h2 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Award size={22} className="text-indigo-600" /> E-Raport Resmi Peserta Didik
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {eReportData
+                    ? `Tahun Pelajaran ${eReportData.settings.academicYear} • Semester ${eReportData.settings.semester} • Wali Kelas: ${eReportData.signatories.waliKelasName}`
+                    : `Kelas ${studentClass}`}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {eReportData?.student?.isPublishedToStudent && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEReportPrintOpen(true)}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm shadow-emerald-500/20"
+                  >
+                    <Printer size={14} /> Cetak / Simpan PDF E-Raport
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('nilai')}
+                  className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  Lihat Transkrip Nilai
+                </button>
+              </div>
+            </div>
+
+            {!eReportData || !eReportData.student ? (
+              <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-8 text-center space-y-3">
+                <GraduationCap className="w-12 h-12 mx-auto text-indigo-400" />
+                <h3 className="font-bold text-base text-slate-900 dark:text-white">
+                  Data E-Raport Sedang Disiapkan
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                  Data rapor untuk kelas <strong>{studentClass || '-'}</strong> sedang disinkronkan oleh Wali Kelas dan Kurikulum.
+                </p>
+              </div>
+            ) : !eReportData.student.isPublishedToStudent ? (
+              <div className="bg-white dark:bg-slate-900 rounded-3xl border border-amber-200 dark:border-amber-800/60 p-6 sm:p-8 shadow-sm space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4 border-b border-slate-100 dark:border-slate-800 pb-5">
+                  <div className="w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                    <Lock size={24} />
+                  </div>
+                  <div>
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300 mb-1">
+                      Status: Draft (Menunggu Penerbitan Wali Kelas)
+                    </span>
+                    <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                      E-Raport Semester {eReportData.settings.semester} ({eReportData.settings.academicYear}) Belum Diterbitkan
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                      Wali Kelas Anda (<strong>{eReportData.signatories.waliKelasName}</strong>
+                      {eReportData.signatories.waliKelasNip ? ` • NIP ${eReportData.signatories.waliKelasNip}` : ''}) sedang melengkapi rekapitulasi nilai, presensi, dan catatan akhir semester. Halaman cetak resmi akan terbuka otomatis setelah status diubah menjadi <strong>Terbit</strong>.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60">
+                    <div className="text-slate-500 font-semibold">Mapel Dinilai</div>
+                    <div className="text-lg font-extrabold text-slate-900 dark:text-white mt-0.5">
+                      {eReportData.student.totalEvaluated} / {eReportData.student.subjects.length}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60">
+                    <div className="text-slate-500 font-semibold">Rata-Rata Sementara</div>
+                    <div className="text-lg font-extrabold text-indigo-600 dark:text-indigo-400 mt-0.5">
+                      {eReportData.student.totalEvaluated > 0
+                        ? eReportData.student.averageScore.toFixed(1)
+                        : '-'}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60">
+                    <div className="text-slate-500 font-semibold">Kehadiran (S/I/A)</div>
+                    <div className="text-lg font-extrabold text-slate-900 dark:text-white mt-0.5 font-mono">
+                      {eReportData.student.sickDays}/{eReportData.student.permitDays}/
+                      {eReportData.student.absentDays}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60">
+                    <div className="text-slate-500 font-semibold">Ketuntasan KKM</div>
+                    <div className="text-lg font-extrabold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                      {eReportData.student.passedCount} Mapel
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-200 font-semibold">
+                    <Trophy size={16} className="text-emerald-600 shrink-0" />
+                    <span>
+                      E-Raport Resmi Semester {eReportData.settings.semester} ({eReportData.settings.academicYear}) telah diterbitkan oleh Wali Kelas{' '}
+                      <strong>{eReportData.signatories.waliKelasName}</strong>.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsEReportPrintOpen(true)}
+                    className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Printer size={13} /> Buka Mode Cetak / Simpan PDF
+                  </button>
+                </div>
+
+                <ERaportDocumentView
+                  student={eReportData.student}
+                  signatories={eReportData.signatories}
+                  settings={eReportData.settings}
+                  kopSuratConfig={eReportData.kopSuratConfig}
+                  jurusanName={eReportData.jurusanName}
+                  showRanking={true}
+                />
+              </div>
+            )}
+          </div>
+        )}
       </main>
+
+      {/* Modal Cetak E-Raport Resmi Siswa (#cbt-print-portal) */}
+      {eReportData?.student?.isPublishedToStudent && (
+        <CbtPrintModalWrapper
+          isOpen={isEReportPrintOpen}
+          onClose={() => setIsEReportPrintOpen(false)}
+          title={`E-Raport Resmi — ${eReportData.student.studentName}`}
+          subtitle={`${eReportData.settings.academicYear} • Semester ${eReportData.settings.semester}`}
+          printButtonText="Cetak / Simpan sebagai PDF"
+          maxWidth="max-w-5xl"
+        >
+          <ERaportDocumentView
+            student={eReportData.student}
+            signatories={eReportData.signatories}
+            settings={eReportData.settings}
+            kopSuratConfig={eReportData.kopSuratConfig}
+            jurusanName={eReportData.jurusanName}
+            showRanking={true}
+          />
+        </CbtPrintModalWrapper>
+      )}
 
       {/* ==================================================== */}
       {/* 📸 MODAL PRESENSI QR CODE & GEOLOCATION */}

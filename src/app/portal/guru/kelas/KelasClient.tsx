@@ -24,17 +24,37 @@ export interface StudentItem {
 export default function KelasClient({
   students,
   teacherName,
-  teacherWaliClass = 'XI TJKT 1',
+  teacherWaliClass = '',
+  teacherWaliClasses = [],
+  teacherJabatan = [],
+  teacherNip = null,
   classTargets = ['Semua Kelas', 'X TJKT 1', 'XI TJKT 1', 'XII TJKT 1', 'X DKV 1', 'XI DKV 1', 'XII DKV 1', 'X MPLB 1', 'XI MPLB 1', 'XII MPLB 1'],
 }: {
   students: StudentItem[];
   teacherName: string;
   teacherWaliClass?: string;
+  teacherWaliClasses?: string[];
+  teacherJabatan?: string[];
+  teacherNip?: string | null;
   classTargets?: string[];
   jurusans?: Array<{ id: string; name: string; code: string }>;
 }) {
+  const effectiveWaliClasses = useMemo(() => {
+    const list = teacherWaliClasses && teacherWaliClasses.length > 0
+      ? teacherWaliClasses
+      : (teacherWaliClass ? [teacherWaliClass] : []);
+    return list.filter(Boolean);
+  }, [teacherWaliClasses, teacherWaliClass]);
+
+  const effectiveWaliUpperSet = useMemo(
+    () => new Set(effectiveWaliClasses.map((c) => c.trim().toUpperCase())),
+    [effectiveWaliClasses]
+  );
+
   const [searchTerm, setSearchTerm] = useState('');
-  const [selectedClass, setSelectedClass] = useState('ALL');
+  const [selectedClass, setSelectedClass] = useState(
+    effectiveWaliClasses.length === 1 ? effectiveWaliClasses[0] : 'ALL'
+  );
 
   // Kumpulan opsi kelas yang disinkronkan dengan Master Data Admin Utama
   const classOptions = useMemo(() => {
@@ -60,7 +80,7 @@ export default function KelasClient({
       });
 
     specificClasses.forEach((c) => {
-      const isWali = c.trim().toUpperCase() === teacherWaliClass.trim().toUpperCase();
+      const isWali = effectiveWaliUpperSet.has(c.trim().toUpperCase());
       list.push({
         id: c,
         label: isWali ? `${c} (Wali Kelas)` : c,
@@ -68,7 +88,7 @@ export default function KelasClient({
     });
 
     return list;
-  }, [classTargets, teacherWaliClass]);
+  }, [classTargets, effectiveWaliUpperSet]);
 
   // Filter Siswa Akurat Sesuai Data Sinkron Admin Utama
   const filteredStudents = useMemo(() => {
@@ -124,13 +144,36 @@ export default function KelasClient({
           <h1 className="text-3xl font-bold text-gray-900 dark:text-white tracking-tight">
             Daftar Kelas & Siswa
           </h1>
-          <p className="text-gray-500 dark:text-gray-400 text-sm mt-1">
-            Wali Kelas: <strong className="text-gray-900 dark:text-white">{teacherName}</strong> ({teacherWaliClass})
+          <p className="text-gray-500 dark:text-gray-400 text-sm mt-1 flex flex-wrap items-center gap-2">
+            <span>
+              Guru: <strong className="text-gray-900 dark:text-white">{teacherName}</strong>
+            </span>
+            {teacherNip && (
+              <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono text-xs border border-slate-200 dark:border-slate-700">
+                NIP: {teacherNip}
+              </span>
+            )}
+            {effectiveWaliClasses.length > 0 ? (
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-xs font-bold border border-amber-300 dark:border-amber-700">
+                Wali Kelas: {effectiveWaliClasses.join(', ')}
+              </span>
+            ) : (
+              <span className="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-xs font-semibold">
+                {teacherJabatan.length > 0 ? teacherJabatan.join(', ') : 'Guru Mata Pelajaran'}
+              </span>
+            )}
           </p>
         </div>
 
-        {/* Info Sinkronisasi Admin Utama (Pengganti Tombol Tambah/Import) */}
-        <div className="flex items-center gap-2">
+        {/* Info Sinkronisasi Admin Utama & Link E-Raport */}
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={selectedClass && selectedClass !== 'Semua Kelas' ? `/portal/guru/eraport?kelas=${encodeURIComponent(selectedClass)}` : '/portal/guru/eraport'}
+            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-2 shadow-sm transition-all"
+          >
+            <GraduationCap size={16} />
+            <span>Buka E-Raport &amp; Leger Nilai</span>
+          </Link>
           <div className="px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-xs text-slate-600 dark:text-slate-300 font-medium flex items-center gap-2 shadow-sm">
             <ShieldCheck size={16} className="text-emerald-500 shrink-0" />
             <span>Master Data Siswa Terkelola Terpusat oleh Admin Utama</span>
@@ -168,9 +211,13 @@ export default function KelasClient({
           <div className="w-12 h-12 rounded-xl bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400 flex items-center justify-center font-bold">
             <GraduationCap size={24} />
           </div>
-          <div>
-            <div className="text-2xl font-bold text-gray-900 dark:text-white">{teacherWaliClass}</div>
-            <div className="text-xs text-gray-500 dark:text-gray-400 font-medium">Kelas Utama Wali</div>
+          <div className="min-w-0">
+            <div className="text-xl font-bold text-gray-900 dark:text-white truncate">
+              {effectiveWaliClasses.length > 0 ? effectiveWaliClasses.join(', ') : 'Belum Diplot'}
+            </div>
+            <div className="text-xs text-gray-500 dark:text-gray-400 font-medium">
+              {effectiveWaliClasses.length > 0 ? 'Kelas Binaan Wali Kelas' : 'Status Jabatan Wali Kelas'}
+            </div>
           </div>
         </div>
       </div>
@@ -257,7 +304,7 @@ export default function KelasClient({
                           <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold bg-[#5fa08d]/10 text-[#4d8675] dark:text-[#8bb79e] border border-[#5fa08d]/25">
                             {s.studentClass}
                           </span>
-                          {s.studentClass.trim().toUpperCase() === teacherWaliClass.trim().toUpperCase() && (
+                          {effectiveWaliUpperSet.has(s.studentClass.trim().toUpperCase()) && (
                             <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
                               Wali Kelas
                             </span>

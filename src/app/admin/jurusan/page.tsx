@@ -26,6 +26,7 @@ export default async function JurusanPage({
         name: true,
         username: true,
         role: true,
+        nip: true,
       },
       orderBy: { name: "asc" },
     }),

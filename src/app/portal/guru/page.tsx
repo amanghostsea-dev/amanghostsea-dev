@@ -1,15 +1,20 @@
-import { Calendar, Users, FileText, CheckSquare, Clock, BookOpen, LogOut, MonitorPlay, Key, Play, Square, Award, ArrowRight, ShieldCheck, Sparkles } from "lucide-react";
+import { Calendar, Users, FileText, CheckSquare, Clock, BookOpen, LogOut, MonitorPlay, Key, Play, Square, Award, ArrowRight, ShieldCheck, Sparkles, GraduationCap, Briefcase } from "lucide-react";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import prisma from "@/lib/prisma";
 import { logoutAction } from "@/app/login/actions";
+import { parseJabatanList, parseWaliKelasTargets, getJabatanOptionMeta } from "@/lib/teacher-positions";
 
 export const dynamic = 'force-dynamic';
 
 export default async function PortalGuru() {
   const cookieStore = await cookies();
-  const authName = cookieStore.get('auth_name')?.value;
-  const authUser = cookieStore.get('auth_user')?.value;
+  const rawAuthName = cookieStore.get('auth_name')?.value;
+  const rawAuthUser = cookieStore.get('auth_user')?.value;
+  let authName = rawAuthName;
+  let authUser = rawAuthUser;
+  try { if (rawAuthName) authName = decodeURIComponent(rawAuthName); } catch {}
+  try { if (rawAuthUser) authUser = decodeURIComponent(rawAuthUser); } catch {}
 
   let teacherName = authName;
   let dbUser: any = null;
@@ -22,12 +27,16 @@ export default async function PortalGuru() {
             ...(authName ? [{ name: authName }] : []),
           ]
         },
-        select: { id: true, name: true, role: true }
+        select: { id: true, name: true, role: true, nip: true, jabatan: true, waliKelasTarget: true, kaprogTarget: true }
       });
       if (dbUser && dbUser.name) teacherName = dbUser.name;
     } catch {}
   }
   if (!teacherName) teacherName = 'Guru Mata Pelajaran';
+
+  const teacherJabatans = parseJabatanList(dbUser?.jabatan);
+  const waliKelasList = parseWaliKelasTargets(dbUser?.waliKelasTarget);
+  const teacherNip = dbUser?.nip || null;
 
   const isSuperAdmin = dbUser?.role === 'Super Admin' || dbUser?.role === 'Admin Utama';
 
@@ -207,18 +216,115 @@ export default async function PortalGuru() {
     <main className="p-6 md:p-10 max-w-7xl mx-auto w-full">
       {/* Welcome Header */}
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
-          <div>
-            <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-1.5 flex items-center gap-2">
+          <div className="space-y-2">
+            <h1 className="text-3xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
               Selamat Datang, {teacherName}! 👋
             </h1>
-            <p className="text-gray-500 dark:text-gray-400 text-sm">
-              Guru Mata Pelajaran & Pendidik Produktif SMK Garuda Mahadhika
+            <p className="text-gray-500 dark:text-gray-400 text-sm flex flex-wrap items-center gap-2">
+              <span>Guru Mata Pelajaran & Pendidik Produktif SMK Garuda Mahadhika</span>
+              {teacherNip && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono text-xs font-semibold border border-slate-200 dark:border-slate-700">
+                  NIP/NUPTK: {teacherNip}
+                </span>
+              )}
             </p>
+            {teacherJabatans.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                {teacherJabatans.map((jab) => {
+                  const meta = getJabatanOptionMeta(jab);
+                  const isWali = jab === 'Wali Kelas';
+                  const isKaprog = jab === 'Kepala Program Keahlian';
+                  return (
+                    <span
+                      key={jab}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border shadow-2xs ${meta.badgeClass}`}
+                      title={meta.description}
+                    >
+                      {isWali ? <GraduationCap size={13} /> : <Briefcase size={13} />}
+                      <span>
+                        {meta.label}
+                        {isWali && waliKelasList.length > 0 ? `: ${waliKelasList.join(', ')}` : ''}
+                        {isKaprog && dbUser?.kaprogTarget ? ` (${dbUser.kaprogTarget})` : ''}
+                      </span>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
           </div>
-          <div className="bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 px-4 py-2 rounded-xl font-bold text-xs border border-amber-200 dark:border-amber-800/60 shadow-sm">
+          <div className="bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 px-4 py-2 rounded-xl font-bold text-xs border border-amber-200 dark:border-amber-800/60 shadow-sm shrink-0">
             Tahun Ajaran Genap 2026/2027
           </div>
         </div>
+
+        {/* 🛡️ BANNER KHUSUS JABATAN WALI KELAS (Siap E-Raport) */}
+        {waliKelasList.length > 0 && (
+          <div className="mb-8 p-5 rounded-3xl bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-indigo-500/10 dark:from-amber-950/50 dark:via-orange-950/30 dark:to-indigo-950/40 border border-amber-300/70 dark:border-amber-700/60 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 text-[11px] font-bold border border-amber-300 dark:border-amber-700">
+                <Award size={12} /> Tugas Tambahan Resmi: Wali Kelas ({waliKelasList.join(', ')})
+              </div>
+              <h3 className="text-lg font-extrabold text-gray-900 dark:text-white">
+                Ruang Pembinaan Wali Kelas &amp; Persiapan E-Raport
+              </h3>
+              <p className="text-xs text-gray-600 dark:text-gray-300 max-w-2xl">
+                Akun Anda memiliki wewenang resmi sebagai Wali Kelas untuk <strong className="text-amber-700 dark:text-amber-300">{waliKelasList.join(', ')}</strong>. Data daftar siswa binaan, NIP, dan pembinaan kelas sudah siap disinkronkan untuk modul E-Raport.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <Link
+                href={`/portal/guru/eraport?kelas=${encodeURIComponent(waliKelasList[0])}`}
+                className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-md shadow-indigo-600/25 transition-all inline-flex items-center justify-center gap-2 shrink-0"
+              >
+                <GraduationCap size={15} />
+                <span>Kelola E-Raport ({waliKelasList[0]})</span>
+                <ArrowRight size={14} />
+              </Link>
+              <Link
+                href="/portal/guru/kelas"
+                className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-md shadow-amber-600/25 transition-all inline-flex items-center justify-center gap-2 shrink-0"
+              >
+                <Users size={15} />
+                <span>Kelas Binaan</span>
+              </Link>
+            </div>
+          </div>
+        )}
+
+        {/* 🎓 BANNER KHUSUS JABATAN E-RAPORT (Kepsek / Wakasek / Kaprog / Guru BK / Ekskul) */}
+        {waliKelasList.length === 0 &&
+          teacherJabatans.some((j) =>
+            [
+              'Kepala Sekolah',
+              'Wakil Kurikulum',
+              'Wakil Kesiswaan',
+              'Kepala Program Keahlian',
+              'Guru BK',
+              'Pembina Ekstrakurikuler',
+            ].includes(j)
+          ) && (
+            <div className="mb-8 p-5 rounded-3xl bg-gradient-to-r from-indigo-500/15 via-sky-500/10 to-emerald-500/10 dark:from-indigo-950/50 dark:via-sky-950/30 dark:to-emerald-950/30 border border-indigo-300/70 dark:border-indigo-700/60 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-200 text-[11px] font-bold border border-indigo-300 dark:border-indigo-700">
+                  <GraduationCap size={12} /> Otorisasi E-Raport: {teacherJabatans.join(', ')}
+                </div>
+                <h3 className="text-lg font-extrabold text-gray-900 dark:text-white">
+                  Akses Leger Nilai &amp; Modul E-Raport Terpadu
+                </h3>
+                <p className="text-xs text-gray-600 dark:text-gray-300 max-w-2xl">
+                  Sesuai jabatan Anda (<strong className="text-indigo-700 dark:text-indigo-300">{teacherJabatans.join(', ')}</strong>), Anda dapat memantau Leger Nilai, menginput presensi/konseling/ekstrakurikuler, atau mencetak dokumen E-Raport resmi.
+                </p>
+              </div>
+              <Link
+                href="/portal/guru/eraport"
+                className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-md shadow-indigo-600/25 transition-all inline-flex items-center justify-center gap-2 shrink-0"
+              >
+                <GraduationCap size={15} />
+                <span>Buka Modul E-Raport</span>
+                <ArrowRight size={14} />
+              </Link>
+            </div>
+          )}
 
         {/* 🌟 PROMINENT CBT EXAM & TOKEN RELEASE WIDGET */}
         <div className="mb-8">

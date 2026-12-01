@@ -5,6 +5,7 @@ import { logoutAction } from "@/app/login/actions";
 import SiswaDashboardClient from "./SiswaDashboardClient";
 import { ensureDefaultSubjectsAndGrades, computeGradePredicate, DUMMY_TEACHER_KEYWORDS } from "@/lib/subject-seed";
 import { isClassTargetMatch } from "@/lib/cbt-schedule";
+import { buildSingleStudentEReport } from "@/lib/eraport-service";
 
 export const dynamic = 'force-dynamic';
 
@@ -19,6 +20,7 @@ export default async function PortalSiswa() {
     redirect('/login?redirect=/portal/siswa');
   }
 
+  let studentId = '';
   let studentName = authName || '';
   let studentNis = authUser || '';
   let studentClass = '';
@@ -34,6 +36,7 @@ export default async function PortalSiswa() {
         },
       });
       if (user) {
+        studentId = user.id;
         studentName = user.name;
         studentNis = user.nisn || user.username;
         if (user.studentClass) {
@@ -280,6 +283,20 @@ export default async function PortalSiswa() {
     };
   });
 
+  let eReportData = null;
+  if (studentClass) {
+    try {
+      eReportData = await buildSingleStudentEReport({
+        studentId,
+        studentName,
+        studentNis,
+        studentClass,
+      });
+    } catch (e) {
+      console.error('Error building student E-Raport:', e);
+    }
+  }
+
   return (
     <SiswaDashboardClient
       studentName={studentName}
@@ -290,6 +307,7 @@ export default async function PortalSiswa() {
       schedule={schedule}
       grades={grades}
       pendingAssignmentsCount={pendingAssignmentsCount}
+      eReportData={eReportData}
       logoutAction={logoutAction}
     />
   );

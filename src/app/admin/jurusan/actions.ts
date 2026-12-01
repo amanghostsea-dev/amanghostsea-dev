@@ -3,6 +3,7 @@
 import prisma from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { getManagedClasses, saveManagedClasses, SchoolClassItem } from '@/lib/kelas-service';
+import { syncClassWaliToTeachers } from '@/lib/teacher-sync-service';
 
 export async function createJurusan(data: any) {
   try {
@@ -136,6 +137,7 @@ export async function saveClassAction(data: {
 }) {
   try {
     const currentClasses = await getManagedClasses();
+    const prevClass = data.id ? currentClasses.find(c => c.id === data.id) : undefined;
     const jurusanCode = data.jurusanCode.trim().toUpperCase();
     const rombel = Number(data.rombel) || 1;
     const name = `${data.level} ${jurusanCode} ${rombel}`;
@@ -177,11 +179,21 @@ export async function saveClassAction(data: {
 
     await saveManagedClasses(updatedList);
 
+    // Sinkronkan jabatan Wali Kelas pada tabel User agar sinkron 2 arah
+    await syncClassWaliToTeachers({
+      className: name,
+      previousClassName: prevClass?.name || null,
+      waliKelasId: classItem.waliKelasId,
+      waliKelasName: classItem.waliKelas,
+      isDelete: false,
+    });
+
     revalidatePath('/admin/jurusan');
     revalidatePath('/admin/mapel');
     revalidatePath('/admin/users');
     revalidatePath('/admin/cbt');
     revalidatePath('/admin/tugas');
+    revalidatePath('/portal/guru');
     revalidatePath('/portal/guru/kelas');
 
     return { success: true, data: classItem };
@@ -193,14 +205,23 @@ export async function saveClassAction(data: {
 export async function deleteClassAction(classId: string) {
   try {
     const currentClasses = await getManagedClasses();
+    const deletedClass = currentClasses.find(c => c.id === classId);
     const filtered = currentClasses.filter(c => c.id !== classId);
     await saveManagedClasses(filtered);
+
+    if (deletedClass) {
+      await syncClassWaliToTeachers({
+        className: deletedClass.name,
+        isDelete: true,
+      });
+    }
 
     revalidatePath('/admin/jurusan');
     revalidatePath('/admin/mapel');
     revalidatePath('/admin/users');
     revalidatePath('/admin/cbt');
     revalidatePath('/admin/tugas');
+    revalidatePath('/portal/guru');
     revalidatePath('/portal/guru/kelas');
 
     return { success: true };

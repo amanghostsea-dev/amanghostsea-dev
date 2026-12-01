@@ -1,0 +1,656 @@
+import prisma from './prisma';
+import { getManagedClasses } from './kelas-service';
+import { ensureDefaultJurusans, getDynamicClassTargets } from './jurusan-service';
+import { getKopSuratConfig } from './settings';
+import { computeFinalScore, computeGradePredicate } from './subject-seed';
+import { isClassTargetMatch } from './cbt-schedule';
+import { normalizeReligion } from './cbt-religion';
+import {
+  parseJabatanList,
+  parseWaliKelasTargets,
+  hasJabatan,
+} from './teacher-positions';
+import {
+  EReportSettingsConfig,
+  DEFAULT_ERAPORT_SETTINGS,
+  EReportStudentRow,
+  EReportSubjectGradeItem,
+  EReportSignatoryInfo,
+  inferFaseFromClass,
+  getDefaultPromotionStatus,
+  parseExtracurriculars,
+  parseAchievements,
+  generateCompetencyDescription,
+  detectSubjectReligionTag,
+  resolveJurusanNameForClass,
+} from './eraport-types';
+
+export async function getEReportSettings(): Promise<EReportSettingsConfig> {
+  try {
+    const [setting, kop] = await Promise.all([
+      prisma.setting.findUnique({ where: { key: 'eraport_settings' } }),
+      getKopSuratConfig(),
+    ]);
+
+    if (setting?.value) {
+      const parsed = JSON.parse(setting.value);
+      return {
+        academicYear: parsed.academicYear || DEFAULT_ERAPORT_SETTINGS.academicYear,
+        semester: parsed.semester === 'Genap' ? 'Genap' : 'Ganjil',
+        reportCity: parsed.reportCity || kop.city || DEFAULT_ERAPORT_SETTINGS.reportCity,
+        reportDate: parsed.reportDate || DEFAULT_ERAPORT_SETTINGS.reportDate,
+      };
+    }
+
+    return {
+      ...DEFAULT_ERAPORT_SETTINGS,
+      reportCity: kop.city || DEFAULT_ERAPORT_SETTINGS.reportCity,
+    };
+  } catch (err) {
+    console.error('Error reading eraport_settings:', err);
+    return DEFAULT_ERAPORT_SETTINGS;
+  }
+}
+
+export async function saveEReportSettingsToDb(input: Partial<EReportSettingsConfig>) {
+  const current = await getEReportSettings();
+  const next: EReportSettingsConfig = {
+    academicYear: (input.academicYear || current.academicYear).trim(),
+    semester: input.semester === 'Genap' ? 'Genap' : 'Ganjil',
+    reportCity: (input.reportCity || current.reportCity).trim(),
+    reportDate: (input.reportDate || current.reportDate).trim(),
+  };
+
+  await prisma.setting.upsert({
+    where: { key: 'eraport_settings' },
+    update: { value: JSON.stringify(next) },
+    create: {
+      key: 'eraport_settings',
+      value: JSON.stringify(next),
+      description: 'Konfigurasi Semester, Tahun Ajaran, Kota & Tanggal Pembagian E-Raport',
+    },
+  });
+
+  return next;
+}
+
+export async function resolveSchoolHeadmaster() {
+  const kop = await getKopSuratConfig();
+  try {
+    const candidates = await prisma.user.findMany({
+      where: {
+        role: { in: ['Guru', 'Super Admin'] },
+        status: 'Aktif',
+        jabatan: { not: null },
+      },
+      select: { id: true, name: true, nip: true, jabatan: true },
+    });
+
+    const kepsek = candidates.find((u) => hasJabatan(u.jabatan, 'Kepala Sekolah'));
+    if (kepsek) {
+      return {
+        name: kepsek.name,
+        nip: kepsek.nip || kop.headmasterNip || '',
+      };
+    }
+  } catch (err) {
+    console.error('Error resolving headmaster from User:', err);
+  }
+
+  return {
+    name: kop.headmasterName,
+    nip: kop.headmasterNip,
+  };
+}
+
+export async function resolveClassWaliKelas(className: string): Promise<{
+  waliKelasId: string | null;
+  waliKelasName: string;
+  waliKelasNip: string | null;
+}> {
+  const targetUpper = (className || '').trim().toUpperCase();
+  try {
+    const gurus = await prisma.user.findMany({
+      where: {
+        role: 'Guru',
+        status: 'Aktif',
+      },
+      select: {
+        id: true,
+        name: true,
+        nip: true,
+        jabatan: true,
+        waliKelasTarget: true,
+      },
+    });
+
+    // 1. Prioritaskan kecocokan langsung di User.waliKelasTarget
+    const matchedByTarget = gurus.find((g) =>
+      parseWaliKelasTargets(g.waliKelasTarget).some((c) => c.toUpperCase() === targetUpper)
+    );
+    if (matchedByTarget) {
+      return {
+        waliKelasId: matchedByTarget.id,
+        waliKelasName: matchedByTarget.name,
+        waliKelasNip: matchedByTarget.nip || null,
+      };
+    }
+
+    // 2. Fallback dari Manajemen Kelas & Rombel (academic_classes)
+    const managedClasses = await getManagedClasses();
+    const cls = managedClasses.find((c) => c.name.trim().toUpperCase() === targetUpper);
+    if (cls && (cls.waliKelasId || (cls.waliKelas && cls.waliKelas !== 'Belum Ditentukan'))) {
+      const matchedGuru = gurus.find(
+        (g) =>
+          (cls.waliKelasId && g.id === cls.waliKelasId) ||
+          (cls.waliKelas && g.name.trim().toLowerCase() === cls.waliKelas.trim().toLowerCase())
+      );
+      if (matchedGuru) {
+        return {
+          waliKelasId: matchedGuru.id,
+          waliKelasName: matchedGuru.name,
+          waliKelasNip: matchedGuru.nip || null,
+        };
+      }
+      return {
+        waliKelasId: cls.waliKelasId || null,
+        waliKelasName: cls.waliKelas || 'Belum Ditentukan',
+        waliKelasNip: null,
+      };
+    }
+  } catch (err) {
+    console.error('Error resolving class wali kelas:', err);
+  }
+
+  return {
+    waliKelasId: null,
+    waliKelasName: 'Belum Ditentukan',
+    waliKelasNip: null,
+  };
+}
+
+export interface TeacherEReportAccess {
+  userId: string;
+  userName: string;
+  userRole: string;
+  nip: string | null;
+  jabatans: string[];
+  isSuperAdmin: boolean;
+  isKepsek: boolean;
+  isWakasek: boolean;
+  isKaprog: boolean;
+  kaprogTarget: string | null;
+  isWaliKelas: boolean;
+  waliKelasTargets: string[];
+  isGuruBK: boolean;
+  isPembinaEkskul: boolean;
+  isFullSchoolAccess: boolean;
+  canEditWaliFields: boolean;
+  canEditBKFields: boolean;
+  canEditEkskulFields: boolean;
+  canEditSettings: boolean;
+  allowedClasses: string[];
+  allClasses: string[];
+}
+
+export async function getTeacherEReportAccess(params: {
+  authUser?: string;
+  authName?: string;
+  authRole?: string;
+}): Promise<TeacherEReportAccess> {
+  const { authUser = '', authName = '', authRole = 'Guru' } = params;
+  const adminRoles = ['Super Admin', 'Admin Utama', 'ADMIN', 'Admin'];
+  let userRole = authRole;
+  let userName = authName || 'Guru';
+  let userId = '';
+  let nip: string | null = null;
+  let jabatans: string[] = [];
+  let waliKelasTargets: string[] = [];
+  let kaprogTarget: string | null = null;
+
+  if (authUser || authName) {
+    const dbUser = await prisma.user.findFirst({
+      where: {
+        OR: [
+          ...(authUser ? [{ username: { equals: authUser, mode: 'insensitive' as const } }] : []),
+          ...(authName ? [{ name: { equals: authName, mode: 'insensitive' as const } }] : []),
+        ],
+      },
+      select: {
+        id: true,
+        name: true,
+        role: true,
+        nip: true,
+        jabatan: true,
+        waliKelasTarget: true,
+        kaprogTarget: true,
+      },
+    });
+    if (dbUser) {
+      userId = dbUser.id;
+      userName = dbUser.name;
+      userRole = dbUser.role;
+      nip = dbUser.nip || null;
+      jabatans = parseJabatanList(dbUser.jabatan);
+      waliKelasTargets = parseWaliKelasTargets(dbUser.waliKelasTarget);
+      kaprogTarget = dbUser.kaprogTarget || null;
+    }
+  }
+
+  const [managedClasses, dynamicTargets] = await Promise.all([
+    getManagedClasses(),
+    getDynamicClassTargets(),
+  ]);
+
+  // Sinkronkan fallback dari academic_classes jika User.waliKelasTarget belum berisi kelas tsb
+  const managedOwned = managedClasses
+    .filter(
+      (c) =>
+        (userId && c.waliKelasId === userId) ||
+        (userName && c.waliKelas && c.waliKelas.trim().toLowerCase() === userName.trim().toLowerCase())
+    )
+    .map((c) => c.name);
+  waliKelasTargets = Array.from(new Set([...waliKelasTargets, ...managedOwned]));
+
+  const allSpecificClasses = Array.from(
+    new Set([
+      ...managedClasses.map((c) => c.name),
+      ...dynamicTargets.filter((c) => c && !c.toLowerCase().startsWith('semua')),
+    ])
+  ).sort((a, b) => {
+    const order = (name: string) => {
+      if (/^(X|10)\b/i.test(name)) return 1;
+      if (/^(XI|11)\b/i.test(name)) return 2;
+      if (/^(XII|12)\b/i.test(name)) return 3;
+      return 4;
+    };
+    const diff = order(a) - order(b);
+    if (diff !== 0) return diff;
+    return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  });
+
+  const isSuperAdmin = adminRoles.includes(userRole);
+  const isKepsek = jabatans.some((j) => j.toLowerCase() === 'kepala sekolah');
+  const isWakasek = jabatans.some(
+    (j) => j.toLowerCase() === 'wakil kurikulum' || j.toLowerCase() === 'wakil kesiswaan'
+  );
+  const isKaprog = jabatans.some((j) => j.toLowerCase() === 'kepala program keahlian');
+  const isWaliKelas =
+    jabatans.some((j) => j.toLowerCase() === 'wali kelas') || waliKelasTargets.length > 0;
+  const isGuruBK = jabatans.some((j) => j.toLowerCase() === 'guru bk');
+  const isPembinaEkskul = jabatans.some((j) => j.toLowerCase() === 'pembina ekstrakurikuler');
+
+  const isFullSchoolAccess = isSuperAdmin || isKepsek || isWakasek || isGuruBK || isPembinaEkskul;
+
+  let allowedClasses: string[] = [];
+  if (isFullSchoolAccess) {
+    allowedClasses = allSpecificClasses;
+  } else {
+    const allowedSet = new Set<string>(waliKelasTargets);
+    if (isKaprog && kaprogTarget) {
+      const code = kaprogTarget.trim().toUpperCase();
+      allSpecificClasses.forEach((cls) => {
+        if (cls.toUpperCase().includes(code)) {
+          allowedSet.add(cls);
+        }
+      });
+    }
+    allowedClasses = allSpecificClasses.filter((c) => allowedSet.has(c));
+    // Tambahkan kelas wali target jika belum masuk allSpecificClasses
+    waliKelasTargets.forEach((wt) => {
+      if (!allowedClasses.includes(wt)) allowedClasses.push(wt);
+    });
+  }
+
+  return {
+    userId,
+    userName,
+    userRole,
+    nip,
+    jabatans,
+    isSuperAdmin,
+    isKepsek,
+    isWakasek,
+    isKaprog,
+    kaprogTarget,
+    isWaliKelas,
+    waliKelasTargets,
+    isGuruBK,
+    isPembinaEkskul,
+    isFullSchoolAccess,
+    canEditWaliFields: isSuperAdmin || isWakasek || isWaliKelas,
+    canEditBKFields: isSuperAdmin || isWakasek || isWaliKelas || isGuruBK,
+    canEditEkskulFields: isSuperAdmin || isWakasek || isWaliKelas || isPembinaEkskul,
+    canEditSettings: isSuperAdmin || isKepsek || isWakasek,
+    allowedClasses,
+    allClasses: allSpecificClasses,
+  };
+}
+
+function getCategoryOrder(cat: string): number {
+  const c = (cat || '').toLowerCase();
+  if (c.includes('nasional') || c.includes('umum')) return 1;
+  if (c.includes('kewilayahan')) return 2;
+  if (c.includes('kejuruan') || c.includes('produktif')) return 3;
+  if (c.includes('lokal') || c.includes('mulok')) return 4;
+  return 5;
+}
+
+function isSubjectMatchingStudentReligion(
+  subject: { name: string; code: string },
+  studentReligion: string,
+  allClassSubjects: Array<{ name: string; code: string }>
+): boolean {
+  const rel = normalizeReligion(studentReligion);
+  if (rel === 'ALL') return true;
+
+  const explicitTag = detectSubjectReligionTag(subject.name, subject.code);
+  if (explicitTag !== 'ALL') {
+    return explicitTag === rel;
+  }
+
+  // Jika nama mapel mengandung "PABP" (tanpa menyebut Kristen/Katolik/Hindu/Buddha/Khonghucu)
+  // dan di kelas tersebut terdapat mapel khusus agama siswa (misal KRISTEN), maka PABP dikhususkan untuk ISLAM.
+  const upperName = (subject.name || '').toUpperCase();
+  if (/\bPABP\b/.test(upperName) && rel !== 'ISLAM') {
+    const hasSpecificSibling = allClassSubjects.some(
+      (s) => detectSubjectReligionTag(s.name, s.code) === rel
+    );
+    if (hasSpecificSibling) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+export async function buildClassEReportData(params: {
+  className: string;
+  academicYear?: string;
+  semester?: 'Ganjil' | 'Genap';
+}) {
+  const settings = await getEReportSettings();
+  const academicYear = params.academicYear || settings.academicYear;
+  const semester = params.semester || settings.semester;
+  const targetClass = (params.className || '').trim();
+  const targetUpper = targetClass.toUpperCase();
+
+  const [
+    rawStudents,
+    allActiveSubjects,
+    allGrades,
+    savedReports,
+    attemptClassRows,
+    headmaster,
+    wali,
+    kopSuratConfig,
+    jurusans,
+  ] = await Promise.all([
+    prisma.user.findMany({
+      where: { role: 'Siswa', status: 'Aktif' },
+      select: {
+        id: true,
+        name: true,
+        username: true,
+        nisn: true,
+        studentClass: true,
+        religion: true,
+      },
+      orderBy: { name: 'asc' },
+    }),
+    prisma.subject.findMany({
+      where: { status: 'ACTIVE' },
+      orderBy: [{ code: 'asc' }, { name: 'asc' }],
+    }),
+    prisma.studentGrade.findMany(),
+    prisma.studentEReport.findMany({
+      where: {
+        academicYear,
+        semester,
+      },
+    }),
+    prisma.examAttempt.findMany({
+      where: { studentClass: { not: null } },
+      select: { studentName: true, studentNis: true, studentClass: true },
+      orderBy: { startedAt: 'desc' },
+    }),
+    resolveSchoolHeadmaster(),
+    resolveClassWaliKelas(targetClass),
+    getKopSuratConfig(),
+    ensureDefaultJurusans(),
+  ]);
+
+  // Resolusi kelas aktual siswa (konsisten dengan KelasClient)
+  const fallbackClassMap: Record<string, string> = {};
+  for (const ea of attemptClassRows) {
+    if (ea.studentClass) {
+      if (ea.studentName && !fallbackClassMap[ea.studentName]) fallbackClassMap[ea.studentName] = ea.studentClass;
+      if (ea.studentNis && !fallbackClassMap[ea.studentNis]) fallbackClassMap[ea.studentNis] = ea.studentClass;
+    }
+  }
+  for (const sg of allGrades) {
+    if (sg.studentClass) {
+      if (sg.studentName && !fallbackClassMap[sg.studentName]) fallbackClassMap[sg.studentName] = sg.studentClass;
+      if (sg.studentNis && !fallbackClassMap[sg.studentNis]) fallbackClassMap[sg.studentNis] = sg.studentClass;
+    }
+  }
+
+  const classStudents = rawStudents.filter((st) => {
+    const resolvedClass =
+      st.studentClass ||
+      fallbackClassMap[st.name] ||
+      (st.nisn ? fallbackClassMap[st.nisn] : '') ||
+      fallbackClassMap[st.username] ||
+      '';
+    return resolvedClass.trim().toUpperCase() === targetUpper;
+  });
+
+  // Saring mata pelajaran yang relevan untuk kelas ini & urutkan berdasarkan kelompok muatan
+  const classSubjects = allActiveSubjects
+    .filter((s) => isClassTargetMatch(s.classTarget, targetClass))
+    .sort((a, b) => {
+      const catDiff = getCategoryOrder(a.category) - getCategoryOrder(b.category);
+      if (catDiff !== 0) return catDiff;
+      return (a.code || a.name).localeCompare(b.code || b.name);
+    });
+
+  // Peta StudentGrade: subjectId -> list of grades
+  const gradesBySubject = new Map<string, typeof allGrades>();
+  for (const g of allGrades) {
+    const list = gradesBySubject.get(g.subjectId) || [];
+    list.push(g);
+    gradesBySubject.set(g.subjectId, list);
+  }
+
+  // Peta StudentEReport tersimpan berdasarkan studentId / studentNis / studentName
+  const reportByKey = new Map<string, (typeof savedReports)[number]>();
+  for (const rep of savedReports) {
+    if (rep.studentId) reportByKey.set(`id:${rep.studentId}`, rep);
+    if (rep.studentNis) reportByKey.set(`nis:${rep.studentNis.toLowerCase()}`, rep);
+    reportByKey.set(`name:${rep.studentName.trim().toLowerCase()}`, rep);
+  }
+
+  const defaultPhase = inferFaseFromClass(targetClass);
+  const defaultPromo = getDefaultPromotionStatus(targetClass, semester);
+
+  const studentRows: EReportStudentRow[] = classStudents.map((st) => {
+    const studentNis = st.nisn || st.username;
+    const studentReligion = st.religion || 'ISLAM';
+    const stNameLower = st.name.trim().toLowerCase();
+    const stNisLower = studentNis.trim().toLowerCase();
+
+    const relevantSubjects = classSubjects.filter((subj) =>
+      isSubjectMatchingStudentReligion(subj, studentReligion, classSubjects)
+    );
+
+    const subjectItems: EReportSubjectGradeItem[] = relevantSubjects.map((subj) => {
+      const subjGrades = gradesBySubject.get(subj.id) || [];
+      const matchedGrade = subjGrades.find(
+        (g) =>
+          (g.studentId && g.studentId === st.id) ||
+          (g.studentNis && g.studentNis.trim().toLowerCase() === stNisLower) ||
+          g.studentName.trim().toLowerCase() === stNameLower
+      );
+
+      const assignment = Number(matchedGrade?.assignment) || 0;
+      const midExam = Number(matchedGrade?.midExam) || 0;
+      const finalExam = Number(matchedGrade?.finalExam) || 0;
+      const isEvaluated = Boolean(matchedGrade && (assignment > 0 || midExam > 0 || finalExam > 0));
+      const finalScore = isEvaluated ? computeFinalScore(assignment, midExam, finalExam) : 0;
+      const kkm = subj.kkm || 75;
+      const isPassed = isEvaluated ? finalScore >= kkm : false;
+      const predicate = isEvaluated
+        ? (matchedGrade?.finalGrade && matchedGrade.finalGrade !== '-'
+            ? matchedGrade.finalGrade
+            : computeGradePredicate(finalScore))
+        : '-';
+      const description = generateCompetencyDescription(
+        subj.name,
+        finalScore,
+        kkm,
+        isEvaluated,
+        matchedGrade?.notes
+      );
+
+      return {
+        subjectId: subj.id,
+        gradeId: matchedGrade?.id,
+        code: subj.code,
+        name: subj.name,
+        category: subj.category || 'Muatan Kejuruan',
+        teacherName: subj.teacherName || 'Guru Pengampu',
+        kkm,
+        credits: subj.credits || 4,
+        assignment,
+        midExam,
+        finalExam,
+        finalScore,
+        predicate,
+        isEvaluated,
+        isPassed,
+        description,
+        notes: matchedGrade?.notes || '',
+      };
+    });
+
+    const evaluatedSubjects = subjectItems.filter((s) => s.isEvaluated);
+    const averageScore =
+      evaluatedSubjects.length > 0
+        ? Math.round(
+            (evaluatedSubjects.reduce((sum, s) => sum + s.finalScore, 0) / evaluatedSubjects.length) * 10
+          ) / 10
+        : 0;
+    const passedCount = evaluatedSubjects.filter((s) => s.isPassed).length;
+
+    const savedRep =
+      reportByKey.get(`id:${st.id}`) ||
+      reportByKey.get(`nis:${stNisLower}`) ||
+      reportByKey.get(`name:${stNameLower}`);
+
+    return {
+      studentKey: st.id,
+      studentId: st.id,
+      studentName: st.name,
+      studentNis,
+      studentClass: targetClass,
+      studentReligion,
+      academicYear,
+      semester,
+      phase: savedRep?.phase || defaultPhase,
+      sickDays: savedRep?.sickDays ?? 0,
+      permitDays: savedRep?.permitDays ?? 0,
+      absentDays: savedRep?.absentDays ?? 0,
+      attitudeSpiritual: savedRep?.attitudeSpiritual || 'Baik',
+      attitudeSocial: savedRep?.attitudeSocial || 'Baik',
+      homeroomNotes: savedRep?.homeroomNotes || '',
+      extracurriculars: parseExtracurriculars(savedRep?.extracurriculars),
+      achievements: parseAchievements(savedRep?.achievements),
+      pklNotes: savedRep?.pklNotes || '',
+      promotionStatus: savedRep?.promotionStatus || defaultPromo,
+      isPublishedToStudent: Boolean(savedRep?.isPublishedToStudent),
+      publishedAt: savedRep?.publishedAt ? savedRep.publishedAt.toISOString() : null,
+      updatedBy: savedRep?.updatedBy || null,
+      subjects: subjectItems,
+      averageScore,
+      totalEvaluated: evaluatedSubjects.length,
+      passedCount,
+      rank: 0,
+    };
+  });
+
+  // Hitung peringkat (ranking) kelas berdasarkan rata-rata nilai
+  const sortedForRank = [...studentRows].sort((a, b) => b.averageScore - a.averageScore);
+  const rankMap = new Map<string, number>();
+  let currentRank = 1;
+  for (let i = 0; i < sortedForRank.length; i++) {
+    if (i > 0 && sortedForRank[i].averageScore < sortedForRank[i - 1].averageScore) {
+      currentRank = i + 1;
+    }
+    rankMap.set(sortedForRank[i].studentKey, sortedForRank[i].totalEvaluated > 0 ? currentRank : 0);
+  }
+  studentRows.forEach((row) => {
+    row.rank = rankMap.get(row.studentKey) || 0;
+  });
+
+  const signatories: EReportSignatoryInfo = {
+    waliKelasId: wali.waliKelasId,
+    waliKelasName: wali.waliKelasName,
+    waliKelasNip: wali.waliKelasNip,
+    headmasterName: headmaster.name,
+    headmasterNip: headmaster.nip,
+  };
+
+  return {
+    className: targetClass,
+    settings: { ...settings, academicYear, semester },
+    signatories,
+    kopSuratConfig,
+    jurusans,
+    subjects: classSubjects.map((s) => ({
+      id: s.id,
+      code: s.code,
+      name: s.name,
+      category: s.category,
+      kkm: s.kkm,
+      credits: s.credits,
+      teacherName: s.teacherName || 'Guru Pengampu',
+    })),
+    students: studentRows,
+  };
+}
+
+export async function buildSingleStudentEReport(params: {
+  studentId?: string;
+  studentName: string;
+  studentNis?: string;
+  studentClass: string;
+  academicYear?: string;
+  semester?: 'Ganjil' | 'Genap';
+}) {
+  const classData = await buildClassEReportData({
+    className: params.studentClass,
+    academicYear: params.academicYear,
+    semester: params.semester,
+  });
+
+  const targetId = (params.studentId || '').trim();
+  const targetNis = (params.studentNis || '').trim().toLowerCase();
+  const targetName = (params.studentName || '').trim().toLowerCase();
+
+  const student =
+    classData.students.find(
+      (st) =>
+        (targetId && st.studentId === targetId) ||
+        (targetNis && st.studentNis.trim().toLowerCase() === targetNis) ||
+        (targetName && st.studentName.trim().toLowerCase() === targetName)
+    ) || null;
+
+  return {
+    student,
+    signatories: classData.signatories,
+    settings: classData.settings,
+    kopSuratConfig: classData.kopSuratConfig,
+    jurusanName: resolveJurusanNameForClass(classData.className, classData.jurusans),
+    totalClassStudents: classData.students.length,
+  };
+}

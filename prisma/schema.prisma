@@ -12,17 +12,21 @@ datasource db {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  name         String
-  username     String   @unique
-  password     String
-  role         String   @default("Siswa") // Super Admin, Panitia PPDB, Guru, Siswa
-  status       String   @default("Aktif") // Aktif, Nonaktif
-  nisn         String?  @unique
-  studentClass String?  // Kelas resmi siswa (misal: "X MPLB 1", "X TJKT 1", "XI DKV 1")
-  religion     String?  // Agama resmi siswa (misal: "ISLAM", "KRISTEN", "KATOLIK", "HINDU", "BUDDHA", "KHONGHUCU")
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id              String   @id @default(cuid())
+  name            String
+  username        String   @unique
+  password        String
+  role            String   @default("Siswa") // Super Admin, Panitia PPDB, Guru, Siswa
+  status          String   @default("Aktif") // Aktif, Nonaktif
+  nisn            String?  @unique
+  nip             String?  // NIP / NUPTK khusus Guru & Tenaga Kependidikan
+  jabatan         String?  // JSON array string daftar jabatan guru (misal: ["Wali Kelas", "Wakil Kurikulum"])
+  waliKelasTarget String?  // Kelas binaan jika menjabat Wali Kelas (bisa 1 atau multi dipisah koma)
+  kaprogTarget    String?  // Kode Jurusan jika menjabat Kepala Program Keahlian (misal: "TJKT")
+  studentClass    String?  // Kelas resmi siswa (misal: "X MPLB 1", "X TJKT 1", "XI DKV 1")
+  religion        String?  // Agama resmi siswa (misal: "ISLAM", "KRISTEN", "KATOLIK", "HINDU", "BUDDHA", "KHONGHUCU")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 }
 
 model Berita {
@@ -320,6 +324,40 @@ model StudentGrade {
   updatedAt    DateTime @updatedAt
 
   @@unique([subjectId, studentName])
+}
+
+model StudentEReport {
+  id                   String    @id @default(cuid())
+  studentId            String?
+  studentName          String
+  studentNis           String?
+  studentClass         String
+  academicYear         String    @default("2026/2027")
+  semester             String    @default("Ganjil")
+  phase                String    @default("F")
+  sickDays             Int       @default(0)
+  permitDays           Int       @default(0)
+  absentDays           Int       @default(0)
+  attitudeSpiritual    String    @default("Baik")
+  attitudeSocial       String    @default("Baik")
+  homeroomNotes        String?   @db.Text
+  extracurriculars     String    @default("[]") @db.Text
+  achievements         String    @default("[]") @db.Text
+  pklNotes             String?   @db.Text
+  promotionStatus      String    @default("NAIK_KELAS")
+  isPublishedToStudent Boolean   @default(false)
+  publishedAt          DateTime?
+  waliKelasId          String?
+  waliKelasName        String?
+  waliKelasNip         String?
+  headmasterName       String?
+  headmasterNip        String?
+  reportDate           String?
+  updatedBy            String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@unique([studentName, academicYear, semester])
 }
 
 
