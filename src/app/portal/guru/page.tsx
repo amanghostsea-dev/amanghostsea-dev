@@ -1,8 +1,7 @@
-import { Calendar, Users, FileText, CheckSquare, Clock, BookOpen, LogOut, MonitorPlay, Key, Play, Square, Award, ArrowRight, ShieldCheck, Sparkles, GraduationCap, Briefcase } from "lucide-react";
+import { Calendar, Users, FileText, Clock, BookOpen, MonitorPlay, Award, ArrowRight, ShieldCheck, GraduationCap, Briefcase } from "lucide-react";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import prisma from "@/lib/prisma";
-import { logoutAction } from "@/app/login/actions";
 import {
   parseJabatanList,
   parseWaliKelasTargets,
@@ -12,6 +11,47 @@ import {
 import { getManagedClasses } from "@/lib/kelas-service";
 
 export const dynamic = 'force-dynamic';
+
+type GuruDbUser = {
+  id: string;
+  name: string;
+  role: string;
+  nip: string | null;
+  jabatan: string | null;
+  waliKelasTarget: string | null;
+  kaprogTarget: string | null;
+};
+
+type GuruActiveExam = {
+  id: string;
+  title: string;
+  classTarget: string;
+  duration: number;
+  token: string | null;
+  _count: {
+    questions: number;
+    attempts: number;
+  };
+};
+
+type GuruSubjectRow = {
+  id: string;
+  name: string;
+  classTarget: string;
+  credits: number;
+  day: string | null;
+  time: string | null;
+  room: string | null;
+  _count: {
+    grades: number;
+  };
+};
+
+type ProctorFilterCondition =
+  | { proctorId: string }
+  | { proctor2Id: string }
+  | { proctorName: { equals: string; mode: 'insensitive' } }
+  | { proctor2Name: { equals: string; mode: 'insensitive' } };
 
 export default async function PortalGuru() {
   const cookieStore = await cookies();
@@ -23,7 +63,7 @@ export default async function PortalGuru() {
   try { if (rawAuthUser) authUser = decodeURIComponent(rawAuthUser); } catch { }
 
   let teacherName = authName;
-  let dbUser: any = null;
+  let dbUser: GuruDbUser | null = null;
   if (authUser || authName) {
     try {
       dbUser = await prisma.user.findFirst({
@@ -75,19 +115,17 @@ export default async function PortalGuru() {
   };
 
   // Fetch Live Database Stats
-  let totalExams = 0;
   let schoolExamsCount = 0;
   let myExamsCount = 0;
-  let activeExams: any[] = [];
-  let totalAttempts = 0;
+  let activeExams: GuruActiveExam[] = [];
   let schoolAttemptsCount = 0;
   let myAttemptsCount = 0;
   let unreviewedSubmissions = 0;
-  let teacherSubjects: any[] = [];
+  let teacherSubjects: GuruSubjectRow[] = [];
   let assignedProctorCount = 0;
 
   try {
-    const proctorConditions: any[] = [];
+    const proctorConditions: ProctorFilterCondition[] = [];
     if (dbUser?.id) {
       proctorConditions.push({ proctorId: dbUser.id });
       proctorConditions.push({ proctor2Id: dbUser.id });
@@ -172,11 +210,9 @@ export default async function PortalGuru() {
 
     schoolExamsCount = totalSchoolExams;
     myExamsCount = guruExams;
-    totalExams = isSuperAdmin ? totalSchoolExams : guruExams;
     activeExams = activeList;
     schoolAttemptsCount = totalSchoolAttempts;
     myAttemptsCount = guruAttempts;
-    totalAttempts = isSuperAdmin ? totalSchoolAttempts : guruAttempts;
     unreviewedSubmissions = unreviewedCount;
     teacherSubjects = subjectsList;
     assignedProctorCount = proctorCount;
@@ -198,7 +234,7 @@ export default async function PortalGuru() {
       targetClassLabel = 'Semua Kelas';
     } else {
       const teacherClassSet = new Set<string>();
-      teacherSubjects.forEach((s: any) => {
+      teacherSubjects.forEach((s) => {
         if (s.classTarget) {
           s.classTarget.split(',').forEach((c: string) => {
             const trimmed = c.trim();
@@ -211,7 +247,7 @@ export default async function PortalGuru() {
         where: examFilterForGuru,
         select: { classTarget: true }
       });
-      teacherExams.forEach((e: any) => {
+      teacherExams.forEach((e) => {
         if (e.classTarget) {
           e.classTarget.split(',').forEach((c: string) => {
             const trimmed = c.trim();
@@ -228,7 +264,7 @@ export default async function PortalGuru() {
     console.error('Error calculating enrolled students:', err);
   }
 
-  const totalTeachingHours = teacherSubjects.reduce((sum: number, s: any) => sum + (s.credits || 4), 0);
+  const totalTeachingHours = teacherSubjects.reduce((sum: number, s) => sum + (s.credits || 4), 0);
 
   const classes = teacherSubjects.map((s) => ({
     id: s.id,
