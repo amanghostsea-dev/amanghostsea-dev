@@ -542,16 +542,41 @@ export default function ERaportClient({
                 onChange={(e) => navigateWithParams(e.target.value, selectedYear, selectedSemester)}
                 className="bg-slate-900/90 text-white border border-white/20 rounded-lg px-3 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-400"
               >
-                {classOptions.map((cls) => {
-                  const isOwned = access.waliKelasTargets.some(
-                    (w) => w.toUpperCase() === cls.toUpperCase()
-                  );
-                  return (
-                    <option key={cls} value={cls}>
-                      {isOwned ? `★ ${cls} (Kelas Binaan)` : cls}
-                    </option>
-                  );
-                })}
+                {(() => {
+                  const ownedSet = new Set(access.waliKelasTargets.map((w) => w.toUpperCase()));
+                  const ownedClasses = classOptions.filter((cls) => ownedSet.has(cls.toUpperCase()));
+                  const otherClasses = classOptions.filter((cls) => !ownedSet.has(cls.toUpperCase()));
+
+                  if (ownedClasses.length > 0 && otherClasses.length > 0) {
+                    return (
+                      <>
+                        <optgroup label="Kelas Binaan Wali Kelas Anda">
+                          {ownedClasses.map((cls) => (
+                            <option key={cls} value={cls}>
+                              ★ {cls} (Kelas Binaan)
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="Akses Lintas Kelas (Pimpinan / Kaprog / BK / Ekskul)">
+                          {otherClasses.map((cls) => (
+                            <option key={cls} value={cls}>
+                              {cls}
+                            </option>
+                          ))}
+                        </optgroup>
+                      </>
+                    );
+                  }
+
+                  return classOptions.map((cls) => {
+                    const isOwned = ownedSet.has(cls.toUpperCase());
+                    return (
+                      <option key={cls} value={cls}>
+                        {isOwned ? `★ ${cls} (Kelas Binaan)` : cls}
+                      </option>
+                    );
+                  });
+                })()}
               </select>
             </div>
 

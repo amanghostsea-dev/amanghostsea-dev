@@ -30,6 +30,8 @@ export default function KelasClient({
   teacherJabatan = [],
   teacherNip = null,
   classTargets = ['Semua Kelas', 'X TJKT 1', 'XI TJKT 1', 'XII TJKT 1', 'X DKV 1', 'XI DKV 1', 'XII DKV 1', 'X MPLB 1', 'XI MPLB 1', 'XII MPLB 1'],
+  jurusans = [],
+  scopeMode = 'WALI_KELAS',
 }: {
   students: StudentItem[];
   teacherName: string;
@@ -39,6 +41,7 @@ export default function KelasClient({
   teacherNip?: string | null;
   classTargets?: string[];
   jurusans?: Array<{ id: string; name: string; code: string }>;
+  scopeMode?: 'ADMIN' | 'WALI_KELAS' | 'MAPEL' | 'NONE';
 }) {
   const effectiveWaliClasses = useMemo(() => {
     const list = teacherWaliClasses && teacherWaliClasses.length > 0
@@ -52,21 +55,8 @@ export default function KelasClient({
     [effectiveWaliClasses]
   );
 
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedClass, setSelectedClass] = useState(
-    effectiveWaliClasses.length === 1 ? effectiveWaliClasses[0] : 'ALL'
-  );
-
-  // Kumpulan opsi kelas yang disinkronkan dengan Master Data Admin Utama
-  const classOptions = useMemo(() => {
-    const list: Array<{ id: string; label: string }> = [
-      { id: 'ALL', label: 'Semua Kelas' },
-      { id: 'Semua Kelas X (Semua Jurusan)', label: 'Semua Kelas X (Semua Jurusan)' },
-      { id: 'Semua Kelas XI (Semua Jurusan)', label: 'Semua Kelas XI (Semua Jurusan)' },
-      { id: 'Semua Kelas XII (Semua Jurusan)', label: 'Semua Kelas XII (Semua Jurusan)' },
-    ];
-
-    const specificClasses = (classTargets || [])
+  const specificClassTargets = useMemo(() => {
+    return (classTargets || [])
       .filter((c) => c && !c.toLowerCase().startsWith('semua'))
       .sort((a, b) => {
         const order = (name: string) => {
@@ -79,8 +69,41 @@ export default function KelasClient({
         if (diff !== 0) return diff;
         return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
       });
+  }, [classTargets]);
 
-    specificClasses.forEach((c) => {
+  const [searchTerm, setSearchTerm] = useState('');
+  const [selectedClass, setSelectedClass] = useState(() => {
+    if (scopeMode === 'WALI_KELAS' && effectiveWaliClasses.length === 1) {
+      return effectiveWaliClasses[0];
+    }
+    if (scopeMode !== 'ADMIN' && specificClassTargets.length === 1) {
+      return specificClassTargets[0];
+    }
+    return 'ALL';
+  });
+
+  // Kumpulan opsi kelas: dikunci ke kelas Wali Kelas / Mapel Diampu; penuh hanya untuk Super Admin / Kepsek
+  const classOptions = useMemo(() => {
+    const list: Array<{ id: string; label: string }> = [];
+
+    if (scopeMode === 'ADMIN') {
+      list.push(
+        { id: 'ALL', label: 'Semua Kelas' },
+        { id: 'Semua Kelas X (Semua Jurusan)', label: 'Semua Kelas X (Semua Jurusan)' },
+        { id: 'Semua Kelas XI (Semua Jurusan)', label: 'Semua Kelas XI (Semua Jurusan)' },
+        { id: 'Semua Kelas XII (Semua Jurusan)', label: 'Semua Kelas XII (Semua Jurusan)' }
+      );
+    } else if (specificClassTargets.length > 1) {
+      list.push({
+        id: 'ALL',
+        label:
+          scopeMode === 'WALI_KELAS'
+            ? `Semua Kelas Binaan (${specificClassTargets.length})`
+            : `Semua Kelas Diampu (${specificClassTargets.length})`,
+      });
+    }
+
+    specificClassTargets.forEach((c) => {
       const isWali = effectiveWaliUpperSet.has(c.trim().toUpperCase());
       list.push({
         id: c,
@@ -89,7 +112,7 @@ export default function KelasClient({
     });
 
     return list;
-  }, [classTargets, effectiveWaliUpperSet]);
+  }, [scopeMode, specificClassTargets, effectiveWaliUpperSet]);
 
   // Filter Siswa Akurat Sesuai Data Sinkron Admin Utama
   const filteredStudents = useMemo(() => {
@@ -169,7 +192,16 @@ export default function KelasClient({
         {/* Info Sinkronisasi Admin Utama & Link E-Raport */}
         <div className="flex flex-wrap items-center gap-2">
           <Link
-            href={selectedClass && selectedClass !== 'Semua Kelas' ? `/portal/guru/eraport?kelas=${encodeURIComponent(selectedClass)}` : '/portal/guru/eraport'}
+            href={
+              selectedClass &&
+              selectedClass !== 'ALL' &&
+              selectedClass !== 'Semua Kelas' &&
+              !selectedClass.toLowerCase().startsWith('semua')
+                ? `/portal/guru/eraport?kelas=${encodeURIComponent(selectedClass)}`
+                : effectiveWaliClasses[0]
+                ? `/portal/guru/eraport?kelas=${encodeURIComponent(effectiveWaliClasses[0])}`
+                : '/portal/guru/eraport'
+            }
             className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-2 shadow-sm transition-all"
           >
             <GraduationCap size={16} />
@@ -177,7 +209,13 @@ export default function KelasClient({
           </Link>
           <div className="px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-xs text-slate-600 dark:text-slate-300 font-medium flex items-center gap-2 shadow-sm">
             <ShieldCheck size={16} className="text-emerald-500 shrink-0" />
-            <span>Master Data Siswa Terkelola Terpusat oleh Admin Utama</span>
+            <span>
+              {scopeMode === 'WALI_KELAS'
+                ? `Terbatas Khusus Kelas Binaan: ${effectiveWaliClasses.join(', ')}`
+                : scopeMode === 'MAPEL'
+                ? 'Menampilkan Kelas Mata Pelajaran Diampu'
+                : 'Master Data Siswa Terkelola Terpusat oleh Admin Utama'}
+            </span>
           </div>
         </div>
       </div>
@@ -278,8 +316,17 @@ export default function KelasClient({
             <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
               {filteredStudents.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-gray-400">
-                    Tidak ada siswa ditemukan pada kelas ini.
+                  <td colSpan={6} className="py-12 text-center text-gray-500 space-y-1">
+                    <div className="font-bold text-gray-700 dark:text-gray-300">
+                      {scopeMode === 'NONE'
+                        ? 'Anda belum diplot sebagai Wali Kelas atau Pengampu Mapel kelas aktif oleh Admin Utama.'
+                        : 'Tidak ada siswa ditemukan pada kelas ini.'}
+                    </div>
+                    {scopeMode === 'NONE' && (
+                      <div className="text-xs text-gray-400">
+                        Hubungi Admin Utama melalui menu Manajemen Akun untuk menetapkan kelas binaan Anda.
+                      </div>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -324,7 +371,9 @@ export default function KelasClient({
                     </td>
                     <td className="py-4 px-6 text-right">
                       <Link
-                        href={`/portal/guru/presensi?nisn=${s.nisn || s.username}`}
+                        href={`/portal/guru/presensi?${
+                          s.studentClass ? `kelas=${encodeURIComponent(s.studentClass)}&` : ''
+                        }nisn=${encodeURIComponent(s.nisn || s.username)}`}
                         className="text-amber-600 dark:text-amber-400 hover:underline font-bold text-xs"
                       >
                         Lihat Absensi

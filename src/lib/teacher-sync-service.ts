@@ -1,5 +1,6 @@
 import prisma from './prisma';
 import { getManagedClasses, saveManagedClasses, SchoolClassItem } from './kelas-service';
+import { isClassTargetMatch } from './cbt-schedule';
 import {
   parseJabatanList,
   serializeJabatanList,
@@ -246,4 +247,278 @@ export async function clearDeletedTeachersFromClasses(teacherIds: string[], teac
   } catch (err) {
     console.error('Error clearing deleted teachers from classes:', err);
   }
+}
+
+export type TeacherPortalScopeMode = 'ADMIN' | 'WALI_KELAS' | 'MAPEL' | 'NONE';
+
+export interface TeacherPortalScope {
+  teacherId: string | null;
+  teacherName: string;
+  teacherNip: string | null;
+  teacherJabatan: string[];
+  waliClasses: string[];
+  teachingClasses: string[];
+  allowedClasses: string[];
+  isUnrestricted: boolean;
+  scopeMode: TeacherPortalScopeMode;
+}
+
+function sortClassNames(names: string[]): string[] {
+  const order = (name: string) => {
+    if (/^(X|10)\b/i.test(name)) return 1;
+    if (/^(XI|11)\b/i.test(name)) return 2;
+    if (/^(XII|12)\b/i.test(name)) return 3;
+    return 4;
+  };
+  return Array.from(new Set(names.filter(Boolean))).sort((a, b) => {
+    const diff = order(a) - order(b);
+    if (diff !== 0) return diff;
+    return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  });
+}
+
+/**
+ * Menentukan cakupan kelas resmi bagi guru yang sedang login di Portal Guru (/kelas & /presensi).
+ * - Super Admin / Kepsek: akses seluruh kelas sekolah.
+ * - Guru berstatus Wali Kelas: dikunci HANYA pada kelas yang diwalikan oleh Admin Utama.
+ * - Guru Mapel biasa (non-Wali Kelas): dikunci pada kelas dari mata pelajaran yang diampu.
+ */
+export async function getTeacherStudentClassScope(params: {
+  authUser?: string;
+  authName?: string;
+  authRole?: string;
+}): Promise<TeacherPortalScope> {
+  const authUser = (params.authUser || '').trim();
+  const authName = (params.authName || '').trim();
+  const authRole = (params.authRole || '').trim();
+
+  let teacherUser: {
+    id: string;
+    name: string;
+    role: string;
+    nip: string | null;
+    jabatan: string | null;
+    waliKelasTarget: string | null;
+  } | null = null;
+
+  if (authUser || authName) {
+    try {
+      teacherUser = await prisma.user.findFirst({
+        where: {
+          OR: [
+            ...(authUser ? [{ username: { equals: authUser, mode: 'insensitive' as const } }] : []),
+            ...(authUser ? [{ nisn: { equals: authUser, mode: 'insensitive' as const } }] : []),
+            ...(authName ? [{ name: { equals: authName, mode: 'insensitive' as const } }] : []),
+          ],
+        },
+        select: {
+          id: true,
+          name: true,
+          role: true,
+          nip: true,
+          jabatan: true,
+          waliKelasTarget: true,
+        },
+      });
+    } catch {}
+  }
+
+  const teacherName = teacherUser?.name || authName || 'Guru Mata Pelajaran';
+  const effectiveRole = teacherUser?.role || authRole;
+  const teacherJabatan = parseJabatanList(teacherUser?.jabatan);
+  const isAdmin = ['Super Admin', 'Admin Utama', 'ADMIN', 'Admin'].includes(effectiveRole);
+  const isKepsek = teacherJabatan.some((j) => j.toLowerCase() === 'kepala sekolah');
+
+  const managedClasses = await getManagedClasses();
+  const allManagedNames = sortClassNames(managedClasses.map((c) => c.name));
+
+  // 1. Kelas binaan Wali Kelas (User.waliKelasTarget + fallback academic_classes)
+  const userWaliList = parseWaliKelasTargets(teacherUser?.waliKelasTarget);
+  const managedWaliList = managedClasses
+    .filter(
+      (c) =>
+        (teacherUser?.id && c.waliKelasId === teacherUser.id) ||
+        (c.waliKelas &&
+          teacherName &&
+          c.waliKelas.trim().toLowerCase() === teacherName.trim().toLowerCase()) ||
+        (c.waliKelasId && authUser && c.waliKelasId === authUser)
+    )
+    .map((c) => c.name);
+  const waliClasses = sortClassNames([...userWaliList, ...managedWaliList]);
+
+  // 2. Kelas dari Mata Pelajaran yang diampu guru
+  let teachingClasses: string[] = [];
+  if (teacherUser?.id || (teacherName && teacherName !== 'Guru Mata Pelajaran')) {
+    try {
+      const subjects = await prisma.subject.findMany({
+        where: {
+          status: 'ACTIVE',
+          OR: [
+            ...(teacherUser?.id ? [{ teacherId: teacherUser.id }] : []),
+            ...(teacherName ? [{ teacherName: { equals: teacherName, mode: 'insensitive' as const } }] : []),
+          ],
+        },
+        select: { classTarget: true },
+      });
+
+      const expanded = new Set<string>();
+      for (const s of subjects) {
+        for (const clsName of allManagedNames) {
+          if (isClassTargetMatch(s.classTarget, clsName)) {
+            expanded.add(clsName);
+          }
+        }
+        // Tambahkan jika classTarget spesifik belum tercatat di managedClasses
+        (s.classTarget || '')
+          .split(',')
+          .map((t) => t.trim())
+          .filter((t) => t && !t.toLowerCase().startsWith('semua'))
+          .forEach((t) => expanded.add(t));
+      }
+      teachingClasses = sortClassNames(Array.from(expanded));
+    } catch {}
+  }
+
+  if (isAdmin || isKepsek) {
+    return {
+      teacherId: teacherUser?.id || null,
+      teacherName,
+      teacherNip: teacherUser?.nip || null,
+      teacherJabatan,
+      waliClasses,
+      teachingClasses,
+      allowedClasses: allManagedNames,
+      isUnrestricted: true,
+      scopeMode: 'ADMIN',
+    };
+  }
+
+  if (waliClasses.length > 0) {
+    return {
+      teacherId: teacherUser?.id || null,
+      teacherName,
+      teacherNip: teacherUser?.nip || null,
+      teacherJabatan,
+      waliClasses,
+      teachingClasses,
+      allowedClasses: waliClasses,
+      isUnrestricted: false,
+      scopeMode: 'WALI_KELAS',
+    };
+  }
+
+  if (teachingClasses.length > 0) {
+    return {
+      teacherId: teacherUser?.id || null,
+      teacherName,
+      teacherNip: teacherUser?.nip || null,
+      teacherJabatan,
+      waliClasses,
+      teachingClasses,
+      allowedClasses: teachingClasses,
+      isUnrestricted: false,
+      scopeMode: 'MAPEL',
+    };
+  }
+
+  return {
+    teacherId: teacherUser?.id || null,
+    teacherName,
+    teacherNip: teacherUser?.nip || null,
+    teacherJabatan,
+    waliClasses: [],
+    teachingClasses: [],
+    allowedClasses: [],
+    isUnrestricted: false,
+    scopeMode: 'NONE',
+  };
+}
+
+export async function getScopedStudentsForPortal(scope: TeacherPortalScope) {
+  const [rawStudents, studentGrades, examAttempts] = await Promise.all([
+    prisma.user.findMany({
+      where: { role: 'Siswa' },
+      select: {
+        id: true,
+        name: true,
+        username: true,
+        nisn: true,
+        role: true,
+        status: true,
+        studentClass: true,
+        createdAt: true,
+      },
+      orderBy: { name: 'asc' },
+    }),
+    prisma.studentGrade.findMany({
+      select: {
+        studentName: true,
+        studentNis: true,
+        studentClass: true,
+      },
+    }),
+    prisma.examAttempt.findMany({
+      select: {
+        studentName: true,
+        studentNis: true,
+        studentClass: true,
+      },
+      where: {
+        studentClass: { not: null },
+      },
+    }),
+  ]);
+
+  const studentClassMap: Record<string, string> = {};
+  for (const u of rawStudents) {
+    if (u.studentClass) {
+      studentClassMap[u.id] = u.studentClass;
+      studentClassMap[u.name] = u.studentClass;
+      if (u.username) studentClassMap[u.username] = u.studentClass;
+      if (u.nisn) studentClassMap[u.nisn] = u.studentClass;
+    }
+  }
+  for (const ea of examAttempts) {
+    if (ea.studentClass) {
+      if (ea.studentName && !studentClassMap[ea.studentName]) {
+        studentClassMap[ea.studentName] = ea.studentClass;
+      }
+      if (ea.studentNis && !studentClassMap[ea.studentNis]) {
+        studentClassMap[ea.studentNis] = ea.studentClass;
+      }
+    }
+  }
+  for (const sg of studentGrades) {
+    if (sg.studentName && sg.studentClass && !studentClassMap[sg.studentName]) {
+      studentClassMap[sg.studentName] = sg.studentClass;
+    }
+    if (sg.studentNis && sg.studentClass && !studentClassMap[sg.studentNis]) {
+      studentClassMap[sg.studentNis] = sg.studentClass;
+    }
+  }
+
+  const allowedUpperSet = new Set(scope.allowedClasses.map((c) => c.trim().toUpperCase()));
+
+  const resolvedStudents = rawStudents.map((s) => {
+    const resolvedClass =
+      s.studentClass ||
+      studentClassMap[s.id] ||
+      studentClassMap[s.name] ||
+      (s.nisn ? studentClassMap[s.nisn] : '') ||
+      (s.username ? studentClassMap[s.username] : '') ||
+      '';
+    return {
+      ...s,
+      studentClass: resolvedClass || null,
+      createdAt: s.createdAt.toISOString(),
+    };
+  });
+
+  if (scope.isUnrestricted) {
+    return resolvedStudents;
+  }
+
+  return resolvedStudents.filter(
+    (s) => s.studentClass && allowedUpperSet.has(s.studentClass.trim().toUpperCase())
+  );
 }
