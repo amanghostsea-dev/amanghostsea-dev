@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import { 
   ArrowLeft, 
@@ -121,6 +121,10 @@ import {
   RosterStudentItem,
 } from '@/lib/cbt-score-import';
 import CbtDownloadBankSoalModal from '@/components/cbt/CbtDownloadBankSoalModal';
+import CbtCenterNotification, {
+  CenterNotificationPayload,
+  CenterNotificationStat,
+} from '@/components/cbt/CbtCenterNotification';
 
 interface QuestionItem {
   id: string;
@@ -942,7 +946,16 @@ export default function ExamDetailClient({
   const [selectedAttemptIds, setSelectedAttemptIds] = useState<string[]>([]);
   const [isBulkDeleteAttemptsModalOpen, setIsBulkDeleteAttemptsModalOpen] = useState(false);
   const [bulkDeletingAttempts, setBulkDeletingAttempts] = useState(false);
-  const [resultFeedbackToast, setResultFeedbackToast] = useState<string | null>(null);
+
+  // Center Compact Smart Notification (Upload Nilai & Hapus Kolektif)
+  const [centerNotification, setCenterNotification] = useState<CenterNotificationPayload | null>(null);
+  const closeCenterNotification = useCallback(() => setCenterNotification(null), []);
+  const showCenterNotification = useCallback(
+    (payload: Omit<CenterNotificationPayload, 'id'>) => {
+      setCenterNotification({ ...payload, id: Date.now() });
+    },
+    []
+  );
 
   const allFilteredAttemptsSelected =
     filteredAttempts.length > 0 &&
@@ -972,18 +985,34 @@ export default function ExamDetailClient({
       const res = await deleteBulkAttempts(selectedAttemptIds, exam.id);
       if (res.success) {
         const deletedSet = new Set(selectedAttemptIds);
+        const deletedTotal = res.deletedCount ?? deletedSet.size;
         setAttempts((prev) => prev.filter((a) => !deletedSet.has(a.id)));
         setSelectedAttemptIds([]);
         setIsBulkDeleteAttemptsModalOpen(false);
-        setResultFeedbackToast(
-          `Berhasil menghapus ${res.deletedCount ?? deletedSet.size} data nilai siswa secara kolektif.`
-        );
-        setTimeout(() => setResultFeedbackToast(null), 5000);
+        showCenterNotification({
+          variant: 'success',
+          title: 'Hapus Kolektif Selesai',
+          description: 'Data nilai siswa yang dipilih berhasil dihapus permanen dan kunci perangkat siswa terkait telah dilepaskan.',
+          stats: [{ label: `${deletedTotal} Nilai Dihapus`, tone: 'rose' }],
+          autoCloseMs: 4500,
+        });
       } else {
-        alert(res.error || 'Gagal menghapus data nilai siswa secara kolektif.');
+        const errMsg = res.error || 'Gagal menghapus data nilai siswa secara kolektif.';
+        showCenterNotification({
+          variant: 'error',
+          title: 'Hapus Kolektif Gagal',
+          description: errMsg,
+          hint: 'Pastikan koneksi stabil lalu coba hapus ulang.',
+        });
       }
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menghapus data nilai siswa secara kolektif.');
+      const errMsg = err instanceof Error ? err.message : 'Gagal menghapus data nilai siswa secara kolektif.';
+      showCenterNotification({
+        variant: 'error',
+        title: 'Hapus Kolektif Gagal',
+        description: errMsg,
+        hint: 'Terjadi gangguan jaringan atau server.',
+      });
     } finally {
       setBulkDeletingAttempts(false);
     }
@@ -1024,10 +1053,45 @@ export default function ExamDetailClient({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
+      if (/\.(xlsx|xls|pdf|docx)$/i.test(file.name)) {
+        const msg = `File "${file.name}" bukan file CSV/teks. Simpan sebagai .csv dari Excel atau copy-paste tabelnya langsung.`;
+        setImportScoreError(msg);
+        showCenterNotification({
+          variant: 'error',
+          title: 'Format File Tidak Didukung',
+          description: msg,
+          hint: 'Gunakan "Unduh Template CSV" atau copy-paste langsung sel Excel ke kotak teks.',
+        });
+        return;
+      }
+
       const text = await file.text();
       setImportScoreRawText(text);
+
+      const preview = parseExamScoreImportText(text, rosterStudents, attempts, questions.length);
+      const validCount = preview.filter((r) => r.status !== 'invalid').length;
+      if (preview.length === 0 || validCount === 0) {
+        const msg =
+          preview.length === 0
+            ? 'File kosong atau tidak memiliki baris nilai yang dapat dibaca.'
+            : `Semua ${preview.length} baris di file berstatus invalid (kolom Nama Siswa / Nilai Akhir 0–100 belum valid).`;
+        setImportScoreError(msg);
+        showCenterNotification({
+          variant: 'error',
+          title: 'Upload Nilai Perlu Perbaikan',
+          description: msg,
+          hint: 'Periksa kolom Nilai Akhir (angka 0–100) pada pratinjau tabel.',
+        });
+      }
     } catch {
-      setImportScoreError('Gagal membaca file yang dipilih. Pastikan file berformat .csv atau .txt/.tsv.');
+      const msg = 'Gagal membaca file yang dipilih. Pastikan file berformat .csv atau .txt/.tsv.';
+      setImportScoreError(msg);
+      showCenterNotification({
+        variant: 'error',
+        title: 'Upload File Gagal',
+        description: msg,
+        hint: 'Coba simpan ulang file dalam format CSV UTF-8.',
+      });
     } finally {
       e.target.value = '';
     }
@@ -1036,7 +1100,14 @@ export default function ExamDetailClient({
   const handleExecuteScoreImport = async () => {
     setImportScoreError(null);
     if (validScoreRows.length === 0) {
-      setImportScoreError('Belum ada baris nilai valid untuk diimpor.');
+      const msg = 'Belum ada baris nilai valid untuk diimpor.';
+      setImportScoreError(msg);
+      showCenterNotification({
+        variant: 'error',
+        title: 'Upload Nilai Gagal',
+        description: msg,
+        hint: 'Isi kolom Nilai Akhir (0–100) untuk minimal 1 siswa.',
+      });
       return;
     }
 
@@ -1059,21 +1130,54 @@ export default function ExamDetailClient({
         if (Array.isArray(res.attempts)) {
           setAttempts(res.attempts);
         }
+        const skippedInvalidCount = parsedScoreRows.length - validScoreRows.length;
         setSelectedAttemptIds([]);
         setIsImportScoreModalOpen(false);
         setImportScoreRawText('');
-        const syncNote = importScoreSyncGrade && res.syncedCount
-          ? ` & disinkronkan ke ${res.syncedCount} nilai E-Raport`
-          : '';
-        setResultFeedbackToast(
-          `Import selesai: ${res.createdCount ?? 0} nilai baru ditambahkan, ${res.updatedCount ?? 0} nilai diperbarui${syncNote}.`
-        );
-        setTimeout(() => setResultFeedbackToast(null), 6000);
+
+        const stats: CenterNotificationStat[] = [];
+        if ((res.createdCount ?? 0) > 0) {
+          stats.push({ label: `+${res.createdCount} Nilai Baru`, tone: 'blue' });
+        }
+        if ((res.updatedCount ?? 0) > 0) {
+          stats.push({ label: `${res.updatedCount} Diperbarui`, tone: 'amber' });
+        }
+        if (importScoreSyncGrade && (res.syncedCount ?? 0) > 0) {
+          stats.push({ label: `${res.syncedCount} Sinkron E-Raport`, tone: 'emerald' });
+        }
+        if (skippedInvalidCount > 0) {
+          stats.push({ label: `${skippedInvalidCount} Baris Dilewati`, tone: 'slate' });
+        }
+
+        showCenterNotification({
+          variant: 'success',
+          title: 'Upload Nilai Selesai',
+          description: 'Data nilai siswa berhasil disimpan ke rekap paket ujian ini.',
+          stats:
+            stats.length > 0
+              ? stats
+              : [{ label: `${validScoreRows.length} Baris Diproses`, tone: 'emerald' }],
+          autoCloseMs: 4800,
+        });
       } else {
-        setImportScoreError(res.error || 'Gagal mengimpor nilai ujian.');
+        const errMsg = res.error || 'Gagal mengimpor nilai ujian.';
+        setImportScoreError(errMsg);
+        showCenterNotification({
+          variant: 'error',
+          title: 'Upload Nilai Gagal',
+          description: errMsg,
+          hint: 'Data Anda tetap tersimpan di modal upload untuk diperbaiki.',
+        });
       }
     } catch (err: unknown) {
-      setImportScoreError(err instanceof Error ? err.message : 'Terjadi kesalahan saat mengimpor nilai.');
+      const errMsg = err instanceof Error ? err.message : 'Terjadi kesalahan saat mengimpor nilai.';
+      setImportScoreError(errMsg);
+      showCenterNotification({
+        variant: 'error',
+        title: 'Upload Nilai Gagal',
+        description: errMsg,
+        hint: 'Periksa koneksi internet Anda lalu klik Simpan kembali.',
+      });
     } finally {
       setImportScoreLoading(false);
     }
@@ -2340,22 +2444,6 @@ Poin: 10
               </button>
             </div>
           </div>
-
-          {resultFeedbackToast && (
-            <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <CheckCircle size={16} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
-                <span>{resultFeedbackToast}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setResultFeedbackToast(null)}
-                className="p-1 rounded-lg hover:bg-emerald-200/50 dark:hover:bg-emerald-900/50"
-              >
-                <X size={14} />
-              </button>
-            </div>
-          )}
 
           {/* 🔍 FILTER BAR PER JURUSAN & ROMBEL */}
           <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-3">
@@ -4433,6 +4521,12 @@ Poin: 15`}
           </div>
         </div>
       )}
+
+      {/* Center Compact Smart Notification */}
+      <CbtCenterNotification
+        notification={centerNotification}
+        onClose={closeCenterNotification}
+      />
 
       {/* Modal Buka Suspend Siswa (Strike 3) */}
       <ConfirmModal
