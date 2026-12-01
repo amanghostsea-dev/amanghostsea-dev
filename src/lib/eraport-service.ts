@@ -2,7 +2,7 @@ import prisma from './prisma';
 import { getManagedClasses } from './kelas-service';
 import { ensureDefaultJurusans, getDynamicClassTargets } from './jurusan-service';
 import { getKopSuratConfig } from './settings';
-import { computeFinalScore, computeGradePredicate } from './subject-seed';
+import { computeSmartReportScore, computeGradePredicate } from './subject-seed';
 import { isClassTargetMatch } from './cbt-schedule';
 import { normalizeReligion } from './cbt-religion';
 import {
@@ -23,6 +23,7 @@ import {
   parsePklItems,
   parseP5Projects,
   classifyKurmerSubjectGroup,
+  formatEReportSubjectDisplayName,
   generateCompetencyDescription,
   detectSubjectReligionTag,
   resolveJurusanNameForClass,
@@ -494,16 +495,13 @@ export async function buildClassEReportData(params: {
       const midExam = Number(matchedGrade?.midExam) || 0;
       const finalExam = Number(matchedGrade?.finalExam) || 0;
       const isEvaluated = Boolean(matchedGrade && (assignment > 0 || midExam > 0 || finalExam > 0));
-      const finalScore = isEvaluated ? computeFinalScore(assignment, midExam, finalExam) : 0;
+      const finalScore = isEvaluated ? computeSmartReportScore(assignment, midExam, finalExam) : 0;
       const kkm = subj.kkm || 75;
       const isPassed = isEvaluated ? finalScore >= kkm : false;
-      const predicate = isEvaluated
-        ? (matchedGrade?.finalGrade && matchedGrade.finalGrade !== '-'
-            ? matchedGrade.finalGrade
-            : computeGradePredicate(finalScore))
-        : '-';
+      const predicate = isEvaluated ? computeGradePredicate(finalScore) : '-';
+      const cleanSubjectName = formatEReportSubjectDisplayName(subj.name);
       const description = generateCompetencyDescription(
-        subj.name,
+        cleanSubjectName,
         finalScore,
         kkm,
         isEvaluated,
@@ -514,7 +512,7 @@ export async function buildClassEReportData(params: {
         subjectId: subj.id,
         gradeId: matchedGrade?.id,
         code: subj.code,
-        name: subj.name,
+        name: cleanSubjectName,
         category: classifyKurmerSubjectGroup(subj.name, subj.category).label,
         teacherName: subj.teacherName || 'Guru Pengampu',
         kkm,
@@ -609,8 +607,8 @@ export async function buildClassEReportData(params: {
     subjects: classSubjects.map((s) => ({
       id: s.id,
       code: s.code,
-      name: s.name,
-      category: s.category,
+      name: formatEReportSubjectDisplayName(s.name),
+      category: classifyKurmerSubjectGroup(s.name, s.category).label,
       kkm: s.kkm,
       credits: s.credits,
       teacherName: s.teacherName || 'Guru Pengampu',

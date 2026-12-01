@@ -20,7 +20,7 @@ import {
   serializePklItems,
 } from '@/lib/eraport-types';
 import { isClassTargetMatch } from '@/lib/cbt-schedule';
-import { computeFinalScore, computeGradePredicate } from '@/lib/subject-seed';
+import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 
 async function getCurrentAuthParams() {
   const cookieStore = await cookies();
@@ -377,7 +377,7 @@ export async function syncClassCbtGradesToEReportAction(className: string) {
           assignment = score;
         }
 
-        const finalScore = computeFinalScore(assignment, midExam, finalExam);
+        const finalScore = computeSmartReportScore(assignment, midExam, finalExam);
         const predicate = computeGradePredicate(finalScore);
         const notes = `Sinkronisasi Otomatis CBT: ${exam.title} (Skor: ${score})`;
 

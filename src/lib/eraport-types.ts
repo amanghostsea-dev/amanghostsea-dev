@@ -288,37 +288,124 @@ export function classifyKurmerSubjectGroup(
   const upperName = (subjectName || '').toUpperCase().trim();
   const upperCat = (rawCategory || '').toUpperCase().trim();
 
-  if (
-    /MULOK|MULOJ|\bBTA\b/.test(upperName) ||
-    upperCat.includes('LOKAL') ||
-    upperCat.includes('MULOK')
-  ) {
-    return {
-      code: 'A',
-      label: 'A. Kelompok Mata Pelajaran Umum',
-      sortOrder: 2,
-    };
+  // A. Kelompok Mata Pelajaran Umum (urutan baku Kemendikbudristek 10..80)
+  if (/AGAMA|\bPABP\b|\bPAI\b|KRISTEN|KATOLIK|HINDU|BUDDHA|KHONGHUCU/.test(upperName)) {
+    return { code: 'A', label: 'A. Kelompok Mata Pelajaran Umum', sortOrder: 10 };
+  }
+  if (/PANCASILA|PPKN/.test(upperName)) {
+    return { code: 'A', label: 'A. Kelompok Mata Pelajaran Umum', sortOrder: 20 };
+  }
+  if (/BAHASA INDONESIA|B\.\s*INDO/.test(upperName)) {
+    return { code: 'A', label: 'A. Kelompok Mata Pelajaran Umum', sortOrder: 30 };
+  }
+  if (/PJOK|PENJAS/.test(upperName)) {
+    return { code: 'A', label: 'A. Kelompok Mata Pelajaran Umum', sortOrder: 40 };
+  }
+  if (/SEJARAH/.test(upperName)) {
+    return { code: 'A', label: 'A. Kelompok Mata Pelajaran Umum', sortOrder: 50 };
+  }
+  if (/SENI/.test(upperName)) {
+    return { code: 'A', label: 'A. Kelompok Mata Pelajaran Umum', sortOrder: 60 };
+  }
+  if (/MULOK|MULOJ|\bBTA\b/.test(upperName) || upperCat.includes('LOKAL') || upperCat.includes('MULOK')) {
+    return { code: 'A', label: 'A. Kelompok Mata Pelajaran Umum', sortOrder: 70 };
+  }
+  if (upperCat.includes('UMUM') || upperCat.includes('NASIONAL')) {
+    return { code: 'A', label: 'A. Kelompok Mata Pelajaran Umum', sortOrder: 80 };
   }
 
-  if (
-    /AGAMA|\bPABP\b|\bPAI\b|PANCASILA|BAHASA INDONESIA|PJOK|SEJARAH|SENI BUDAYA|PPKN/.test(
-      upperName
-    ) ||
-    upperCat.includes('UMUM') ||
-    upperCat.includes('NASIONAL')
-  ) {
-    return {
-      code: 'A',
-      label: 'A. Kelompok Mata Pelajaran Umum',
-      sortOrder: 1,
-    };
+  // B. Kelompok Mata Pelajaran Kejuruan (urutan baku SMK Kurmer 110..190)
+  if (/MATPIL|PILIHAN/.test(upperName)) {
+    return { code: 'B', label: 'B. Kelompok Mata Pelajaran Kejuruan', sortOrder: 180 };
+  }
+  if (/MATEMATIKA|\bMTK\b/.test(upperName)) {
+    return { code: 'B', label: 'B. Kelompok Mata Pelajaran Kejuruan', sortOrder: 110 };
+  }
+  if (/BAHASA INGGRIS|B\.\s*ING/.test(upperName)) {
+    return { code: 'B', label: 'B. Kelompok Mata Pelajaran Kejuruan', sortOrder: 120 };
+  }
+  if (/INFORMATIKA/.test(upperName)) {
+    return { code: 'B', label: 'B. Kelompok Mata Pelajaran Kejuruan', sortOrder: 130 };
+  }
+  if (/\bIPAS\b/.test(upperName)) {
+    return { code: 'B', label: 'B. Kelompok Mata Pelajaran Kejuruan', sortOrder: 140 };
+  }
+  if (/DASAR PROGRAM|\bDPK\b/.test(upperName)) {
+    return { code: 'B', label: 'B. Kelompok Mata Pelajaran Kejuruan', sortOrder: 150 };
+  }
+  if (/KOMPETENSI KEAHLIAN|KONSENTRASI|\bKK\b/.test(upperName)) {
+    return { code: 'B', label: 'B. Kelompok Mata Pelajaran Kejuruan', sortOrder: 160 };
+  }
+  if (/\bKIK\b|\bPKK\b|KEWIRAUSAHAAN/.test(upperName)) {
+    return { code: 'B', label: 'B. Kelompok Mata Pelajaran Kejuruan', sortOrder: 170 };
   }
 
   return {
     code: 'B',
     label: 'B. Kelompok Mata Pelajaran Kejuruan',
-    sortOrder: 3,
+    sortOrder: 190,
   };
+}
+
+/**
+ * Merapikan nama mata pelajaran internal admin (yang sering memuat embel kelas seperti "KELAS X TJKT")
+ * agar tampil resmi & standar Kurikulum Merdeka di dokumen E-Raport.
+ */
+export function formatEReportSubjectDisplayName(rawName: string): string {
+  const raw = (rawName || '').trim();
+  if (!raw) return '-';
+  const upper = raw.toUpperCase();
+
+  // Normalisasi spesifik mapel umum & kejuruan SMK agar bersih di lembar rapor
+  if (/KRISTEN/.test(upper) && /AGAMA|PENDIDIKAN/.test(upper)) {
+    return 'Pendidikan Agama Kristen dan Budi Pekerti';
+  }
+  if (/KATOLIK/.test(upper) && /AGAMA|PENDIDIKAN/.test(upper)) {
+    return 'Pendidikan Agama Katolik dan Budi Pekerti';
+  }
+  if (/HINDU/.test(upper) && /AGAMA|PENDIDIKAN/.test(upper)) {
+    return 'Pendidikan Agama Hindu dan Budi Pekerti';
+  }
+  if (/BUDDHA|BUDHA/.test(upper) && /AGAMA|PENDIDIKAN/.test(upper)) {
+    return 'Pendidikan Agama Buddha dan Budi Pekerti';
+  }
+  if (/KHONGHUCU|KONGHUCU/.test(upper) && /AGAMA|PENDIDIKAN/.test(upper)) {
+    return 'Pendidikan Agama Khonghucu dan Budi Pekerti';
+  }
+  if (/\bPABP\b|AGAMA ISLAM/.test(upper)) {
+    return 'Pendidikan Agama Islam dan Budi Pekerti';
+  }
+  if (/MULOK|MULOJ|\bBTA\b/.test(upper)) {
+    if (/KRISTEN/.test(upper)) return 'Muatan Lokal (BTA / Keagamaan Kristen)';
+    return 'Muatan Lokal (BTA)';
+  }
+  if (/PANCASILA|PPKN/.test(upper)) return 'Pendidikan Pancasila';
+  if (/BAHASA INDONESIA/.test(upper)) return 'Bahasa Indonesia';
+  if (/\bPJOK\b/.test(upper)) return 'Pendidikan Jasmani, Olahraga, dan Kesehatan';
+  if (/SEJARAH/.test(upper)) return 'Sejarah';
+  if (/SENI BUDAYA/.test(upper)) return 'Seni Budaya';
+  if (/MATPIL/.test(upper)) {
+    const jur = upper.match(/\b(TJKT|DKV|MPLB)\b/)?.[1];
+    return jur ? `Mata Pelajaran Pilihan (${jur})` : 'Mata Pelajaran Pilihan';
+  }
+  if (/MATEMATIKA/.test(upper)) return 'Matematika';
+  if (/BAHASA INGGRIS/.test(upper)) return 'Bahasa Inggris';
+  if (/INFORMATIKA/.test(upper)) return 'Informatika';
+  if (/^\s*IPAS\s*$/.test(upper)) return 'Projek IPAS';
+  if (/DASAR PROGRAM|\bDPK\b/.test(upper)) {
+    const jur = upper.match(/\b(TJKT|DKV|MPLB)\b/)?.[1];
+    return jur ? `Dasar-Dasar Program Keahlian (${jur})` : 'Dasar-Dasar Program Keahlian';
+  }
+  if (/KOMPETENSI KEAHLIAN|\bKK\b/.test(upper)) {
+    const jur = upper.match(/\b(TJKT|DKV|MPLB)\b/)?.[1];
+    return jur ? `Konsentrasi Keahlian (${jur})` : 'Konsentrasi Keahlian';
+  }
+  if (/^\s*KIK\s*$/.test(upper)) return 'Projek Kreatif dan Kewirausahaan (KIK)';
+
+  // Fallback: hapus embel "KELAS X/XI/XII [JURUSAN]" di akhir
+  return raw
+    .replace(/\s+(KELAS\s+)?(X|XI|XII)(\s+(TJKT|DKV|MPLB|\d+))*\s*$/i, '')
+    .trim();
 }
 
 export function parsePklItems(raw?: string | null): PklItem[] {

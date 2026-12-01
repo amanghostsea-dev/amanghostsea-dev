@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import prisma from "@/lib/prisma";
 import { logoutAction } from "@/app/login/actions";
 import SiswaDashboardClient from "./SiswaDashboardClient";
-import { ensureDefaultSubjectsAndGrades, computeGradePredicate, DUMMY_TEACHER_KEYWORDS } from "@/lib/subject-seed";
+import { ensureDefaultSubjectsAndGrades, computeGradePredicate, computeSmartReportScore, DUMMY_TEACHER_KEYWORDS } from "@/lib/subject-seed";
 import { isClassTargetMatch } from "@/lib/cbt-schedule";
 import { buildSingleStudentEReport } from "@/lib/eraport-service";
 
@@ -249,16 +249,10 @@ export default async function PortalSiswa() {
     const midExam = Number(g?.midExam) || 0;
     const finalExam = Number(g?.finalExam) || 0;
     const isEvaluated = Boolean(g && (assignment > 0 || midExam > 0 || finalExam > 0));
-    const finalScore = isEvaluated
-      ? Math.round((assignment * 0.3 + midExam * 0.3 + finalExam * 0.4) * 10) / 10
-      : 0;
+    const finalScore = isEvaluated ? computeSmartReportScore(assignment, midExam, finalExam) : 0;
     const kkm = s.kkm || 75;
     const isPassed = isEvaluated ? finalScore >= kkm : false;
-    const finalGrade = isEvaluated
-      ? g?.finalGrade && g?.finalGrade !== '-'
-        ? g.finalGrade
-        : computeGradePredicate(finalScore)
-      : '-';
+    const finalGrade = isEvaluated ? computeGradePredicate(finalScore) : '-';
 
     return {
       id: s.id,

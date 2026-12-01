@@ -70,6 +70,32 @@ export function computeFinalScore(assignment: number, midExam: number, finalExam
 }
 
 /**
+ * Formula Nilai Rapor Kurikulum Merdeka (bilangan bulat):
+ * Menghitung rata-rata berbobot proporsional hanya dari komponen nilai yang sudah terisi (> 0)
+ * sehingga nilai UAS/CBT siswa tidak terdiskon menjadi 20-30an saat nilai Tugas/UTS masih 0.
+ */
+export function computeSmartReportScore(assignment: number, midExam: number, finalExam: number): number {
+  let weightedSum = 0;
+  let activeWeight = 0;
+
+  if (assignment > 0) {
+    weightedSum += assignment * 0.3;
+    activeWeight += 0.3;
+  }
+  if (midExam > 0) {
+    weightedSum += midExam * 0.3;
+    activeWeight += 0.3;
+  }
+  if (finalExam > 0) {
+    weightedSum += finalExam * 0.4;
+    activeWeight += 0.4;
+  }
+
+  if (activeWeight <= 0) return 0;
+  return Math.round(weightedSum / activeWeight);
+}
+
+/**
  * Membersihkan seluruh mata pelajaran dummy (seperti Bpk. Farhan M.T, Mr. John, dll.)
  * yang pernah ter-generate otomatis sebelumnya, sehingga database benar-benar bersih
  * dan murni hanya berisi data yang diinput resmi oleh Guru & Admin Utama.

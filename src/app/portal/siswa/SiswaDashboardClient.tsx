@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { formatExamScheduleRange, getExamScheduleDetails, getExamScheduleState } from '@/lib/cbt-schedule';
 import { formatTeacherIdentityPrint } from '@/lib/teacher-positions';
+import { computeSmartReportScore } from '@/lib/subject-seed';
 import type {
   EReportSettingsConfig,
   EReportSignatoryInfo,
@@ -157,15 +158,10 @@ export default function SiswaDashboardClient({
   const [gradeCategoryFilter, setGradeCategoryFilter] = useState('ALL');
   const [gradeStatusFilter, setGradeStatusFilter] = useState('ALL');
 
-  // 🛡️ FORMULA NILAI RAPOR CERDAS:
-  // Jika nilai tugas/UTS belum diisi guru (masih 0), jangan mendiskon nilai ujian akhir menjadi nilai D (30-38).
+  // 🛡️ FORMULA NILAI RAPOR CERDAS (konsisten dengan E-Raport Resmi):
+  // Hanya menghitung bobot proporsional dari komponen yang terisi (> 0).
   const computeItemFinalScore = (item: { assignment: number; midExam: number; finalExam: number }) => {
-    if (item.assignment === 0 && item.midExam === 0 && item.finalExam > 0) {
-      return item.finalExam;
-    }
-    const effAssign = item.assignment > 0 ? item.assignment : 85;
-    const effMid = item.midExam > 0 ? item.midExam : 80;
-    return Math.round(effAssign * 0.3 + effMid * 0.3 + item.finalExam * 0.4);
+    return computeSmartReportScore(item.assignment, item.midExam, item.finalExam);
   };
 
   // Hitung Nilai Rata-Rata & IPK hanya dari mata pelajaran yang telah dinilai
