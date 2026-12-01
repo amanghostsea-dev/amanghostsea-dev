@@ -3,7 +3,8 @@ import { notFound, redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 import Link from 'next/link';
 import CbtExamRoom from './CbtExamRoom';
-import { isClassTargetMatch, formatClassTargetDisplay } from '@/lib/cbt-schedule';
+import { isClassTargetMatch, formatClassTargetDisplay, isExamTokenActive } from '@/lib/cbt-schedule';
+import { evaluateStudentSusulanEligibility } from '@/lib/cbt-susulan';
 import { ShieldAlert } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
@@ -115,8 +116,8 @@ export default async function SiswaExamRoomPage({ params }: { params: Promise<{ 
     } catch {}
   }
 
-  // Cek apakah siswa sudah memiliki attempt pengerjaan untuk ujian ini
-  const existingAttempt = await prisma.examAttempt.findFirst({
+  // Cek seluruh riwayat attempt siswa (Terjadwal & Susulan)
+  const studentAttempts = await prisma.examAttempt.findMany({
     where: {
       examId: id,
       OR: [
@@ -126,6 +127,14 @@ export default async function SiswaExamRoomPage({ params }: { params: Promise<{ 
     },
     orderBy: { startedAt: 'desc' },
   });
+
+  const tokenStatus = isExamTokenActive(exam);
+  const { regulerAttempt, susulanAttempt, canJoinSusulan } = evaluateStudentSusulanEligibility({
+    attempts: studentAttempts,
+    isSusulanActive: tokenStatus.isSusulan,
+    susulanAllowRetake: exam.susulanAllowRetake,
+  });
+  const existingAttempt = susulanAttempt || regulerAttempt || null;
 
   // 🔒 VERIFIKASI HAK AKSES KELAS & JURUSAN (ANTI SALAH KAMAR & BOCOR SOAL)
   const isAllowedClass = isClassTargetMatch(exam.classTarget, studentClass);
@@ -206,6 +215,8 @@ export default async function SiswaExamRoomPage({ params }: { params: Promise<{ 
       studentClass={studentClass}
       studentNis={studentNis}
       existingAttempt={existingAttempt}
+      regulerAttempt={regulerAttempt}
+      canEnterSusulan={canJoinSusulan}
     />
   );
 }

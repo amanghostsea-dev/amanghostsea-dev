@@ -74,6 +74,8 @@ export interface ProctorAttemptItem {
   extraTimeMinutes?: number;
   isBlocked?: boolean;
   proctorNotes?: string | null;
+  sessionType?: string;
+  attemptRound?: number;
   startedAt: Date | string;
   submittedAt: Date | string | null;
 }
@@ -115,6 +117,8 @@ interface ProctorLiveConsoleProps {
     roomName?: string | null;
     authorName?: string | null;
     updatedAt?: Date | string;
+    susulanActive?: boolean;
+    susulanAllowRetake?: boolean;
     questionsCount: number;
   };
   scheduledStudents: ScheduledStudentItem[];
@@ -139,6 +143,7 @@ export default function ProctorLiveConsole({
 }: ProctorLiveConsoleProps) {
   // Session & Token States
   const [examStatus, setExamStatus] = useState(exam.status || 'PUBLISHED');
+  const [susulanActive, setSusulanActive] = useState(Boolean(exam.susulanActive));
   const [examToken, setExamToken] = useState((exam.token || '').split('|')[0]);
   const [attempts, setAttempts] = useState<ProctorAttemptItem[]>(initialAttempts);
   const [isWhiteboardModalOpen, setIsWhiteboardModalOpen] = useState(false);
@@ -206,7 +211,15 @@ export default function ProctorLiveConsole({
 
   // Schedule information
   const scheduleText = formatExamScheduleRange(exam.startTime, exam.endTime);
-  const scheduleState = getExamScheduleState(exam.startTime, exam.endTime, examStatus, new Date(), exam.updatedAt, exam.duration);
+  const scheduleState = getExamScheduleState(
+    exam.startTime,
+    exam.endTime,
+    examStatus,
+    new Date(),
+    exam.updatedAt,
+    exam.duration,
+    susulanActive
+  );
 
   // Schedule Discrepancy Notice Modal State (Token Release outside scheduled window)
   const [scheduleNoticeModal, setScheduleNoticeModal] = useState<ScheduleDiscrepancyResult | null>(null);
@@ -223,9 +236,13 @@ export default function ProctorLiveConsole({
     }
 
     setTogglingSession(true);
-    const res = await toggleExamSession(exam.id, open);
+    const isSusulanOpen = open && (forceAllowOutsideSchedule || scheduleState.state === 'ENDED');
+    const res = await toggleExamSession(exam.id, open, undefined, undefined, {
+      isSusulan: isSusulanOpen,
+    });
     if (res.success && res.data) {
       setExamStatus(res.data.status);
+      setSusulanActive(Boolean(res.data.susulanActive));
       if (res.data.displayToken) {
         setExamToken(res.data.displayToken);
         setTokenTimer(600);
@@ -298,6 +315,9 @@ export default function ProctorLiveConsole({
           if (data.exam.status && data.exam.status !== examStatus) {
             setExamStatus(data.exam.status);
           }
+          if (typeof data.exam.susulanActive === 'boolean') {
+            setSusulanActive(data.exam.susulanActive);
+          }
           if (typeof data.exam.remainingSeconds === 'number') {
             setTokenTimer(data.exam.remainingSeconds);
           }
@@ -332,15 +352,21 @@ export default function ProctorLiveConsole({
     return () => clearInterval(interval);
   }, [examStatus, exam.id]);
 
-  // Combine roster students with live attempts
+  // Combine roster students with live attempts (prioritaskan attempt SUSULAN / terbaru)
   const combinedRoster = useMemo(() => {
     const attemptMap = new Map<string, ProctorAttemptItem>();
-    attempts.forEach(att => {
-      // Key by studentName (or nis if available)
-      attemptMap.set(att.studentName.toLowerCase().trim(), att);
-      if (att.studentNis) {
-        attemptMap.set(att.studentNis.toLowerCase().trim(), att);
-      }
+    const sortedAttempts = [...attempts].sort((a, b) => {
+      const aSus = a.sessionType === 'SUSULAN' ? 1 : 0;
+      const bSus = b.sessionType === 'SUSULAN' ? 1 : 0;
+      if (aSus !== bSus) return bSus - aSus;
+      return new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime();
+    });
+
+    sortedAttempts.forEach(att => {
+      const nameKey = att.studentName.toLowerCase().trim();
+      const nisKey = att.studentNis ? att.studentNis.toLowerCase().trim() : '';
+      if (!attemptMap.has(nameKey)) attemptMap.set(nameKey, att);
+      if (nisKey && !attemptMap.has(nisKey)) attemptMap.set(nisKey, att);
     });
 
     // Start with scheduled students
@@ -1115,6 +1141,11 @@ export default function ProctorLiveConsole({
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-purple-950/70 text-purple-300 border border-purple-800/60 normal-case tracking-tight font-sans">
                             {item.studentClass}
                           </span>
+                          {att?.sessionType === 'SUSULAN' && (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 normal-case tracking-tight font-sans">
+                              {(att.attemptRound ?? 1) >= 2 ? 'Susulan Ulang' : 'Susulan'}
+                            </span>
+                          )}
                           {hasParallelExams && !isParallelReligionSession && item.assignedExamTitle && (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-900/80 text-blue-200 border border-blue-500/50 normal-case tracking-tight font-sans flex items-center gap-1">
                               📋 {item.assignedExamTitle}

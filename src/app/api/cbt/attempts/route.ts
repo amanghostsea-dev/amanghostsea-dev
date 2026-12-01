@@ -28,6 +28,10 @@ export async function GET(req: Request) {
         startTime: true,
         endTime: true,
         duration: true,
+        susulanActive: true,
+        susulanAllowRetake: true,
+        susulanGradePolicy: true,
+        susulanOpenedAt: true,
       },
     });
 
@@ -40,28 +44,33 @@ export async function GET(req: Request) {
     const startMs = exam.startTime ? new Date(exam.startTime).getTime() : null;
     const endMs = exam.endTime ? new Date(exam.endTime).getTime() : null;
     const updatedMs = exam.updatedAt ? new Date(exam.updatedAt).getTime() : null;
+    const susulanOpenedMs = exam.susulanOpenedAt ? new Date(exam.susulanOpenedAt).getTime() : updatedMs;
 
     // 🔄 A. Otomatis Aktifkan Sesi jika sudah masuk jadwal (start <= now <= end) dan status masih PUBLISHED
     if (exam.status === 'PUBLISHED' && startMs && nowMs >= startMs && (!endMs || nowMs <= endMs)) {
       await prisma.exam.update({
         where: { id: exam.id },
-        data: { status: 'ACTIVE', updatedAt: now },
+        data: { status: 'ACTIVE', susulanActive: false, updatedAt: now },
       });
       exam.status = 'ACTIVE';
+      exam.susulanActive = false;
       exam.updatedAt = now;
     }
 
     // 🔄 B. Otomatis Tutup Sesi jika sudah melewati jam selesai (now > end) dan status masih ACTIVE
-    // Kecuali jika ada sesi susulan aktif (diaktifkan pengawas setelah endTime dalam durasi + 15 menit)
+    // Kecuali jika ada sesi susulan aktif (eksplisit atau reaktivasi pengawas dalam durasi + 15 menit)
     if (exam.status === 'ACTIVE' && endMs && nowMs > endMs) {
       const susulanWindowMs = ((exam.duration || 60) + 15) * 60 * 1000;
-      const isSusulanActive = updatedMs && updatedMs >= endMs && nowMs <= updatedMs + susulanWindowMs;
-      if (!isSusulanActive) {
+      const isSusulanWindow =
+        (exam.susulanActive && susulanOpenedMs && nowMs <= susulanOpenedMs + susulanWindowMs) ||
+        (updatedMs && updatedMs >= endMs && nowMs <= updatedMs + susulanWindowMs);
+      if (!isSusulanWindow) {
         await prisma.exam.update({
           where: { id: exam.id },
-          data: { status: 'PUBLISHED', updatedAt: now },
+          data: { status: 'PUBLISHED', susulanActive: false, updatedAt: now },
         });
         exam.status = 'PUBLISHED';
+        exam.susulanActive = false;
         exam.updatedAt = now;
       }
     }
@@ -99,6 +108,8 @@ export async function GET(req: Request) {
         extraTimeMinutes: true,
         isBlocked: true,
         proctorNotes: true,
+        sessionType: true,
+        attemptRound: true,
         startedAt: true,
         submittedAt: true,
       },
@@ -117,6 +128,10 @@ export async function GET(req: Request) {
         isActive: tokenStatus.isActive,
         isExpired: tokenStatus.isExpired,
         isSusulan: tokenStatus.isSusulan,
+        susulanActive: exam.susulanActive,
+        susulanAllowRetake: exam.susulanAllowRetake,
+        susulanGradePolicy: exam.susulanGradePolicy,
+        susulanOpenedAt: exam.susulanOpenedAt,
         updatedAt: exam.updatedAt,
         remainingSeconds,
       },

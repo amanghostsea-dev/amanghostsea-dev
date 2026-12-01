@@ -68,6 +68,8 @@ import {
   deleteBulkAttempts,
   importExamAttemptScoresAction,
   toggleExamSession, 
+  updateSusulanSettingsAction,
+  syncCbtScoresToStudentGradesAction,
   createBatchQuestions, 
   updateQuestion, 
   rotateExamToken,
@@ -120,6 +122,13 @@ import {
   ParsedScoreImportRow,
   RosterStudentItem,
 } from '@/lib/cbt-score-import';
+import {
+  buildAttemptSessionMetaMap,
+  normalizeSessionType,
+  normalizeSusulanGradePolicy,
+  SUSULAN_GRADE_POLICY_OPTIONS,
+  SusulanGradePolicy,
+} from '@/lib/cbt-susulan';
 import CbtDownloadBankSoalModal from '@/components/cbt/CbtDownloadBankSoalModal';
 import CbtCenterNotification, {
   CenterNotificationPayload,
@@ -163,6 +172,8 @@ interface AttemptItem {
   tabSwitchCount: number;
   isBlocked?: boolean;
   proctorNotes?: string | null;
+  sessionType?: string;
+  attemptRound?: number;
   startedAt: Date | string;
   submittedAt: Date | string | null;
 }
@@ -196,6 +207,10 @@ interface ExamDetailProps {
     startTime?: Date | string | null;
     endTime?: Date | string | null;
     updatedAt?: Date | string;
+    susulanActive?: boolean;
+    susulanAllowRetake?: boolean;
+    susulanGradePolicy?: string;
+    susulanOpenedAt?: Date | string | null;
     questions: QuestionItem[];
     attempts: AttemptItem[];
   };
@@ -245,9 +260,16 @@ export default function ExamDetailClient({
     }
   }, [exam.questions]);
 
-  // Session Dual-Key state & 5-minute rolling token
+  // Session Dual-Key state & Susulan Config
   const [examStatus, setExamStatus] = useState(exam.status || 'PUBLISHED');
   const [examToken, setExamToken] = useState((exam.token || '').split('|')[0]);
+  const [susulanActive, setSusulanActive] = useState<boolean>(Boolean(exam.susulanActive));
+  const [susulanAllowRetake, setSusulanAllowRetake] = useState<boolean>(exam.susulanAllowRetake ?? true);
+  const [susulanGradePolicy, setSusulanGradePolicy] = useState<SusulanGradePolicy>(() =>
+    normalizeSusulanGradePolicy(exam.susulanGradePolicy)
+  );
+  const [savingSusulanSettings, setSavingSusulanSettings] = useState(false);
+  const [syncingGrades, setSyncingGrades] = useState(false);
   const [togglingSession, setTogglingSession] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
   const [isWhiteboardModalOpen, setIsWhiteboardModalOpen] = useState(false);
@@ -255,6 +277,7 @@ export default function ExamDetailClient({
   const [isPrintExamModalOpen, setIsPrintExamModalOpen] = useState(false);
   const [resultJurusanFilter, setResultJurusanFilter] = useState<'ALL' | string>('ALL');
   const [resultClassFilter, setResultClassFilter] = useState<'ALL' | string>('ALL');
+  const [resultSessionFilter, setResultSessionFilter] = useState<'ALL' | 'REGULER' | 'SUSULAN'>('ALL');
   const [isDownloadModalOpen, setIsDownloadModalOpen] = useState(false);
 
   // ⚡ Auto-Distribute Points state (Bagi Rata Nilai Soal Otomatis)
@@ -458,6 +481,15 @@ export default function ExamDetailClient({
             if (data.exam.status && data.exam.status !== examStatus) {
               setExamStatus(data.exam.status);
             }
+            if (typeof data.exam.susulanActive === 'boolean') {
+              setSusulanActive(data.exam.susulanActive);
+            }
+            if (typeof data.exam.susulanAllowRetake === 'boolean') {
+              setSusulanAllowRetake(data.exam.susulanAllowRetake);
+            }
+            if (data.exam.susulanGradePolicy) {
+              setSusulanGradePolicy(normalizeSusulanGradePolicy(data.exam.susulanGradePolicy));
+            }
             if (typeof data.exam.remainingSeconds === 'number') {
               setTokenTimer(data.exam.remainingSeconds);
             }
@@ -471,7 +503,15 @@ export default function ExamDetailClient({
   }, [exam.id, examStatus, examToken]);
 
   const [scheduleNoticeModal, setScheduleNoticeModal] = useState<ScheduleDiscrepancyResult | null>(null);
-  const schedState = getExamScheduleState(exam.startTime, exam.endTime, examStatus, new Date(), exam.updatedAt, exam.duration);
+  const schedState = getExamScheduleState(
+    exam.startTime,
+    exam.endTime,
+    examStatus,
+    new Date(),
+    exam.updatedAt,
+    exam.duration,
+    susulanActive
+  );
 
   const handleToggleSession = async (open: boolean, forceAllowOutsideSchedule: boolean = false) => {
     // ⏰ Verifikasi Jadwal Resmi Ujian saat pengawas membuka sesi / merilis token
@@ -484,9 +524,14 @@ export default function ExamDetailClient({
     }
 
     setTogglingSession(true);
-    const res = await toggleExamSession(exam.id, open, examToken);
+    const res = await toggleExamSession(exam.id, open, examToken, undefined, {
+      isSusulan: open ? Boolean(forceAllowOutsideSchedule && schedState.state === 'ENDED') : false,
+      susulanAllowRetake,
+      susulanGradePolicy,
+    });
     if (res.success && res.data) {
       setExamStatus(res.data.status);
+      setSusulanActive(Boolean(res.data.susulanActive));
       if (res.data.token) {
         setExamToken(res.data.token.split('|')[0]);
       }
@@ -497,6 +542,79 @@ export default function ExamDetailClient({
       alert(res.error || 'Gagal mengubah status sesi ujian.');
     }
     setTogglingSession(false);
+  };
+
+  const handleActivateSusulanSession = async () => {
+    setTogglingSession(true);
+    const res = await toggleExamSession(exam.id, true, undefined, undefined, {
+      isSusulan: true,
+      susulanAllowRetake,
+      susulanGradePolicy,
+    });
+    if (res.success && res.data) {
+      setExamStatus(res.data.status);
+      setSusulanActive(true);
+      if (res.data.displayToken) {
+        setExamToken(res.data.displayToken);
+      }
+      setTokenTimer(600);
+    } else {
+      alert(res.error || 'Gagal mengaktifkan sesi & token susulan.');
+    }
+    setTogglingSession(false);
+  };
+
+  const handleUpdateSusulanSettings = async (patch: {
+    susulanAllowRetake?: boolean;
+    susulanGradePolicy?: SusulanGradePolicy;
+  }) => {
+    const prevAllow = susulanAllowRetake;
+    const prevPolicy = susulanGradePolicy;
+    if (typeof patch.susulanAllowRetake === 'boolean') {
+      setSusulanAllowRetake(patch.susulanAllowRetake);
+    }
+    if (patch.susulanGradePolicy) {
+      setSusulanGradePolicy(patch.susulanGradePolicy);
+    }
+    setSavingSusulanSettings(true);
+    const res = await updateSusulanSettingsAction({
+      examId: exam.id,
+      susulanAllowRetake: patch.susulanAllowRetake,
+      susulanGradePolicy: patch.susulanGradePolicy,
+    });
+    if (!res.success) {
+      setSusulanAllowRetake(prevAllow);
+      setSusulanGradePolicy(prevPolicy);
+      alert(res.error || 'Gagal menyimpan pengaturan susulan.');
+    }
+    setSavingSusulanSettings(false);
+  };
+
+  const handleSyncGradesWithPolicy = async () => {
+    setSyncingGrades(true);
+    try {
+      const res = await syncCbtScoresToStudentGradesAction(exam.id, undefined, susulanGradePolicy);
+      if (res.success) {
+        showCenterNotification({
+          variant: 'success',
+          title: 'Sinkronisasi E-Raport Selesai',
+          description: res.message || 'Nilai CBT (Terjadwal & Susulan) berhasil disinkronkan ke daftar nilai mapel.',
+          stats: [
+            { label: `${res.syncedCount ?? 0} Siswa Tersinkron`, tone: 'emerald' },
+            { label: `Aturan: ${susulanGradePolicy}`, tone: 'blue' },
+          ],
+          autoCloseMs: 4500,
+        });
+      } else {
+        showCenterNotification({
+          variant: 'error',
+          title: 'Sinkronisasi Nilai Gagal',
+          description: res.error || 'Gagal menyinkronkan nilai ke E-Raport.',
+        });
+      }
+    } finally {
+      setSyncingGrades(false);
+    }
   };
 
   const handleCopyToken = () => {
@@ -537,8 +655,25 @@ export default function ExamDetailClient({
       .sort((a, b) => a.className.localeCompare(b.className));
   }, [attempts]);
 
+  const attemptSessionMetaMap = useMemo(() => buildAttemptSessionMetaMap(attempts), [attempts]);
+
+  const sessionCounts = useMemo(() => {
+    let reguler = 0;
+    let susulan = 0;
+    attempts.forEach((a: AttemptItem) => {
+      if (normalizeSessionType(a.sessionType) === 'SUSULAN') susulan++;
+      else reguler++;
+    });
+    return { reguler, susulan, total: attempts.length };
+  }, [attempts]);
+
   const filteredAttempts = useMemo(() => {
     return attempts.filter((att: AttemptItem) => {
+      if (resultSessionFilter !== 'ALL') {
+        const sType = normalizeSessionType(att.sessionType);
+        if (sType !== resultSessionFilter) return false;
+      }
+
       if (resultJurusanFilter !== 'ALL') {
         const jur = extractJurusanCode(att.studentClass) || 'LAINNYA';
         if (jur !== resultJurusanFilter) return false;
@@ -559,7 +694,7 @@ export default function ExamDetailClient({
 
       return true;
     });
-  }, [attempts, resultJurusanFilter, resultClassFilter, resultSearch]);
+  }, [attempts, resultSessionFilter, resultJurusanFilter, resultClassFilter, resultSearch]);
 
   const resultStats = useMemo(() => {
     const total = filteredAttempts.length;
@@ -599,6 +734,7 @@ export default function ExamDetailClient({
       'NIS / NISN',
       'Kelas / Rombel',
       'Jurusan',
+      'Jenis Sesi',
       'Mata Pelajaran',
       'Paket Ujian',
       'Nilai Akhir',
@@ -612,6 +748,12 @@ export default function ExamDetailClient({
 
     const rows = dataToExport.map((att: AttemptItem, index: number) => {
       const jur = extractJurusanCode(att.studentClass) || '-';
+      const meta = attemptSessionMetaMap.get(att.id);
+      const jenisSesi = meta?.isSusulan
+        ? meta.isRetakeSusulan
+          ? 'Ujian Susulan (Ulang)'
+          : 'Ujian Susulan (Murni)'
+        : 'Ujian Terjadwal';
       const statusKetuntasan = att.status === 'SUBMITTED' 
         ? (att.score >= kkmScore ? 'TUNTAS' : 'REMEDIAL') 
         : 'SEDANG UJIAN';
@@ -622,6 +764,7 @@ export default function ExamDetailClient({
         `"${(att.studentNis || '').replace(/"/g, '""')}"`,
         `"${(att.studentClass || '').replace(/"/g, '""')}"`,
         `"${jur}"`,
+        `"${jenisSesi}"`,
         `"${exam.subject.replace(/"/g, '""')}"`,
         `"${exam.title.replace(/"/g, '""')}"`,
         att.score,
@@ -1830,11 +1973,101 @@ Poin: 10
             </p>
 
             {/* Notice informatif jika sesi aktif di luar jadwal resmi (Susulan) */}
-            {examStatus === 'ACTIVE' && schedState.isOutsideSchedule && (
+            {examStatus === 'ACTIVE' && (schedState.isOutsideSchedule || susulanActive) && (
               <div className="mt-2 p-2.5 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs flex items-start gap-2">
                 <AlertTriangle size={15} className="shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
                 <div>
-                  <strong className="font-bold">Info Sesi Susulan:</strong> Sesi ujian ini dibuka di luar jadwal resmi ({schedState.countdown}). Siswa yang memasukkan token tetap dapat login & mengerjakan ujian tanpa kendala.
+                  <strong className="font-bold">Info Sesi Susulan Aktif:</strong> {schedState.countdown}.{' '}
+                  {susulanAllowRetake
+                    ? 'Semua siswa (termasuk yang sudah ujian terjadwal) diperbolehkan masuk dengan Token Susulan; nilai lama tetap tersimpan terpisah.'
+                    : 'Hanya siswa yang belum menyelesaikan ujian terjadwal yang diperbolehkan masuk dengan Token Susulan.'}
+                </div>
+              </div>
+            )}
+
+            {/* Toggle Peserta Susulan & Aturan Nilai E-Raport */}
+            {!isProctorOnly && (
+              <div className="mt-3 p-3.5 rounded-2xl bg-white/80 dark:bg-slate-900/70 border border-slate-200/90 dark:border-slate-800 space-y-2.5 max-w-2xl">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <Key size={13} className="text-amber-500" />
+                    Pengaturan Sesi & Token Susulan
+                  </span>
+                  <button
+                    type="button"
+                    disabled={togglingSession}
+                    onClick={handleActivateSusulanSession}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-black transition-all cursor-pointer inline-flex items-center gap-1.5 shadow-xs ${
+                      examStatus === 'ACTIVE' && susulanActive
+                        ? 'bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-400/50 hover:bg-amber-500/30'
+                        : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                    }`}
+                  >
+                    <RefreshCw size={12} className={togglingSession ? 'animate-spin' : ''} />
+                    <span>
+                      {examStatus === 'ACTIVE' && susulanActive
+                        ? 'Putar Token Susulan Baru'
+                        : 'Aktifkan Token Susulan'}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                  {/* Toggle Akses Peserta Susulan */}
+                  <div className="space-y-1">
+                    <span className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                      Peserta yang Boleh Masuk Susulan:
+                    </span>
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                      <button
+                        type="button"
+                        disabled={savingSusulanSettings}
+                        onClick={() => handleUpdateSusulanSettings({ susulanAllowRetake: true })}
+                        className={`px-2 py-1.5 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer ${
+                          susulanAllowRetake
+                            ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-300 shadow-2xs'
+                            : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        Semua (Termasuk Ulang)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingSusulanSettings}
+                        onClick={() => handleUpdateSusulanSettings({ susulanAllowRetake: false })}
+                        className={`px-2 py-1.5 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer ${
+                          !susulanAllowRetake
+                            ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-2xs'
+                            : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        Hanya Belum Ujian
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Dropdown Aturan Sinkron E-Raport */}
+                  <div className="space-y-1">
+                    <span className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                      Aturan Nilai Akhir ke E-Raport:
+                    </span>
+                    <select
+                      disabled={savingSusulanSettings}
+                      value={susulanGradePolicy}
+                      onChange={(e) =>
+                        handleUpdateSusulanSettings({
+                          susulanGradePolicy: normalizeSusulanGradePolicy(e.target.value),
+                        })
+                      }
+                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500/40 cursor-pointer"
+                    >
+                      {SUSULAN_GRADE_POLICY_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
             )}
@@ -2411,6 +2644,19 @@ Poin: 10
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {!isProctorOnly && attempts.length > 0 && (
+                <button
+                  type="button"
+                  disabled={syncingGrades}
+                  onClick={handleSyncGradesWithPolicy}
+                  className="group px-4 py-2.5 bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all duration-200 shadow-md shadow-purple-600/20 flex items-center gap-2 cursor-pointer"
+                  title="Sinkronkan nilai CBT (memperhitungkan Terjadwal & Susulan) ke E-Raport Mapel"
+                >
+                  <RefreshCw size={14} className={syncingGrades ? 'animate-spin' : ''} />
+                  <span>{syncingGrades ? 'Menyinkronkan...' : 'Sinkron E-Raport'}</span>
+                </button>
+              )}
+
               {!isProctorOnly && (
                 <button
                   type="button"
@@ -2451,8 +2697,50 @@ Poin: 10
             </div>
           </div>
 
-          {/* 🔍 FILTER BAR PER JURUSAN & ROMBEL */}
+          {/* 🔍 FILTER BAR PER JURUSAN, ROMBEL & JENIS SESI */}
           <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-3">
+            {/* Quick Session Pills (Semua / Terjadwal / Susulan) */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setResultSessionFilter('ALL')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    resultSessionFilter === 'ALL'
+                      ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  Semua Sesi ({sessionCounts.total})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setResultSessionFilter('REGULER')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    resultSessionFilter === 'REGULER'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100'
+                  }`}
+                >
+                  Ujian Terjadwal ({sessionCounts.reguler})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setResultSessionFilter('SUSULAN')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    resultSessionFilter === 'SUSULAN'
+                      ? 'bg-amber-500 text-slate-950 shadow-xs font-black'
+                      : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 hover:bg-amber-100'
+                  }`}
+                >
+                  Ujian Susulan ({sessionCounts.susulan})
+                </button>
+              </div>
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                Aturan E-Raport: <strong className="text-slate-700 dark:text-slate-200">{susulanGradePolicy}</strong>
+              </span>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {/* Search */}
               <div className="relative">
@@ -2503,12 +2791,13 @@ Poin: 10
 
               {/* Quick Reset / Filter Summary */}
               <div className="flex items-center justify-between sm:justify-end gap-2 text-xs">
-                {(resultJurusanFilter !== 'ALL' || resultClassFilter !== 'ALL' || resultSearch) ? (
+                {(resultJurusanFilter !== 'ALL' || resultClassFilter !== 'ALL' || resultSessionFilter !== 'ALL' || resultSearch) ? (
                   <button
                     type="button"
                     onClick={() => {
                       setResultJurusanFilter('ALL');
                       setResultClassFilter('ALL');
+                      setResultSessionFilter('ALL');
                       setResultSearch('');
                     }}
                     className="px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/40 dark:hover:bg-purple-900/40 text-purple-700 dark:text-purple-300 font-bold transition-all duration-200 text-xs hover:scale-105 active:scale-95 cursor-pointer shadow-2xs"
@@ -2648,6 +2937,7 @@ Poin: 10
                     {filteredAttempts.map((att: AttemptItem) => {
                       const jur = extractJurusanCode(att.studentClass) || '-';
                       const isRowSelected = selectedAttemptIds.includes(att.id);
+                      const sessionMeta = attemptSessionMetaMap.get(att.id);
                       return (
                       <tr key={att.id} className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 ${isRowSelected ? 'bg-indigo-50/50 dark:bg-indigo-950/20' : ''}`}>
                         {!isProctorOnly && (
@@ -2667,7 +2957,42 @@ Poin: 10
                           </td>
                         )}
                         <td className="py-4 px-6 font-bold text-slate-900 dark:text-white">
-                          {att.studentName}
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span>{att.studentName}</span>
+                              {sessionMeta?.isSusulan ? (
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                                    sessionMeta.isRetakeSusulan
+                                      ? 'bg-purple-100 text-purple-800 border-purple-300 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-700'
+                                      : 'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-700'
+                                  }`}
+                                >
+                                  {sessionMeta.isRetakeSusulan ? 'Susulan Ulang' : 'Susulan Murni'}
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800">
+                                  Terjadwal
+                                </span>
+                              )}
+                            </div>
+                            {sessionMeta?.pairedRegulerScore !== null && sessionMeta?.pairedRegulerScore !== undefined && (
+                              <div className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
+                                Awal (Terjadwal): {sessionMeta.pairedRegulerScore} → Susulan: {att.score}{' '}
+                                {sessionMeta.scoreDelta !== null && (
+                                  <span
+                                    className={
+                                      sessionMeta.scoreDelta >= 0
+                                        ? 'text-emerald-600 dark:text-emerald-400 font-bold'
+                                        : 'text-rose-600 dark:text-rose-400 font-bold'
+                                    }
+                                  >
+                                    ({sessionMeta.scoreDelta >= 0 ? `+${sessionMeta.scoreDelta}` : sessionMeta.scoreDelta})
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         </td>
                         <td className="py-4 px-4">
                           <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300">

@@ -4,6 +4,7 @@ import prisma from '@/lib/prisma';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { isClassTargetMatch, formatClassTargetDisplay, isExamTokenActive } from '@/lib/cbt-schedule';
+import { evaluateStudentSusulanEligibility } from '@/lib/cbt-susulan';
 import { 
   isStudentReligionMatch, 
   getReligionConfig, 
@@ -375,6 +376,9 @@ export async function verifyAndPrepareExamJoinAction(params: {
           status: true,
           targetReligion: true,
           updatedAt: true,
+          susulanActive: true,
+          susulanAllowRetake: true,
+          susulanOpenedAt: true,
         },
       });
 
@@ -507,6 +511,42 @@ export async function verifyAndPrepareExamJoinAction(params: {
           errorType: 'INVALID_TOKEN',
           error: `Sesi ujian untuk token "${inputToken}" belum diaktifkan oleh pengawas di ruang ujian. Silakan tunggu pengawas merilis token.`,
         };
+      }
+
+      // 4b. 🛡️ Cek elijibilitas Ujian Susulan (jika siswa sudah selesai Ujian Terjadwal)
+      if (tokenCheck.isSusulan) {
+        const studentAttempts = await prisma.examAttempt.findMany({
+          where: {
+            examId: matchedExam.id,
+            OR: [
+              { studentName: { equals: matchedUser.name, mode: 'insensitive' } },
+              ...(matchedUser.nisn ? [{ studentNis: matchedUser.nisn }] : []),
+              { studentNis: matchedUser.username },
+            ],
+          },
+          select: {
+            id: true,
+            studentName: true,
+            studentNis: true,
+            status: true,
+            score: true,
+            sessionType: true,
+            attemptRound: true,
+            startedAt: true,
+          },
+          orderBy: { startedAt: 'desc' },
+        });
+        const eligibility = evaluateStudentSusulanEligibility({
+          attempts: studentAttempts,
+          isSusulanActive: true,
+          susulanAllowRetake: matchedExam.susulanAllowRetake,
+        });
+        if (eligibility.blockedReason) {
+          return {
+            success: false,
+            error: eligibility.blockedReason,
+          };
+        }
       }
 
       targetExam = {
@@ -678,9 +718,8 @@ export async function confirmAndJoinExamAction(params: {
         }
       }
 
-      // 🚀 AUTO-INIT ATTEMPT: Buat sesi pengerjaan langsung di database jika belum pernah ada
-      // agar siswa yang sudah memasukkan token di Gerbang Ujian TIDAK PERLU memasukkan token ulang!
-      const existingAtt = await prisma.examAttempt.findFirst({
+      // 🚀 AUTO-INIT ATTEMPT: Buat sesi pengerjaan langsung (pisahkan Terjadwal vs Susulan)
+      const studentAttempts = await prisma.examAttempt.findMany({
         where: {
           examId: params.examId,
           OR: [
@@ -689,9 +728,49 @@ export async function confirmAndJoinExamAction(params: {
             { studentNis: user.username },
           ],
         },
+        select: {
+          id: true,
+          studentName: true,
+          studentNis: true,
+          status: true,
+          score: true,
+          sessionType: true,
+          attemptRound: true,
+          startedAt: true,
+        },
+        orderBy: { startedAt: 'desc' },
       });
 
-      if (!existingAtt) {
+      const tokenStatus = isExamTokenActive(exam);
+      const { regulerAttempt, susulanAttempt, blockedReason } = evaluateStudentSusulanEligibility({
+        attempts: studentAttempts,
+        isSusulanActive: tokenStatus.isSusulan,
+        susulanAllowRetake: exam.susulanAllowRetake,
+      });
+
+      if (tokenStatus.isSusulan) {
+        if (blockedReason) {
+          return { error: blockedReason };
+        }
+        if (!susulanAttempt) {
+          const isRetake = Boolean(regulerAttempt?.status === 'SUBMITTED');
+          await prisma.examAttempt.create({
+            data: {
+              examId: params.examId,
+              studentName: user.name,
+              studentNis: user.nisn || user.username,
+              studentClass: studentClass || null,
+              totalQuestions: exam.questions.length,
+              answers: '{}',
+              status: 'IN_PROGRESS',
+              tabSwitchCount: 0,
+              sessionType: 'SUSULAN',
+              attemptRound: isRetake ? 2 : 1,
+              proctorNotes: isRetake ? '[SESI_SUSULAN_ULANG]' : '[SESI_SUSULAN_MURNI]',
+            },
+          });
+        }
+      } else if (!regulerAttempt) {
         await prisma.examAttempt.create({
           data: {
             examId: params.examId,
@@ -702,6 +781,8 @@ export async function confirmAndJoinExamAction(params: {
             answers: '{}',
             status: 'IN_PROGRESS',
             tabSwitchCount: 0,
+            sessionType: 'REGULER',
+            attemptRound: 1,
           },
         });
       }

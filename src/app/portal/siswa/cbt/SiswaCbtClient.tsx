@@ -48,6 +48,7 @@ import {
   CbtPrintModalWrapper
 } from '@/components/cbt/CbtOfficialPrintComponents';
 import { KopSuratConfig } from '@/app/admin/settings/types';
+import { evaluateStudentSusulanEligibility } from '@/lib/cbt-susulan';
 
 export interface AttemptItem {
   id: string;
@@ -56,6 +57,8 @@ export interface AttemptItem {
   totalQuestions?: number;
   totalCorrect?: number;
   tabSwitchCount?: number;
+  sessionType?: string;
+  attemptRound?: number;
   startedAt?: Date | string;
   submittedAt?: Date | string | null;
 }
@@ -72,6 +75,9 @@ export interface ExamItem {
   startTime?: Date | string | null;
   endTime?: Date | string | null;
   updatedAt?: Date | string | null;
+  susulanActive?: boolean;
+  susulanAllowRetake?: boolean;
+  susulanOpenedAt?: Date | string | null;
   _count: {
     questions: number;
   };
@@ -501,11 +507,28 @@ export default function SiswaCbtClient({
                 </div>
               ) : (
                 filteredExams.map((exam) => {
-                  const attempt = exam.attempts[0];
+                  const tokenStatus = isExamTokenActive(exam, currentTime);
+                  const susulanEligibility = evaluateStudentSusulanEligibility({
+                    attempts: exam.attempts.map((att) => ({
+                      ...att,
+                      studentName,
+                      startedAt: att.startedAt || new Date(),
+                    })),
+                    isSusulanActive: tokenStatus.isSusulan,
+                    susulanAllowRetake: exam.susulanAllowRetake ?? true,
+                  });
+                  const attempt =
+                    susulanEligibility.susulanAttempt ||
+                    susulanEligibility.regulerAttempt ||
+                    exam.attempts[0];
                   const isSubmitted = attempt?.status === 'SUBMITTED';
                   const isInProgress = attempt?.status === 'IN_PROGRESS';
-                  const tokenStatus = isExamTokenActive(exam, currentTime);
                   const isLiveTeacher = tokenStatus.isActive;
+                  const canEnterRetakeSusulan = Boolean(
+                    susulanEligibility.canJoinSusulan &&
+                      susulanEligibility.regulerAttempt?.status === 'SUBMITTED' &&
+                      !susulanEligibility.susulanAttempt
+                  );
 
                   const schedState = getExamScheduleState(
                     exam.startTime,
@@ -513,12 +536,14 @@ export default function SiswaCbtClient({
                     exam.status,
                     currentTime,
                     exam.updatedAt,
-                    exam.duration
+                    exam.duration,
+                    Boolean(exam.susulanActive)
                   );
                   const schedDetails = getExamScheduleDetails(exam.startTime, exam.endTime, timezone);
 
                   // Determine if student is allowed to enter right now
-                  const isUnlocked = isSubmitted || isInProgress || isLiveTeacher || schedState.isAccessible;
+                  const isUnlocked =
+                    isSubmitted || isInProgress || isLiveTeacher || schedState.isAccessible || canEnterRetakeSusulan;
 
                   return (
                     <div
@@ -625,11 +650,17 @@ export default function SiswaCbtClient({
                           <div className="p-3 rounded-2xl bg-[#5fa08d]/10 dark:bg-[#5fa08d]/20 border border-[#5fa08d]/30 flex items-center justify-between mb-4">
                             <div>
                               <span className="text-[11px] font-semibold text-[#4d8675] dark:text-[#8bb79e] block">
-                                Skor Ujian Anda:
+                                {attempt?.sessionType === 'SUSULAN' ? 'Skor Ujian Susulan:' : 'Skor Ujian Anda:'}
                               </span>
                               <span className={`text-[10px] font-bold ${attempt.score >= 75 ? 'text-emerald-600' : 'text-rose-600'}`}>
                                 {attempt.score >= 75 ? '✓ TUNTAS KKM' : '✕ PERLU REMEDIAL'}
                               </span>
+                              {attempt?.sessionType === 'SUSULAN' &&
+                                susulanEligibility.regulerAttempt?.status === 'SUBMITTED' && (
+                                  <span className="block text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                    Terjadwal: {susulanEligibility.regulerAttempt.score} → Susulan: {attempt.score}
+                                  </span>
+                                )}
                             </div>
                             <span className="text-xl font-black text-transparent bg-clip-text bg-gradient-to-r from-[#4d8675] via-[#5fa08d] to-[#caa55d]">
                               {attempt.score} / 100
@@ -639,26 +670,37 @@ export default function SiswaCbtClient({
                       </div>
 
                       {/* Action CTA with Smart Time-Locking */}
-                      <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/20">
+                      <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/20 space-y-2">
                         {isSubmitted ? (
-                          <div className="grid grid-cols-2 gap-2">
-                            <Link
-                              href={`/portal/siswa/cbt/${exam.id}`}
-                              className="group block text-center py-2.5 px-3 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-xs transition-all duration-200 shadow-2xs hover:shadow-xs hover:-translate-y-0.5 active:scale-95"
-                            >
-                              <span>Rincian Ujian</span>
-                            </Link>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedExamForModal(exam);
-                              }}
-                              className="group text-center py-2.5 px-3 bg-gradient-to-r from-[#4d8675] via-[#5fa08d] to-[#caa55d] hover:from-[#5aa08c] hover:to-[#dfba6f] text-white rounded-xl font-bold text-xs transition-all duration-200 shadow-xs hover:shadow-md hover:-translate-y-0.5 active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer"
-                            >
-                              <FileText size={13} className="group-hover:scale-110 transition-transform duration-200" />
-                              <span>Kartu Nilai</span>
-                            </button>
-                          </div>
+                          <>
+                            <div className="grid grid-cols-2 gap-2">
+                              <Link
+                                href={`/portal/siswa/cbt/${exam.id}`}
+                                className="group block text-center py-2.5 px-3 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-xs transition-all duration-200 shadow-2xs hover:shadow-xs hover:-translate-y-0.5 active:scale-95"
+                              >
+                                <span>Rincian Ujian</span>
+                              </Link>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedExamForModal(exam);
+                                }}
+                                className="group text-center py-2.5 px-3 bg-gradient-to-r from-[#4d8675] via-[#5fa08d] to-[#caa55d] hover:from-[#5aa08c] hover:to-[#dfba6f] text-white rounded-xl font-bold text-xs transition-all duration-200 shadow-xs hover:shadow-md hover:-translate-y-0.5 active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer"
+                              >
+                                <FileText size={13} className="group-hover:scale-110 transition-transform duration-200" />
+                                <span>Kartu Nilai</span>
+                              </button>
+                            </div>
+                            {canEnterRetakeSusulan && (
+                              <Link
+                                href={`/portal/siswa/cbt/${exam.id}`}
+                                className="w-full py-2.5 px-3 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl font-black text-xs shadow-sm shadow-amber-500/20 transition-all flex items-center justify-center gap-1.5 animate-pulse"
+                              >
+                                <Key size={13} />
+                                <span>Ikut Ujian Susulan (Token Susulan Aktif)</span>
+                              </Link>
+                            )}
+                          </>
                         ) : schedState.state === 'ENDED' && !isInProgress && !isLiveTeacher ? (
                           <div className="w-full py-2.5 px-4 bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 rounded-xl font-bold text-xs text-center flex items-center justify-center gap-1.5 cursor-not-allowed">
                             <AlertCircle size={14} /> Waktu Ujian Telah Berakhir

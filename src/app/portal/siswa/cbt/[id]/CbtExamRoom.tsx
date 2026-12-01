@@ -62,6 +62,8 @@ interface AttemptItem {
   isBlocked?: boolean;
   proctorNotes?: string | null;
   extraTimeMinutes?: number;
+  sessionType?: string;
+  attemptRound?: number;
   startedAt: Date | string;
   submittedAt: Date | string | null;
 }
@@ -101,7 +103,7 @@ function playCyberAlertSound(type: 'warning' | 'lock' | 'suspend') {
       osc.start(now);
       osc.stop(now + 0.45);
     }
-  } catch {}
+  } catch { }
 }
 
 interface CbtExamRoomProps {
@@ -118,12 +120,17 @@ interface CbtExamRoomProps {
     startTime?: Date | string | null;
     endTime?: Date | string | null;
     updatedAt?: Date | string | null;
+    susulanActive?: boolean;
+    susulanAllowRetake?: boolean;
+    susulanOpenedAt?: Date | string | null;
     questions: QuestionItem[];
   };
   studentName: string;
   studentClass?: string;
   studentNis?: string;
   existingAttempt: AttemptItem | null;
+  regulerAttempt?: AttemptItem | null;
+  canEnterSusulan?: boolean;
 }
 
 // Acak soal secara deterministik per siswa (konsisten saat refresh, berbeda antar teman sebangku)
@@ -152,12 +159,24 @@ export default function CbtExamRoom({
   studentClass,
   studentNis,
   existingAttempt,
+  regulerAttempt = null,
+  canEnterSusulan = false,
 }: CbtExamRoomProps) {
   // Attempt & Mode state
   const [attempt, setAttempt] = useState<AttemptItem | null>(existingAttempt);
   const [tokenInput, setTokenInput] = useState('');
   const [startLoading, setStartLoading] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  const [susulanEligible, setSusulanEligible] = useState<boolean>(
+    Boolean(
+      canEnterSusulan &&
+      existingAttempt?.status === 'SUBMITTED' &&
+      existingAttempt?.sessionType !== 'SUSULAN'
+    )
+  );
+  const [susulanTokenInput, setSusulanTokenInput] = useState('');
+  const [joiningSusulan, setJoiningSusulan] = useState(false);
+  const [susulanJoinError, setSusulanJoinError] = useState<string | null>(null);
 
   // Dual-Key Session State (Waiting Room vs Active)
   const initialTokenStatus = isExamTokenActive(exam);
@@ -181,11 +200,25 @@ export default function CbtExamRoom({
         }
         if (res.tokenStatus) {
           setIsTokenExpired(res.tokenStatus.isExpired && !res.tokenStatus.isActive);
+          const allowRetake =
+            typeof res.susulanAllowRetake === 'boolean'
+              ? res.susulanAllowRetake
+              : Boolean(exam.susulanAllowRetake);
+          if (
+            res.tokenStatus.isSusulan &&
+            allowRetake &&
+            attempt?.status === 'SUBMITTED' &&
+            attempt?.sessionType !== 'SUSULAN'
+          ) {
+            setSusulanEligible(true);
+          } else if (!res.tokenStatus.isSusulan || !allowRetake) {
+            setSusulanEligible(false);
+          }
         }
       }
     } catch { }
     setCheckingStatus(false);
-  }, [exam.id]);
+  }, [exam.id, exam.susulanAllowRetake, attempt?.status, attempt?.sessionType]);
 
   useEffect(() => {
     if (attempt || isSessionOpen) return;
@@ -214,6 +247,9 @@ export default function CbtExamRoom({
           }
         }
         setAttempt(res.attempt);
+        if (typeof (res as { susulanEligible?: boolean }).susulanEligible === 'boolean') {
+          setSusulanEligible(Boolean((res as { susulanEligible?: boolean }).susulanEligible));
+        }
         const hasPermission =
           res.attempt.proctorNotes?.includes('[IZIN_LANJUT_P2]') ||
           res.attempt.proctorNotes?.includes('[RESET_PENGAWAS]');
@@ -228,7 +264,7 @@ export default function CbtExamRoom({
             if (serverAnswers && typeof serverAnswers === 'object') {
               setAnswers((prev) => ({ ...serverAnswers, ...prev }));
             }
-          } catch {}
+          } catch { }
         }
 
         if (res.questions) {
@@ -247,7 +283,7 @@ export default function CbtExamRoom({
           });
         }
       }
-    }).catch(() => {});
+    }).catch(() => { });
 
     return () => {
       isMounted = false;
@@ -269,29 +305,31 @@ export default function CbtExamRoom({
       try {
         const parsed = JSON.parse(existingAttempt.answers);
         if (parsed && typeof parsed === 'object') return parsed;
-      } catch {}
+      } catch { }
     }
-    // 2. Ambil dari localStorage client jika tersedia
+    // 2. Ambil dari localStorage client jika tersedia (dipisahkan berdasarkan sesi Reguler vs Susulan)
     if (typeof window !== 'undefined') {
       try {
-        const saved = localStorage.getItem(`cbt_exam_${exam.id}_${studentName}`);
+        const keySuffix = existingAttempt?.sessionType === 'SUSULAN' ? '_SUSULAN' : '';
+        const saved = localStorage.getItem(`cbt_exam_${exam.id}_${studentName}${keySuffix}`);
         if (saved) {
           const parsed = JSON.parse(saved);
           if (parsed.answers && typeof parsed.answers === 'object') return parsed.answers;
         }
-      } catch {}
+      } catch { }
     }
     return {};
   });
   const [doubtful, setDoubtful] = useState<Record<string, boolean>>(() => {
     if (typeof window !== 'undefined') {
       try {
-        const saved = localStorage.getItem(`cbt_exam_${exam.id}_${studentName}`);
+        const keySuffix = existingAttempt?.sessionType === 'SUSULAN' ? '_SUSULAN' : '';
+        const saved = localStorage.getItem(`cbt_exam_${exam.id}_${studentName}${keySuffix}`);
         if (saved) {
           const parsed = JSON.parse(saved);
           if (parsed.doubtful && typeof parsed.doubtful === 'object') return parsed.doubtful;
         }
-      } catch {}
+      } catch { }
     }
     return {};
   });
@@ -301,8 +339,8 @@ export default function CbtExamRoom({
   const [isStrike2Locked, setIsStrike2Locked] = useState<boolean>(() => {
     const att = existingAttempt;
     if (!att) return false;
-    const hasPermission = 
-      (att as any).proctorNotes?.includes('[IZIN_LANJUT_P2]') || 
+    const hasPermission =
+      (att as any).proctorNotes?.includes('[IZIN_LANJUT_P2]') ||
       (att as any).proctorNotes?.includes('[RESET_PENGAWAS]');
     return ((att as any).tabSwitchCount === 2) && !hasPermission && !(att as any).isBlocked;
   });
@@ -332,7 +370,10 @@ export default function CbtExamRoom({
       : null
   );
 
-  const storageKey = `cbt_exam_${exam.id}_${studentName}`;
+  const storageKey =
+    attempt?.sessionType === 'SUSULAN'
+      ? `cbt_exam_${exam.id}_${studentName}_SUSULAN`
+      : `cbt_exam_${exam.id}_${studentName}`;
 
   // Restore local storage progress on mount (only once per attempt initialization)
   const isRestoredRef = useRef(false);
@@ -346,13 +387,13 @@ export default function CbtExamRoom({
     try {
       const saved = localStorage.getItem(storageKey);
       const dbCount = attempt.tabSwitchCount || 0;
-      const hasPermission = 
-        (attempt as any).proctorNotes?.includes('[IZIN_LANJUT_P2]') || 
+      const hasPermission =
+        (attempt as any).proctorNotes?.includes('[IZIN_LANJUT_P2]') ||
         (attempt as any).proctorNotes?.includes('[RESET_PENGAWAS]');
 
-      const isUnblockedByAdmin = 
-        !(attempt as any).isBlocked && 
-        Boolean((attempt as any).proctorNotes?.includes('[ADMIN_UNBLOCK_ACTIVE]') || (attempt as any).proctorNotes?.includes('[ADMIN_UNBLOCK]')) && 
+      const isUnblockedByAdmin =
+        !(attempt as any).isBlocked &&
+        Boolean((attempt as any).proctorNotes?.includes('[ADMIN_UNBLOCK_ACTIVE]') || (attempt as any).proctorNotes?.includes('[ADMIN_UNBLOCK]')) &&
         dbCount < 3;
 
       let dbAnswers: Record<string, string> = {};
@@ -362,7 +403,7 @@ export default function CbtExamRoom({
           if (parsed && typeof parsed === 'object') {
             dbAnswers = parsed;
           }
-        } catch {}
+        } catch { }
       }
 
       let localAnswers: Record<string, string> = {};
@@ -385,7 +426,7 @@ export default function CbtExamRoom({
           } else {
             restoredCount = Math.max(dbCount, localCount);
           }
-        } catch {}
+        } catch { }
       }
 
       // 🛡️ HYBRID STATE MERGE (DB Server + LocalStorage):
@@ -425,7 +466,7 @@ export default function CbtExamRoom({
           doubtful: restoredDoubtful,
           tabSwitchCount: restoredCount,
         }));
-      } catch {}
+      } catch { }
     } catch (err) {
       console.error('Failed to restore CBT progress', err);
     }
@@ -473,7 +514,7 @@ export default function CbtExamRoom({
             tabSwitchCount: tabSwitchCountRef.current,
           })
         );
-      } catch {}
+      } catch { }
     };
 
     const executeViolation = () => {
@@ -727,7 +768,7 @@ export default function CbtExamRoom({
               if (serverAns && typeof serverAns === 'object') {
                 setAnswers((prev) => ({ ...serverAns, ...prev }));
               }
-            } catch {}
+            } catch { }
           }
 
           setAttempt((prev) => prev ? {
@@ -739,10 +780,10 @@ export default function CbtExamRoom({
           } : prev);
 
           // 🛡️ BUKA SUSPEND OLEH ADMIN UTAMA (STRIKE 3 DICABUT):
-          const isStrike3Unblocked = 
-            !res.isBlocked && 
-            res.tabSwitchCount !== undefined && 
-            res.tabSwitchCount < 3 && 
+          const isStrike3Unblocked =
+            !res.isBlocked &&
+            res.tabSwitchCount !== undefined &&
+            res.tabSwitchCount < 3 &&
             Boolean(res.proctorNotes?.includes('[ADMIN_UNBLOCK_ACTIVE]') || res.proctorNotes?.includes('[ADMIN_UNBLOCK]'));
 
           if (isStrike3Unblocked && ((attempt as any)?.isBlocked || tabSwitchCount >= 3)) {
@@ -756,7 +797,7 @@ export default function CbtExamRoom({
                 const parsed = JSON.parse(saved);
                 localStorage.setItem(storageKey, JSON.stringify({ ...parsed, tabSwitchCount: serverCount }));
               }
-            } catch {}
+            } catch { }
           }
 
           if (res.isStrike2Locked !== undefined) {
@@ -772,7 +813,7 @@ export default function CbtExamRoom({
                   const parsed = JSON.parse(saved);
                   localStorage.setItem(storageKey, JSON.stringify({ ...parsed, tabSwitchCount: serverCount }));
                 }
-              } catch {}
+              } catch { }
             } else if (!isStrike2Locked && res.isStrike2Locked && tabSwitchCount < 3) {
               setIsStrike2Locked(true);
             }
@@ -820,8 +861,8 @@ export default function CbtExamRoom({
         }
       }
       setAttempt(res.attempt);
-      const hasPermission = 
-        res.attempt.proctorNotes?.includes('[IZIN_LANJUT_P2]') || 
+      const hasPermission =
+        res.attempt.proctorNotes?.includes('[IZIN_LANJUT_P2]') ||
         res.attempt.proctorNotes?.includes('[RESET_PENGAWAS]');
       const isS2Locked = res.attempt.tabSwitchCount === 2 && !hasPermission && !res.attempt.isBlocked;
       setIsStrike2Locked(isS2Locked);
@@ -834,7 +875,7 @@ export default function CbtExamRoom({
           if (serverAnswers && typeof serverAnswers === 'object') {
             setAnswers((prev) => ({ ...serverAnswers, ...prev }));
           }
-        } catch {}
+        } catch { }
       }
 
       if (res.questions) {
@@ -856,6 +897,71 @@ export default function CbtExamRoom({
       setStartError(res.error || 'Gagal memulai ujian.');
     }
     setStartLoading(false);
+  };
+
+  // Start Ujian Susulan dari Layar Hasil Ujian Terjadwal
+  const handleJoinSusulanFromResult = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSusulanJoinError(null);
+    setJoiningSusulan(true);
+
+    try {
+      const res = await startOrResumeAttempt({
+        examId: exam.id,
+        studentName,
+        studentClass: studentClass || exam.classTarget || 'XI TJKT 1',
+        studentNis: studentNis || undefined,
+        token: susulanTokenInput,
+      });
+
+      if (res.success && res.attempt) {
+        if ((res as { serverTime?: string }).serverTime) {
+          const sMs = new Date((res as { serverTime?: string }).serverTime as string).getTime();
+          if (!isNaN(sMs)) {
+            setServerTimeSkewMs(sMs - Date.now());
+          }
+        }
+
+        // Bersihkan state pengerjaan lama agar sesi Susulan dimulai bersih
+        try {
+          localStorage.removeItem(`cbt_exam_${exam.id}_${studentName}_SUSULAN`);
+        } catch { }
+
+        isRestoredRef.current = false;
+        setAnswers({});
+        setDoubtful({});
+        setCurrentIndex(0);
+        setTabSwitchCount(res.attempt.tabSwitchCount || 0);
+        setIsStrike2Locked(false);
+        setSusulanEligible(false);
+        setSusulanTokenInput('');
+        setFinalResult(
+          res.attempt.status === 'SUBMITTED'
+            ? {
+              score: res.attempt.score,
+              totalCorrect: res.attempt.totalCorrect,
+              totalQuestions: res.attempt.totalQuestions,
+              tabSwitchCount: res.attempt.tabSwitchCount,
+            }
+            : null
+        );
+        setAttempt(res.attempt);
+
+        if (res.questions) {
+          const processedQ =
+            exam.shuffleQuestions && res.questions.length > 1
+              ? seededShuffle(res.questions, `${studentName}_${studentNis || ''}_${exam.id}_SUSULAN`)
+              : res.questions;
+          setQuestions(processedQ);
+        }
+      } else {
+        setSusulanJoinError(res.error || 'Token susulan tidak valid atau gagal memulai sesi susulan.');
+      }
+    } catch {
+      setSusulanJoinError('Terjadi kendala saat memulai ujian susulan.');
+    } finally {
+      setJoiningSusulan(false);
+    }
   };
 
   // Select Option
@@ -960,9 +1066,19 @@ export default function CbtExamRoom({
           </div>
 
           <div>
-            <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
-              Ujian Berhasil Diselesaikan
-            </span>
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
+                Ujian Berhasil Diselesaikan
+              </span>
+              <span
+                className={`px-3 py-1 rounded-full text-xs font-bold border ${attempt?.sessionType === 'SUSULAN'
+                    ? 'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800'
+                    : 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800'
+                  }`}
+              >
+                {attempt?.sessionType === 'SUSULAN' ? 'Sesi Ujian Susulan' : 'Sesi Ujian Terjadwal'}
+              </span>
+            </div>
             <h2 className="text-2xl font-bold text-slate-900 dark:text-white mt-3">
               {exam.title}
             </h2>
@@ -971,7 +1087,7 @@ export default function CbtExamRoom({
 
           <div className="p-6 rounded-2xl bg-gradient-to-br from-[#5fa08d]/10 via-[#8bb79e]/5 to-[#caa55d]/10 border border-[#5fa08d]/30">
             <div className="text-xs font-semibold text-[#4d8675] dark:text-[#caa55d] uppercase tracking-wider">
-              Skor Perolehan Anda
+              {attempt?.sessionType === 'SUSULAN' ? 'Skor Ujian Susulan Anda' : 'Skor Perolehan Anda'}
             </div>
             <div className="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-[#4d8675] via-[#5fa08d] to-[#caa55d] my-2">
               {finalResult.score}
@@ -979,6 +1095,15 @@ export default function CbtExamRoom({
             <div className="text-xs text-slate-600 dark:text-slate-400">
               Skala Penilaian 0 - 100
             </div>
+            {attempt?.sessionType === 'SUSULAN' && regulerAttempt?.status === 'SUBMITTED' && (
+              <div className="mt-3 pt-2.5 border-t border-[#5fa08d]/20 text-[11px] font-semibold text-slate-600 dark:text-slate-300 flex items-center justify-center gap-2">
+                <span>Nilai Terjadwal Awal: <strong>{regulerAttempt.score}</strong></span>
+                <span>→</span>
+                <span className="text-amber-700 dark:text-amber-300 font-bold">
+                  Susulan: {finalResult.score}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3 text-left text-xs">
@@ -1005,6 +1130,51 @@ export default function CbtExamRoom({
             </p>
           </div>
 
+          {susulanEligible && attempt?.sessionType !== 'SUSULAN' && (
+            <form
+              onSubmit={handleJoinSusulanFromResult}
+              className="p-4 rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50/70 dark:from-amber-950/40 dark:to-orange-950/20 border-2 border-amber-300 dark:border-amber-700/80 text-left space-y-3"
+            >
+              <div className="flex items-start gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                  <Key size={15} />
+                </div>
+                <div>
+                  <h4 className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                    Sesi Ujian Susulan Dibuka
+                  </h4>
+                  <p className="text-[11px] text-amber-800/85 dark:text-amber-300/80 leading-relaxed mt-0.5">
+                    Guru/Pengawas mengizinkan peserta untuk mengikuti sesi susulan. Nilai terjadwal sebelumnya tetap aman tersimpan.
+                  </p>
+                </div>
+              </div>
+
+              {exam.token && (
+                <input
+                  type="text"
+                  value={susulanTokenInput}
+                  onChange={(e) => setSusulanTokenInput(e.target.value.toUpperCase())}
+                  placeholder="Masukkan Token Susulan (6 digit)..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs font-mono font-black uppercase tracking-widest text-center text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+                />
+              )}
+
+              {susulanJoinError && (
+                <div className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                  {susulanJoinError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={joiningSusulan || (Boolean(exam.token) && !susulanTokenInput.trim())}
+                className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-black text-xs shadow-md shadow-amber-500/20 transition cursor-pointer"
+              >
+                {joiningSusulan ? 'Membuka Sesi Susulan...' : 'Ikut Ujian Susulan Sekarang'}
+              </button>
+            </form>
+          )}
+
           <Link
             href="/portal/siswa/cbt"
             className="w-full block py-3.5 px-4 bg-gradient-to-r from-[#4d8675] via-[#5fa08d] to-[#caa55d] hover:from-[#5aa08c] hover:to-[#dfba6f] text-white rounded-xl font-bold text-sm shadow-md shadow-[#5fa08d]/25 transition-all text-center"
@@ -1022,16 +1192,16 @@ export default function CbtExamRoom({
   // ----------------------------------------------------
   // SCREEN 2: BLOCKED / SUSPEND SCREEN (Strike 3, Strike 4 Fatal, Strike 5 Disqualified)
   // ----------------------------------------------------
-  const isStrike5Disqualified = 
-    tabSwitchCount >= 5 || 
+  const isStrike5Disqualified =
+    tabSwitchCount >= 5 ||
     Boolean((attempt as any)?.proctorNotes?.includes('[DISKUALIFIKASI_FINAL]'));
 
-  const isStrike4Fatal = 
+  const isStrike4Fatal =
     !isStrike5Disqualified &&
     (tabSwitchCount === 4 || Boolean((attempt as any)?.proctorNotes?.includes('[STRIKE_4_FATAL]'))) &&
     !Boolean((attempt as any)?.proctorNotes?.includes('[FATAL_PROCTOR_UNBLOCKED]'));
 
-  const isStrike3 = 
+  const isStrike3 =
     !isStrike5Disqualified &&
     !isStrike4Fatal &&
     (tabSwitchCount === 3 || Boolean((attempt as any)?.isBlocked) || ((attempt as any)?.tabSwitchCount === 3 && (attempt as any)?.isBlocked)) &&
@@ -1066,7 +1236,7 @@ export default function CbtExamRoom({
             if (dbAns && typeof dbAns === 'object') {
               setAnswers((prev) => ({ ...dbAns, ...prev }));
             }
-          } catch {}
+          } catch { }
         }
         try {
           const saved = localStorage.getItem(storageKey);
@@ -1074,11 +1244,11 @@ export default function CbtExamRoom({
             const parsed = JSON.parse(saved);
             localStorage.setItem(storageKey, JSON.stringify({ ...parsed, tabSwitchCount: count }));
           }
-        } catch {}
+        } catch { }
         setUnblockMessage('✅ Kunci/Suspend Anda telah resmi dibuka! Melanjutkan ujian...');
       } else {
         setUnblockMessage(
-          isStrike4Fatal 
+          isStrike4Fatal
             ? 'Akun Anda saat ini masih dalam status Terkunci Kritis di server. Pastikan Pengawas Ruangan di kelas sudah menekan tombol "Buka Kunci Fatal".'
             : 'Akun Anda saat ini masih dalam status Suspend di server. Pastikan Admin Utama sudah menekan tombol "Buka Suspend".'
         );
@@ -1095,27 +1265,24 @@ export default function CbtExamRoom({
         {/* Hologram Red/Amber Halo */}
         <div className={`absolute w-[600px] h-[600px] rounded-full blur-[140px] pointer-events-none ${isStrike4Fatal ? 'bg-amber-600/15' : 'bg-rose-600/15'}`} />
 
-        <div className={`relative max-w-lg w-full bg-slate-950/95 border-2 rounded-3xl p-5 sm:p-8 text-center space-y-4 sm:space-y-5 backdrop-blur-2xl animate-in zoom-in-95 duration-200 ${
-          isStrike4Fatal 
-            ? 'border-amber-500/70 shadow-[0_0_80px_-10px_rgba(245,158,11,0.35)]' 
+        <div className={`relative max-w-lg w-full bg-slate-950/95 border-2 rounded-3xl p-5 sm:p-8 text-center space-y-4 sm:space-y-5 backdrop-blur-2xl animate-in zoom-in-95 duration-200 ${isStrike4Fatal
+            ? 'border-amber-500/70 shadow-[0_0_80px_-10px_rgba(245,158,11,0.35)]'
             : 'border-rose-500/60 shadow-[0_0_80px_-10px_rgba(244,63,94,0.4)]'
-        }`}>
+          }`}>
           {/* Top Glowing Laser Accent */}
-          <div className={`absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r ${
-            isStrike4Fatal 
-              ? 'from-transparent via-amber-400 to-transparent' 
+          <div className={`absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r ${isStrike4Fatal
+              ? 'from-transparent via-amber-400 to-transparent'
               : 'from-transparent via-rose-500 to-transparent'
-          }`} />
+            }`} />
 
           {/* Futuristic Quarantine Beacon */}
           <div className="relative mx-auto w-24 h-24 flex items-center justify-center">
             <div className={`absolute inset-0 rounded-full border-2 animate-ping opacity-30 ${isStrike4Fatal ? 'border-amber-400/50' : 'border-rose-500/50'}`} />
             <div className={`absolute inset-1 rounded-full border shadow-[0_0_30px_rgba(244,63,94,0.35)] ${isStrike4Fatal ? 'border-amber-500/40 bg-amber-500/15' : 'border-rose-500/40 bg-rose-500/15'}`} />
-            <div className={`relative z-10 w-16 h-16 rounded-2xl border flex items-center justify-center shadow-inner ${
-              isStrike4Fatal 
-                ? 'bg-gradient-to-br from-amber-500/40 via-amber-600/20 to-transparent border-amber-400/60 text-amber-300' 
+            <div className={`relative z-10 w-16 h-16 rounded-2xl border flex items-center justify-center shadow-inner ${isStrike4Fatal
+                ? 'bg-gradient-to-br from-amber-500/40 via-amber-600/20 to-transparent border-amber-400/60 text-amber-300'
                 : 'bg-gradient-to-br from-rose-500/40 via-rose-600/20 to-transparent border-rose-400/60 text-rose-300'
-            }`}>
+              }`}>
               {isStrike4Fatal ? (
                 <ShieldAlert size={38} className="text-amber-400 animate-pulse drop-shadow-[0_0_12px_rgba(245,158,11,0.8)]" />
               ) : (
@@ -1125,32 +1292,31 @@ export default function CbtExamRoom({
           </div>
 
           <div>
-            <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] sm:text-xs font-mono font-black uppercase tracking-wider mb-2 shadow-sm border ${
-              isStrike5Disqualified
+            <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] sm:text-xs font-mono font-black uppercase tracking-wider mb-2 shadow-sm border ${isStrike5Disqualified
                 ? 'bg-red-500/20 text-red-300 border-red-500/50'
                 : isStrike4Fatal
-                ? 'bg-gradient-to-r from-rose-500/20 to-amber-500/20 text-amber-300 border-amber-500/50'
-                : 'bg-rose-500/20 text-rose-300 border-rose-500/50'
-            }`}>
+                  ? 'bg-gradient-to-r from-rose-500/20 to-amber-500/20 text-amber-300 border-amber-500/50'
+                  : 'bg-rose-500/20 text-rose-300 border-rose-500/50'
+              }`}>
               <span className={`w-2 h-2 rounded-full animate-ping ${isStrike4Fatal ? 'bg-amber-400' : 'bg-rose-400'}`} />
               <span>
-                {isStrike5Disqualified 
-                  ? '🛑 DISKUALIFIKASI TOTAL SISTEM' 
-                  : isStrike4Fatal 
-                  ? '🚨 PERINGATAN FATAL • PELANGGARAN PASCA-DISPENSASI' 
-                  : isStrike3 
-                  ? 'SYSTEM QUARANTINE • PELANGGARAN KE-3' 
-                  : 'SESI UJIAN DITANGGUHKAN'}
+                {isStrike5Disqualified
+                  ? '🛑 DISKUALIFIKASI TOTAL SISTEM'
+                  : isStrike4Fatal
+                    ? '🚨 PERINGATAN FATAL • PELANGGARAN PASCA-DISPENSASI'
+                    : isStrike3
+                      ? 'SYSTEM QUARANTINE • PELANGGARAN KE-3'
+                      : 'SESI UJIAN DITANGGUHKAN'}
               </span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-black text-rose-200 tracking-tight">
               {isStrike5Disqualified
                 ? 'Ujian Anda Telah Diakhiri Sistem'
                 : isStrike4Fatal
-                ? 'Akun Terkunci Kritis (Pelanggaran ke-4)'
-                : isStrike3
-                ? 'Akun CBT Anda Di-Suspend Total'
-                : 'Ujian Ditangguhkan Pengawas'}
+                  ? 'Akun Terkunci Kritis (Pelanggaran ke-4)'
+                  : isStrike3
+                    ? 'Akun CBT Anda Di-Suspend Total'
+                    : 'Ujian Ditangguhkan Pengawas'}
             </h2>
           </div>
 
@@ -1302,11 +1468,11 @@ export default function CbtExamRoom({
             >
               <RefreshCw size={14} className={checkingUnblock ? 'animate-spin' : ''} />
               <span>
-                {checkingUnblock 
-                  ? 'Memeriksa Server...' 
-                  : isStrike4Fatal 
-                  ? 'Cek Izin Pengawas & Lanjut Ujian' 
-                  : 'Cek Status Buka Suspend & Lanjut Ujian'}
+                {checkingUnblock
+                  ? 'Memeriksa Server...'
+                  : isStrike4Fatal
+                    ? 'Cek Izin Pengawas & Lanjut Ujian'
+                    : 'Cek Status Buka Suspend & Lanjut Ujian'}
               </span>
             </button>
             <Link
@@ -1675,7 +1841,7 @@ export default function CbtExamRoom({
                             const parsed = JSON.parse(saved);
                             localStorage.setItem(storageKey, JSON.stringify({ ...parsed, tabSwitchCount: sCount }));
                           }
-                        } catch {}
+                        } catch { }
                       }
                     }
                     setAttempt((prev) => prev ? {
@@ -1730,8 +1896,8 @@ export default function CbtExamRoom({
         <div className="flex items-center gap-2 shrink-0">
           <div
             className={`flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 py-1 sm:py-1.5 rounded-full font-mono font-bold text-xs sm:text-sm transition-all ${timeLeft < 300
-                ? 'bg-red-100 dark:bg-red-950/50 text-red-600 dark:text-red-400 animate-pulse border border-red-300'
-                : 'bg-[#5fa08d]/10 dark:bg-[#5fa08d]/20 text-[#4d8675] dark:text-[#8bb79e] border border-[#5fa08d]/30'
+              ? 'bg-red-100 dark:bg-red-950/50 text-red-600 dark:text-red-400 animate-pulse border border-red-300'
+              : 'bg-[#5fa08d]/10 dark:bg-[#5fa08d]/20 text-[#4d8675] dark:text-[#8bb79e] border border-[#5fa08d]/30'
               }`}
           >
             <Clock size={14} className="sm:w-4 sm:h-4 shrink-0" />
@@ -1780,11 +1946,10 @@ export default function CbtExamRoom({
               </span>
               <button
                 onClick={toggleDoubtful}
-                className={`group flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-bold border transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer shadow-2xs ${
-                  isCurrentDoubtful
+                className={`group flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-bold border transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer shadow-2xs ${isCurrentDoubtful
                     ? 'bg-amber-100 text-amber-900 border-amber-400 dark:bg-amber-950/70 dark:text-amber-200 shadow-amber-500/20'
                     : 'bg-slate-50 hover:bg-amber-50 text-slate-600 hover:text-amber-700 border-slate-200 hover:border-amber-300 dark:bg-slate-800 dark:text-slate-300'
-                }`}
+                  }`}
               >
                 <span>{isCurrentDoubtful ? '★ Status: Ragu-Ragu' : 'Tandai Ragu-Ragu'}</span>
               </button>
@@ -1809,18 +1974,16 @@ export default function CbtExamRoom({
                     key={idx}
                     type="button"
                     onClick={() => handleSelectOption(idx)}
-                    className={`group relative w-full text-left p-4 rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.99] flex items-start gap-4 cursor-pointer ${
-                      isSelected
+                    className={`group relative w-full text-left p-4 rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:scale-[0.99] flex items-start gap-4 cursor-pointer ${isSelected
                         ? 'border-[#5fa08d] bg-[#5fa08d]/10 dark:bg-[#14231e]/70 ring-2 ring-[#5fa08d]/30 text-[#1b332c] dark:text-[#c4ded4] font-semibold shadow-xs'
                         : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200'
-                    }`}
+                      }`}
                   >
                     <span
-                      className={`w-8 h-8 rounded-xl font-bold text-sm flex items-center justify-center flex-shrink-0 transition-all duration-200 group-hover:scale-110 ${
-                        isSelected
+                      className={`w-8 h-8 rounded-xl font-bold text-sm flex items-center justify-center flex-shrink-0 transition-all duration-200 group-hover:scale-110 ${isSelected
                           ? 'bg-gradient-to-br from-[#4d8675] via-[#5fa08d] to-[#caa55d] text-white shadow-md shadow-[#5fa08d]/30 scale-105'
                           : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                      }`}
+                        }`}
                     >
                       {label}
                     </span>
@@ -1898,11 +2061,10 @@ export default function CbtExamRoom({
                   <button
                     key={q.id}
                     onClick={() => setCurrentIndex(idx)}
-                    className={`relative h-10 rounded-xl font-bold text-xs flex items-center justify-center transition-all duration-200 cursor-pointer hover:scale-110 active:scale-95 hover:shadow-md ${bgClass} ${
-                      isCurrent
+                    className={`relative h-10 rounded-xl font-bold text-xs flex items-center justify-center transition-all duration-200 cursor-pointer hover:scale-110 active:scale-95 hover:shadow-md ${bgClass} ${isCurrent
                         ? 'ring-2 ring-[#5fa08d] ring-offset-2 dark:ring-offset-slate-900 scale-105 shadow-md font-black'
                         : 'hover:opacity-90'
-                    }`}
+                      }`}
                   >
                     {idx + 1}
                   </button>

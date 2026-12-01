@@ -310,6 +310,8 @@ export function isExamTokenActive(
     endTime?: Date | string | null;
     updatedAt?: Date | string | null;
     duration?: number | null;
+    susulanActive?: boolean | null;
+    susulanOpenedAt?: Date | string | null;
   },
   now: Date = new Date()
 ): ExamTokenStatus {
@@ -336,7 +338,43 @@ export function isExamTokenActive(
   const start = exam.startTime ? (typeof exam.startTime === 'string' ? new Date(exam.startTime) : exam.startTime) : null;
   const end = exam.endTime ? (typeof exam.endTime === 'string' ? new Date(exam.endTime) : exam.endTime) : null;
   const updatedAt = exam.updatedAt ? (typeof exam.updatedAt === 'string' ? new Date(exam.updatedAt) : exam.updatedAt) : null;
+  const susulanOpenedAt = exam.susulanOpenedAt
+    ? typeof exam.susulanOpenedAt === 'string'
+      ? new Date(exam.susulanOpenedAt)
+      : exam.susulanOpenedAt
+    : null;
   const nowMs = now.getTime();
+
+  // 1b. Sesi Susulan Eksplisit oleh Guru/Pengawas
+  if (exam.susulanActive === true && status === 'ACTIVE') {
+    const susulanWindowMs = (duration + 15) * 60 * 1000;
+    const baseOpened =
+      susulanOpenedAt && !isNaN(susulanOpenedAt.getTime())
+        ? susulanOpenedAt.getTime()
+        : updatedAt && !isNaN(updatedAt.getTime())
+        ? updatedAt.getTime()
+        : nowMs;
+    const deadlineMs =
+      end && !isNaN(end.getTime()) && end.getTime() > nowMs
+        ? Math.max(end.getTime(), baseOpened + susulanWindowMs)
+        : baseOpened + susulanWindowMs;
+    const remainingMs = Math.max(60000, deadlineMs - nowMs);
+    const remainingMins = Math.max(1, Math.round(remainingMs / 60000));
+
+    return {
+      isActive: true,
+      isExpired: false,
+      isSusulan: true,
+      displayToken: rawToken || 'SMK2026',
+      rawToken,
+      statusLabel: 'TOKEN (SUSULAN AKTIF):',
+      badgeText: 'SUSULAN AKTIF',
+      badgeClass:
+        'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800 animate-pulse',
+      canReactivate: true,
+      remainingSusulanMinutes: remainingMins,
+    };
+  }
 
   // 2. Jika paket ujian memiliki jadwal Selesai (endTime) dan waktu sekarang telah lewat endTime
   if (end && !isNaN(end.getTime()) && nowMs > end.getTime()) {
@@ -459,8 +497,41 @@ export function getExamScheduleState(
   currentExamStatus?: string,
   now: Date = new Date(),
   updatedAt?: Date | string | null,
-  durationMinutes: number = 60
+  durationMinutes: number = 60,
+  susulanActive: boolean = false
 ): ScheduleState {
+  // Explicitly activated Susulan session (regardless of extended endTime or flexible schedule)
+  if (susulanActive && currentExamStatus === 'ACTIVE') {
+    const start = startTime ? (typeof startTime === 'string' ? new Date(startTime) : startTime) : null;
+    const end = endTime ? (typeof endTime === 'string' ? new Date(endTime) : endTime) : null;
+    const updatedDate = updatedAt ? (typeof updatedAt === 'string' ? new Date(updatedAt) : updatedAt) : null;
+    const susulanWindowMs = (Math.max(15, durationMinutes) + 15) * 60 * 1000;
+    const baseOpened = updatedDate && !isNaN(updatedDate.getTime()) ? updatedDate.getTime() : now.getTime();
+    const deadlineMs =
+      end && !isNaN(end.getTime()) && end.getTime() > now.getTime()
+        ? Math.max(end.getTime(), baseOpened + susulanWindowMs)
+        : baseOpened + susulanWindowMs;
+    const remainingSusulanMins = Math.max(1, Math.round((deadlineMs - now.getTime()) / 60000));
+    const isPreSchedule = Boolean(start && !isNaN(start.getTime()) && now.getTime() < start.getTime());
+
+    return {
+      state: 'ONGOING',
+      label: 'Sesi Live (Susulan)',
+      badgeClass:
+        'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-300 dark:border-amber-800 animate-pulse',
+      countdown: `Sesi Susulan Aktif (${remainingSusulanMins} mnt lagi)`,
+      isAccessible: true,
+      isOngoingToday: false,
+      isLive: true,
+      isTokenActive: true,
+      isSusulan: true,
+      isOutsideSchedule: true,
+      scheduleDiscrepancyType: isPreSchedule ? 'PRE_SCHEDULE' : 'POST_SCHEDULE',
+      scheduleDiscrepancyNotice:
+        'Sesi Ujian Susulan sedang diaktifkan oleh Guru/Pengawas. Siswa yang memenuhi syarat dapat masuk menggunakan Token Susulan.',
+    };
+  }
+
   // If exam has no scheduled start/end, it's flexible
   if (!startTime && !endTime) {
     const isLive = currentExamStatus === 'ACTIVE';

@@ -212,13 +212,17 @@ model Exam {
   roomName         String?        @default("Ruang Utama") // Nama Ruangan / Lab
   startTime        DateTime?      // Jadwal Mulai Ujian
   endTime          DateTime?      // Jadwal Selesai Ujian
-  targetReligion   String?        @default("ALL") // "ALL", "ISLAM", "KRISTEN", "KATOLIK", "HINDU", "BUDDHA", "KHONGHUCU"
-  sharedSessionId  String?        // ID sesi bersama untuk ujian varian agama / paralel
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
+  targetReligion     String?        @default("ALL") // "ALL", "ISLAM", "KRISTEN", "KATOLIK", "HINDU", "BUDDHA", "KHONGHUCU"
+  sharedSessionId    String?        // ID sesi bersama untuk ujian varian agama / paralel
+  susulanActive      Boolean        @default(false) // Penanda eksplisit sesi ujian susulan aktif
+  susulanAllowRetake Boolean        @default(true)  // true: Semua Siswa (Termasuk Ulang) | false: Hanya yang Belum Ujian
+  susulanGradePolicy String         @default("MAX") // MAX | LATEST | KKM_CAP
+  susulanOpenedAt    DateTime?      // Waktu aktivasi sesi susulan
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
 
-  questions        ExamQuestion[]
-  attempts         ExamAttempt[]
+  questions          ExamQuestion[]
+  attempts           ExamAttempt[]
 }
 
 model ExamQuestion {
@@ -250,8 +254,10 @@ model ExamAttempt {
   extraTimeMinutes Int     @default(0) // Dispensasi tambahan waktu dari pengawas
   isBlocked        Boolean   @default(false) // Diblokir oleh pengawas karena pelanggaran
   proctorNotes     String?   // Catatan pengawas
-  startedAt      DateTime  @default(now())
-  submittedAt    DateTime?
+  sessionType      String    @default("REGULER") // REGULER | SUSULAN
+  attemptRound     Int       @default(1)         // 1: Reguler/Susulan Murni, 2+: Susulan Ulang
+  startedAt        DateTime  @default(now())
+  submittedAt      DateTime?
 }
 
 model Assignment {

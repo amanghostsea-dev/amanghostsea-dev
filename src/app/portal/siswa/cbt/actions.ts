@@ -6,6 +6,11 @@ import { formatScheduleDate, formatScheduleTime, getExamScheduleState, isExamTok
 import { findBestSubjectMatch, isUasExamTitle, isUtsExamTitle } from '@/lib/subject-code';
 import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 import { getCbtTimezone } from '@/lib/settings';
+import {
+  classifyStudentAttempts,
+  evaluateStudentSusulanEligibility,
+  resolveEffectiveScoreForGrade,
+} from '@/lib/cbt-susulan';
 
 export async function getExamSessionStatus(examId: string) {
   try {
@@ -20,6 +25,10 @@ export async function getExamSessionStatus(examId: string) {
         endTime: true,
         duration: true,
         updatedAt: true,
+        susulanActive: true,
+        susulanAllowRetake: true,
+        susulanGradePolicy: true,
+        susulanOpenedAt: true,
       },
     });
 
@@ -28,7 +37,15 @@ export async function getExamSessionStatus(examId: string) {
     }
 
     const tokenStatus = isExamTokenActive(exam);
-    const schedule = getExamScheduleState(exam.startTime, exam.endTime, exam.status, new Date(), exam.updatedAt, exam.duration);
+    const schedule = getExamScheduleState(
+      exam.startTime,
+      exam.endTime,
+      exam.status,
+      new Date(),
+      exam.updatedAt,
+      exam.duration,
+      exam.susulanActive
+    );
 
     return {
       status: exam.status || 'UNKNOWN',
@@ -37,6 +54,8 @@ export async function getExamSessionStatus(examId: string) {
       scheduleState: schedule,
       isTokenActive: tokenStatus.isActive,
       tokenStatus,
+      susulanAllowRetake: exam.susulanAllowRetake,
+      susulanGradePolicy: exam.susulanGradePolicy,
       serverTime: new Date().toISOString(),
     };
   } catch {
@@ -79,10 +98,11 @@ export async function startOrResumeAttempt(data: {
 
     const cleanName = data.studentName.trim();
     const cleanNis = data.studentNis?.trim();
+    const now = new Date();
+    const tokenStatus = isExamTokenActive(exam, now);
 
-    // 🔄 1. AUTO-RESUME: Jika siswa SUDAH memiliki sesi ujian aktif (IN_PROGRESS atau SUBMITTED),
-    // langsung lanjutkan pengerjaan tanpa perlu memasukkan token ulang!
-    const existing = await prisma.examAttempt.findFirst({
+    // 🔍 Ambil seluruh riwayat attempt siswa untuk paket ujian ini (Reguler & Susulan)
+    const studentAttempts = await prisma.examAttempt.findMany({
       where: {
         examId: data.examId,
         OR: [
@@ -93,38 +113,76 @@ export async function startOrResumeAttempt(data: {
       orderBy: { startedAt: 'desc' },
     });
 
-    if (existing) {
-      let activeAttempt = existing;
-      const examDurationMs = (exam.duration + (existing.extraTimeMinutes || 0)) * 60 * 1000;
-      const elapsedMs = Date.now() - new Date(existing.startedAt).getTime();
-      const hasEmptyAnswers = !existing.answers || existing.answers === '{}' || existing.answers.trim() === '';
-      const isSessionActive = isExamTokenActive(exam).isActive;
+    const { regulerAttempt, susulanAttempt, canJoinSusulan, blockedReason } =
+      evaluateStudentSusulanEligibility({
+        attempts: studentAttempts,
+        isSusulanActive: tokenStatus.isSusulan,
+        susulanAllowRetake: exam.susulanAllowRetake,
+      });
+
+    const hasSubmittedTokenInput = Boolean(data.token && data.token.trim() !== '');
+    const examRequiresToken = Boolean(exam.token && exam.token.trim() !== '');
+
+    // Tentukan attempt aktif yang bisa di-auto-resume
+    // Catatan: jika reguler sudah SUBMITTED dan siswa berhak Susulan, jangan auto-buat SUSULAN sebelum memasukkan token susulan!
+    const resumeTarget = susulanAttempt
+      ? susulanAttempt
+      : regulerAttempt && !(tokenStatus.isSusulan && canJoinSusulan && hasSubmittedTokenInput)
+      ? regulerAttempt
+      : null;
+
+    if (resumeTarget) {
+      // Jika user sengaja mengirim token susulan padahal reguler sudah SUBMITTED tetapi policy tidak mengizinkan retake
+      if (
+        resumeTarget.status === 'SUBMITTED' &&
+        tokenStatus.isSusulan &&
+        hasSubmittedTokenInput &&
+        blockedReason &&
+        !susulanAttempt
+      ) {
+        return { error: blockedReason };
+      }
+
+      let activeAttempt = resumeTarget;
+      const examDurationMs = (exam.duration + (resumeTarget.extraTimeMinutes || 0)) * 60 * 1000;
+      const elapsedMs = Date.now() - new Date(resumeTarget.startedAt).getTime();
+      const hasEmptyAnswers = !resumeTarget.answers || resumeTarget.answers === '{}' || resumeTarget.answers.trim() === '';
+      const isSessionActive = tokenStatus.isActive;
 
       // 🛡️ ANTI-PREMATURE AUTO-SUBMIT:
-      // Jika siswa pernah membuka halaman ujian sebelumnya (misal saat gladi/persiapan berjam-jam lalu),
-      // namun belum pernah mengisi jawaban sama sekali (0 jawaban) dan durasi terhitung kadaluwarsa saat sesi resmi sedang aktif:
-      // Segarkan startedAt ke waktu sekarang agar siswa tidak langsung terkena auto-submit dalam 0 detik!
-      if (existing.status === 'IN_PROGRESS' && elapsedMs >= examDurationMs && hasEmptyAnswers && isSessionActive) {
+      if (resumeTarget.status === 'IN_PROGRESS' && elapsedMs >= examDurationMs && hasEmptyAnswers && isSessionActive) {
         activeAttempt = await prisma.examAttempt.update({
-          where: { id: existing.id },
+          where: { id: resumeTarget.id },
           data: {
             startedAt: new Date(),
           },
         });
       }
 
+      // Jika reguler sudah SUBMITTED namun sesi Susulan terbuka & siswa boleh susulan, kembalikan info susulanEligible
+      const isWaitingForSusulanToken = Boolean(
+        !susulanAttempt &&
+          resumeTarget.status === 'SUBMITTED' &&
+          tokenStatus.isSusulan &&
+          canJoinSusulan &&
+          examRequiresToken &&
+          !hasSubmittedTokenInput
+      );
+
       return {
         success: true,
         attempt: activeAttempt,
         questions: exam.questions,
         isResumed: true,
+        susulanEligible: isWaitingForSusulanToken,
         serverTime: new Date().toISOString(),
       };
     }
 
-    // 📅 2. JIKA ATTEMPT BARU: Verify Schedule Window & Token Activation
-    const now = new Date();
-    const tokenStatus = isExamTokenActive(exam, now);
+    // 📅 2. JIKA ATTEMPT BARU (Reguler baru ATAU Susulan baru pasca-SUBMITTED Reguler): Verify Schedule & Token
+    if (tokenStatus.isSusulan && blockedReason) {
+      return { error: blockedReason };
+    }
     const cbtTimezone = await getCbtTimezone();
 
     if (tokenStatus.isExpired && !tokenStatus.isActive) {
@@ -146,7 +204,7 @@ export async function startOrResumeAttempt(data: {
       };
     }
 
-    // Verify token if required (supports dynamic 5-minute rolling token with grace period)
+    // Verify token if required (supports dynamic rolling token with grace period)
     if (exam.token && exam.token.trim() !== '') {
       const allowedTokens = exam.token
         .split('|')
@@ -198,7 +256,10 @@ export async function startOrResumeAttempt(data: {
       }
     }
 
-    // Create new attempt with verified student info
+    const sessionType = tokenStatus.isSusulan ? 'SUSULAN' : 'REGULER';
+    const isRetake = Boolean(tokenStatus.isSusulan && regulerAttempt?.status === 'SUBMITTED');
+
+    // Create new attempt with verified student info & explicit session tagging
     const newAttempt = await prisma.examAttempt.create({
       data: {
         examId: data.examId,
@@ -209,6 +270,11 @@ export async function startOrResumeAttempt(data: {
         answers: '{}',
         status: 'IN_PROGRESS',
         tabSwitchCount: 0,
+        sessionType,
+        attemptRound: isRetake ? 2 : 1,
+        ...(tokenStatus.isSusulan
+          ? { proctorNotes: isRetake ? '[SESI_SUSULAN_ULANG]' : '[SESI_SUSULAN_MURNI]' }
+          : {}),
       },
     });
 
@@ -526,7 +592,7 @@ export async function submitExam(
 
       const allSubjects = await prisma.subject.findMany({
         where: { status: 'ACTIVE' },
-        select: { id: true, code: true, name: true, classTarget: true, status: true },
+        select: { id: true, code: true, name: true, classTarget: true, status: true, kkm: true },
       });
       const matchedSubject = findBestSubjectMatch(
         allSubjects,
@@ -535,6 +601,37 @@ export async function submitExam(
       );
 
       if (matchedSubject && studentName) {
+        // Evaluasi kebijakan nilai dual-session (Reguler vs Susulan)
+        const siblingAttempts = await prisma.examAttempt.findMany({
+          where: {
+            examId: attempt.examId,
+            status: 'SUBMITTED',
+            OR: [
+              { studentName: { equals: studentName, mode: 'insensitive' } },
+              ...(attempt.studentNis ? [{ studentNis: attempt.studentNis }] : []),
+            ],
+          },
+          select: {
+            id: true,
+            studentName: true,
+            studentNis: true,
+            status: true,
+            score: true,
+            sessionType: true,
+            attemptRound: true,
+            startedAt: true,
+          },
+          orderBy: { startedAt: 'desc' },
+        });
+
+        const { regulerAttempt, susulanAttempt } = classifyStudentAttempts(siblingAttempts);
+        const resolvedGradeScore = resolveEffectiveScoreForGrade({
+          regulerScore: regulerAttempt?.score ?? null,
+          susulanScore: susulanAttempt?.score ?? null,
+          policy: attempt.exam.susulanGradePolicy,
+          kkm: matchedSubject.kkm || 75,
+        });
+
         const existingGrade = await prisma.studentGrade.findFirst({
           where: {
             subjectId: matchedSubject.id,
@@ -550,12 +647,12 @@ export async function submitExam(
         let finalExam = existingGrade && existingGrade.finalExam > 0 ? existingGrade.finalExam : 0;
 
         if (isMidExam) {
-          midExam = finalScaledScore;
+          midExam = resolvedGradeScore;
         } else if (isFinalExam) {
-          finalExam = finalScaledScore;
+          finalExam = resolvedGradeScore;
         } else {
           // Kuis atau Penilaian Harian
-          assignment = finalScaledScore;
+          assignment = resolvedGradeScore;
         }
 
         const weightedScore = computeSmartReportScore(assignment, midExam, finalExam);

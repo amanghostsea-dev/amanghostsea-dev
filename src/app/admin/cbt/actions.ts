@@ -4,6 +4,12 @@ import prisma from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { isClassOverlap, CbtTimezone, DEFAULT_CBT_TIMEZONE, parseDateTimeInputToIso } from '@/lib/cbt-schedule';
+import {
+  classifyStudentAttempts,
+  normalizeSusulanGradePolicy,
+  resolveEffectiveScoreForGrade,
+  SusulanGradePolicy,
+} from '@/lib/cbt-susulan';
 import { findBestSubjectMatch, generateSmartSubjectCode, isUasExamTitle, isUtsExamTitle } from '@/lib/subject-code';
 import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 import { isReligiousVariantParallel, normalizeReligion } from '@/lib/cbt-religion';
@@ -122,7 +128,12 @@ export async function toggleExamSession(
   id: string,
   openSession: boolean,
   customToken?: string,
-  extensionMinutes?: number
+  extensionMinutes?: number,
+  options?: {
+    isSusulan?: boolean;
+    susulanAllowRetake?: boolean;
+    susulanGradePolicy?: SusulanGradePolicy;
+  }
 ) {
   try {
     const current = await prisma.exam.findUnique({
@@ -139,6 +150,8 @@ export async function toggleExamSession(
         title: true,
         sharedSessionId: true,
         duration: true,
+        susulanAllowRetake: true,
+        susulanGradePolicy: true,
       },
     });
 
@@ -150,24 +163,23 @@ export async function toggleExamSession(
     const isPostSchedule = Boolean(
       current.endTime && now.getTime() > new Date(current.endTime).getTime()
     );
+    const activateAsSusulan = openSession && Boolean(options?.isSusulan ?? isPostSchedule);
 
-    // 🔑 JIKA DIAKTIFKAN KEMBALI SETELAH JAM SELESAI / REAKTIVASI / ADA PENAMBAHAN WAKTU:
-    // Wajib generate TOKEN BARU agar siswa memerlukan token baru sesuai instruksi!
+    // 🔑 Jika diaktifkan pasca jadwal / mode susulan / tambah waktu -> buat token baru agar terpisah dari token sebelumnya
     let token = customToken?.trim().toUpperCase();
     if (openSession) {
-      if (isPostSchedule || (extensionMinutes && extensionMinutes > 0)) {
-        // Hasilkan token acak baru
-        token = generateRandomCbtToken();
+      if (activateAsSusulan || isPostSchedule || (extensionMinutes && extensionMinutes > 0)) {
+        if (!token) token = generateRandomCbtToken();
       } else if (!token) {
         const currentPrimary = current?.token ? current.token.split('|')[0].trim() : '';
         token = currentPrimary || generateRandomCbtToken();
       }
     }
 
-    // Jika diaktifkan kembali setelah endTime, perpanjang endTime otomatis
+    // Jika diaktifkan kembali setelah endTime, perpanjang endTime otomatis sesuai durasi ujian (atau min 30m)
     let newEndTime = current.endTime;
-    if (openSession && (isPostSchedule || (extensionMinutes && extensionMinutes > 0))) {
-      const addMins = extensionMinutes || 30;
+    if (openSession && (activateAsSusulan || isPostSchedule || (extensionMinutes && extensionMinutes > 0))) {
+      const addMins = extensionMinutes || Math.max(30, current.duration || 60);
       const baseMs = (current.endTime && new Date(current.endTime).getTime() > now.getTime())
         ? new Date(current.endTime).getTime()
         : now.getTime();
@@ -179,18 +191,37 @@ export async function toggleExamSession(
       ? (currentPrimary && currentPrimary !== token ? `${token} | ${currentPrimary}` : token)
       : current?.token;
 
+    const nextAllowRetake =
+      typeof options?.susulanAllowRetake === 'boolean'
+        ? options.susulanAllowRetake
+        : current.susulanAllowRetake;
+    const nextGradePolicy = options?.susulanGradePolicy
+      ? normalizeSusulanGradePolicy(options.susulanGradePolicy)
+      : normalizeSusulanGradePolicy(current.susulanGradePolicy);
+
+    const sessionPatch = openSession
+      ? {
+          status: 'ACTIVE',
+          updatedAt: now,
+          susulanActive: activateAsSusulan,
+          susulanAllowRetake: nextAllowRetake,
+          susulanGradePolicy: nextGradePolicy,
+          ...(activateAsSusulan ? { susulanOpenedAt: now } : {}),
+          ...(token ? { token: combinedToken } : {}),
+          ...(newEndTime !== current.endTime ? { endTime: newEndTime } : {}),
+        }
+      : {
+          status: 'PUBLISHED',
+          susulanActive: false,
+          updatedAt: now,
+        };
+
     const updated = await prisma.exam.update({
       where: { id },
-      data: {
-        status: openSession ? 'ACTIVE' : 'PUBLISHED',
-        updatedAt: now,
-        ...(token ? { token: combinedToken } : {}),
-        ...(newEndTime !== current.endTime ? { endTime: newEndTime } : {}),
-      },
+      data: sessionPatch,
     });
 
     // 🏢 SINKRONISASI LEVEL 3: Sesi Terpadu Ruangan (Multi-Jurusan / Multi-Agama / Multi-Paket Serentak)
-    // Jika sesi dibuka/ditutup, update status dan token seluruh ujian di ruangan dan jadwal yang sama!
     const partnerConditions: any[] = [];
     if (current.startTime && current.endTime && current.roomName && current.roomName.trim() !== '') {
       partnerConditions.push({
@@ -212,12 +243,7 @@ export async function toggleExamSession(
           status: { not: 'ARCHIVED' },
           OR: partnerConditions,
         },
-        data: {
-          status: openSession ? 'ACTIVE' : 'PUBLISHED',
-          updatedAt: now,
-          ...(token ? { token: combinedToken } : {}),
-          ...(newEndTime !== current.endTime ? { endTime: newEndTime } : {}),
-        },
+        data: sessionPatch,
       });
     }
 
@@ -237,6 +263,92 @@ export async function toggleExamSession(
     };
   } catch (error: any) {
     return { error: error.message };
+  }
+}
+
+export async function updateSusulanSettingsAction(params: {
+  examId: string;
+  susulanAllowRetake?: boolean;
+  susulanGradePolicy?: SusulanGradePolicy;
+}) {
+  try {
+    const authCheck = await verifyExamAuthorOrAdmin(params.examId);
+    const cookieStore = await cookies();
+    const role = cookieStore.get('auth_token')?.value;
+    if (!authCheck.allowed && role !== 'Guru' && role !== 'Super Admin') {
+      return { error: authCheck.error || 'Tidak memiliki izin mengubah pengaturan susulan.' };
+    }
+
+    const current = await prisma.exam.findUnique({
+      where: { id: params.examId },
+      select: {
+        id: true,
+        startTime: true,
+        endTime: true,
+        roomName: true,
+        sharedSessionId: true,
+      },
+    });
+    if (!current) {
+      return { error: 'Paket ujian tidak ditemukan.' };
+    }
+
+    const patchData: {
+      susulanAllowRetake?: boolean;
+      susulanGradePolicy?: SusulanGradePolicy;
+    } = {};
+
+    if (typeof params.susulanAllowRetake === 'boolean') {
+      patchData.susulanAllowRetake = params.susulanAllowRetake;
+    }
+    if (params.susulanGradePolicy) {
+      patchData.susulanGradePolicy = normalizeSusulanGradePolicy(params.susulanGradePolicy);
+    }
+
+    const updated = await prisma.exam.update({
+      where: { id: params.examId },
+      data: patchData,
+      select: {
+        id: true,
+        susulanActive: true,
+        susulanAllowRetake: true,
+        susulanGradePolicy: true,
+      },
+    });
+
+    const partnerConditions: any[] = [];
+    if (current.startTime && current.endTime && current.roomName && current.roomName.trim() !== '') {
+      partnerConditions.push({
+        startTime: current.startTime,
+        endTime: current.endTime,
+        roomName: { equals: current.roomName.trim(), mode: 'insensitive' as const },
+      });
+    }
+    if (current.sharedSessionId) {
+      partnerConditions.push({ sharedSessionId: current.sharedSessionId });
+    }
+    if (partnerConditions.length > 0) {
+      await prisma.exam.updateMany({
+        where: {
+          id: { not: params.examId },
+          status: { not: 'ARCHIVED' },
+          OR: partnerConditions,
+        },
+        data: patchData,
+      });
+    }
+
+    revalidatePath(`/admin/cbt/${params.examId}`);
+    revalidatePath('/portal/siswa/cbt');
+    revalidatePath(`/portal/siswa/cbt/${params.examId}`);
+    revalidatePath(`/portal/pengawas/cbt/${params.examId}`);
+    revalidatePath('/ujian');
+
+    return { success: true, data: updated };
+  } catch (error: unknown) {
+    return {
+      error: error instanceof Error ? error.message : 'Gagal memperbarui aturan susulan.',
+    };
   }
 }
 
@@ -271,6 +383,7 @@ export async function extendExamRoomSessionAction(
 
     const now = new Date();
     const currentEndMs = current.endTime ? new Date(current.endTime).getTime() : now.getTime();
+    const isPostSchedule = Boolean(current.endTime && now.getTime() > currentEndMs);
     const baseTimeMs = Math.max(now.getTime(), currentEndMs);
     const newEndTime = new Date(baseTimeMs + additionalMinutes * 60 * 1000);
 
@@ -287,6 +400,7 @@ export async function extendExamRoomSessionAction(
         endTime: newEndTime,
         token: combinedToken,
         updatedAt: now,
+        ...(isPostSchedule ? { susulanActive: true, susulanOpenedAt: now } : {}),
       },
     });
 
@@ -315,6 +429,7 @@ export async function extendExamRoomSessionAction(
           endTime: newEndTime,
           token: combinedToken,
           updatedAt: now,
+          ...(isPostSchedule ? { susulanActive: true, susulanOpenedAt: now } : {}),
         },
       });
     }
@@ -1789,13 +1904,18 @@ export async function resetStudentAttemptAction(attemptId: string) {
   }
 }
 
-export async function syncCbtScoresToStudentGradesAction(examId: string, customSubjectId?: string) {
+export async function syncCbtScoresToStudentGradesAction(
+  examId: string,
+  customSubjectId?: string,
+  policyOverride?: SusulanGradePolicy
+) {
   try {
     const exam = await prisma.exam.findUnique({
       where: { id: examId },
       include: {
         attempts: {
           where: { status: 'SUBMITTED' },
+          orderBy: { startedAt: 'desc' },
         },
       },
     });
@@ -1808,9 +1928,13 @@ export async function syncCbtScoresToStudentGradesAction(examId: string, customS
       return { error: 'Belum ada siswa yang menyelesaikan (submit) ujian ini.' };
     }
 
+    const activePolicy = policyOverride
+      ? normalizeSusulanGradePolicy(policyOverride)
+      : normalizeSusulanGradePolicy(exam.susulanGradePolicy);
+
     const allActiveSubjects = await prisma.subject.findMany({
       where: { status: 'ACTIVE' },
-      select: { id: true, code: true, name: true, classTarget: true, status: true },
+      select: { id: true, code: true, name: true, classTarget: true, status: true, kkm: true },
     });
 
     // Cari subject terkait secara class-aware (cegah nilai masuk ke mapel kelas lain)
@@ -1834,28 +1958,47 @@ export async function syncCbtScoresToStudentGradesAction(examId: string, customS
           teacherName: exam.authorName || 'Guru Pengampu',
           kkm: 75,
         },
-        select: { id: true, code: true, name: true, classTarget: true, status: true },
+        select: { id: true, code: true, name: true, classTarget: true, status: true, kkm: true },
       });
     }
 
     const isUTS = isUtsExamTitle(exam.title);
     const isUAS = isUasExamTitle(exam.title);
 
+    // Kelompokkan seluruh attempt per siswa agar pasangan Nilai Terjadwal vs Susulan dievaluasi utuh
+    const attemptsByStudent = new Map<string, typeof exam.attempts>();
+    for (const att of exam.attempts) {
+      const key = (att.studentNis || att.studentName || att.id).trim().toLowerCase();
+      const group = attemptsByStudent.get(key) || [];
+      group.push(att);
+      attemptsByStudent.set(key, group);
+    }
+
     let syncedCount = 0;
 
-    for (const attempt of exam.attempts) {
-      const score = Math.round(attempt.score);
-      const studentClass = attempt.studentClass || exam.classTarget || 'Semua Kelas';
+    for (const studentAttempts of attemptsByStudent.values()) {
+      const { regulerAttempt, susulanAttempt, latestAttempt } = classifyStudentAttempts(studentAttempts);
+      const representative = latestAttempt || studentAttempts[0];
+      if (!representative) continue;
+
+      const studentClass = representative.studentClass || exam.classTarget || 'Semua Kelas';
       const targetSubject = customSubjectId
         ? fallbackSubject
         : findBestSubjectMatch(allActiveSubjects, exam.subject, studentClass) || fallbackSubject;
       if (!targetSubject) continue;
 
+      const score = resolveEffectiveScoreForGrade({
+        regulerScore: regulerAttempt?.score ?? null,
+        susulanScore: susulanAttempt?.score ?? null,
+        policy: activePolicy,
+        kkm: targetSubject.kkm || 75,
+      });
+
       // Cari atau buat StudentGrade
       const existingGrade = await prisma.studentGrade.findFirst({
         where: {
           subjectId: targetSubject.id,
-          studentName: attempt.studentName,
+          studentName: representative.studentName,
         },
       });
 
@@ -1874,7 +2017,13 @@ export async function syncCbtScoresToStudentGradesAction(examId: string, customS
       const finalNumeric = computeSmartReportScore(assignment, midExam, finalExam);
       const finalGradeLetter = computeGradePredicate(finalNumeric);
 
-      const notes = `Sinkronisasi Otomatis CBT: ${exam.title} (Skor: ${score})`;
+      const sessionTag =
+        regulerAttempt && susulanAttempt
+          ? `Terjadwal: ${Math.round(regulerAttempt.score)} | Susulan: ${Math.round(susulanAttempt.score)} → Final (${activePolicy}): ${score}`
+          : susulanAttempt
+          ? `Susulan Murni: ${score}`
+          : `Skor: ${score}`;
+      const notes = `Sinkronisasi Otomatis CBT: ${exam.title} (${sessionTag})`;
 
       if (existingGrade) {
         await prisma.studentGrade.update({
@@ -1886,7 +2035,7 @@ export async function syncCbtScoresToStudentGradesAction(examId: string, customS
             finalGrade: finalGradeLetter,
             notes,
             studentClass,
-            studentNis: attempt.studentNis || existingGrade.studentNis,
+            studentNis: representative.studentNis || existingGrade.studentNis,
             updatedBy: `CBT Sync (${exam.authorName || 'Sistem'})`,
           },
         });
@@ -1894,8 +2043,8 @@ export async function syncCbtScoresToStudentGradesAction(examId: string, customS
         await prisma.studentGrade.create({
           data: {
             subjectId: targetSubject.id,
-            studentName: attempt.studentName,
-            studentNis: attempt.studentNis,
+            studentName: representative.studentName,
+            studentNis: representative.studentNis,
             studentClass,
             assignment,
             midExam,
