@@ -20,6 +20,9 @@ import {
   getDefaultPromotionStatus,
   parseExtracurriculars,
   parseAchievements,
+  parsePklItems,
+  parseP5Projects,
+  classifyKurmerSubjectGroup,
   generateCompetencyDescription,
   detectSubjectReligionTag,
   resolveJurusanNameForClass,
@@ -39,12 +42,14 @@ export async function getEReportSettings(): Promise<EReportSettingsConfig> {
         semester: parsed.semester === 'Genap' ? 'Genap' : 'Ganjil',
         reportCity: parsed.reportCity || kop.city || DEFAULT_ERAPORT_SETTINGS.reportCity,
         reportDate: parsed.reportDate || DEFAULT_ERAPORT_SETTINGS.reportDate,
+        reportMode: parsed.reportMode === 'hybrid' ? 'hybrid' : 'kurmer',
       };
     }
 
     return {
       ...DEFAULT_ERAPORT_SETTINGS,
       reportCity: kop.city || DEFAULT_ERAPORT_SETTINGS.reportCity,
+      reportMode: 'kurmer',
     };
   } catch (err) {
     console.error('Error reading eraport_settings:', err);
@@ -59,6 +64,7 @@ export async function saveEReportSettingsToDb(input: Partial<EReportSettingsConf
     semester: input.semester === 'Genap' ? 'Genap' : 'Ganjil',
     reportCity: (input.reportCity || current.reportCity).trim(),
     reportDate: (input.reportDate || current.reportDate).trim(),
+    reportMode: input.reportMode === 'hybrid' ? 'hybrid' : 'kurmer',
   };
 
   await prisma.setting.upsert({
@@ -327,15 +333,6 @@ export async function getTeacherEReportAccess(params: {
   };
 }
 
-function getCategoryOrder(cat: string): number {
-  const c = (cat || '').toLowerCase();
-  if (c.includes('nasional') || c.includes('umum')) return 1;
-  if (c.includes('kewilayahan')) return 2;
-  if (c.includes('kejuruan') || c.includes('produktif')) return 3;
-  if (c.includes('lokal') || c.includes('mulok')) return 4;
-  return 5;
-}
-
 function isSubjectMatchingStudentReligion(
   subject: { name: string; code: string },
   studentReligion: string,
@@ -445,13 +442,14 @@ export async function buildClassEReportData(params: {
     return resolvedClass.trim().toUpperCase() === targetUpper;
   });
 
-  // Saring mata pelajaran yang relevan untuk kelas ini & urutkan berdasarkan kelompok muatan
+  // Saring mata pelajaran yang relevan untuk kelas ini & urutkan sesuai struktur Kurikulum Merdeka SMK
   const classSubjects = allActiveSubjects
     .filter((s) => isClassTargetMatch(s.classTarget, targetClass))
     .sort((a, b) => {
-      const catDiff = getCategoryOrder(a.category) - getCategoryOrder(b.category);
-      if (catDiff !== 0) return catDiff;
-      return (a.code || a.name).localeCompare(b.code || b.name);
+      const grpA = classifyKurmerSubjectGroup(a.name, a.category);
+      const grpB = classifyKurmerSubjectGroup(b.name, b.category);
+      if (grpA.sortOrder !== grpB.sortOrder) return grpA.sortOrder - grpB.sortOrder;
+      return (a.name || a.code).localeCompare(b.name || b.code);
     });
 
   // Peta StudentGrade: subjectId -> list of grades
@@ -517,7 +515,7 @@ export async function buildClassEReportData(params: {
         gradeId: matchedGrade?.id,
         code: subj.code,
         name: subj.name,
-        category: subj.category || 'Muatan Kejuruan',
+        category: classifyKurmerSubjectGroup(subj.name, subj.category).label,
         teacherName: subj.teacherName || 'Guru Pengampu',
         kkm,
         credits: subj.credits || 4,
@@ -566,6 +564,8 @@ export async function buildClassEReportData(params: {
       extracurriculars: parseExtracurriculars(savedRep?.extracurriculars),
       achievements: parseAchievements(savedRep?.achievements),
       pklNotes: savedRep?.pklNotes || '',
+      pklItems: parsePklItems(savedRep?.pklNotes),
+      p5Projects: parseP5Projects(savedRep?.p5Projects),
       promotionStatus: savedRep?.promotionStatus || defaultPromo,
       isPublishedToStudent: Boolean(savedRep?.isPublishedToStudent),
       publishedAt: savedRep?.publishedAt ? savedRep.publishedAt.toISOString() : null,

@@ -13,8 +13,11 @@ import {
 import {
   ExtracurricularItem,
   AchievementItem,
+  PklItem,
+  P5ProjectItem,
   EReportSettingsConfig,
   inferFaseFromClass,
+  serializePklItems,
 } from '@/lib/eraport-types';
 import { isClassTargetMatch } from '@/lib/cbt-schedule';
 import { computeFinalScore, computeGradePredicate } from '@/lib/subject-seed';
@@ -50,6 +53,8 @@ export interface SaveEReportInput {
   extracurriculars: ExtracurricularItem[];
   achievements: AchievementItem[];
   pklNotes?: string;
+  pklItems?: PklItem[];
+  p5Projects?: P5ProjectItem[];
   promotionStatus: string;
   isPublishedToStudent: boolean;
 }
@@ -99,6 +104,13 @@ export async function saveStudentEReportAction(input: SaveEReportInput) {
     const cleanAchievJson = JSON.stringify(
       (input.achievements || []).filter((a) => a.title && a.title.trim() !== '')
     );
+    const cleanPklValue =
+      input.pklItems !== undefined
+        ? serializePklItems(input.pklItems)
+        : input.pklNotes?.trim() || '';
+    const cleanP5Json = JSON.stringify(
+      (input.p5Projects || []).filter((p) => (p.title && p.title.trim() !== '') || (p.theme && p.theme.trim() !== ''))
+    );
 
     const updatePayload: any = {
       studentId: input.studentId || existing?.studentId || null,
@@ -129,7 +141,8 @@ export async function saveStudentEReportAction(input: SaveEReportInput) {
 
     if (access.canEditWaliFields) {
       updatePayload.achievements = cleanAchievJson;
-      updatePayload.pklNotes = input.pklNotes?.trim() || '';
+      updatePayload.pklNotes = cleanPklValue;
+      updatePayload.p5Projects = cleanP5Json;
       updatePayload.promotionStatus = input.promotionStatus || 'NAIK_KELAS';
       updatePayload.isPublishedToStudent = Boolean(input.isPublishedToStudent);
       updatePayload.publishedAt = input.isPublishedToStudent ? existing?.publishedAt || new Date() : null;
@@ -160,7 +173,8 @@ export async function saveStudentEReportAction(input: SaveEReportInput) {
         homeroomNotes: input.homeroomNotes?.trim() || '',
         extracurriculars: cleanEkskulJson,
         achievements: cleanAchievJson,
-        pklNotes: input.pklNotes?.trim() || '',
+        pklNotes: cleanPklValue,
+        p5Projects: cleanP5Json,
         promotionStatus: input.promotionStatus || 'NAIK_KELAS',
         isPublishedToStudent: access.canEditWaliFields ? Boolean(input.isPublishedToStudent) : false,
         publishedAt: access.canEditWaliFields && input.isPublishedToStudent ? new Date() : null,

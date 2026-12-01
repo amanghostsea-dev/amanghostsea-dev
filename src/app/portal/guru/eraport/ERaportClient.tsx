@@ -33,6 +33,11 @@ import {
 } from 'lucide-react';
 import {
   AchievementItem,
+  PklItem,
+  P5ProjectItem,
+  P5_DIMENSION_OPTIONS,
+  P5_LEVEL_OPTIONS,
+  DEFAULT_P5_TEMPLATES,
   EReportSettingsConfig,
   EReportSignatoryInfo,
   EReportStudentRow,
@@ -41,6 +46,7 @@ import {
   PROMOTION_STATUS_OPTIONS,
   formatPromotionStatusLabel,
   resolveJurusanNameForClass,
+  serializePklItems,
 } from '@/lib/eraport-types';
 import {
   formatTeacherIdentityBadge,
@@ -143,6 +149,7 @@ export default function ERaportClient({
       semester: defaultSettings.semester,
       reportCity: defaultSettings.reportCity,
       reportDate: defaultSettings.reportDate,
+      reportMode: defaultSettings.reportMode === 'hybrid' ? 'hybrid' : 'kurmer',
     });
   }, [defaultSettings]);
 
@@ -172,7 +179,7 @@ export default function ERaportClient({
   const [showLegerPrintModal, setShowLegerPrintModal] = useState(false);
   const [showRaportPrintModal, setShowRaportPrintModal] = useState(false);
   const [printMode, setPrintMode] = useState<'single' | 'batch'>('single');
-  const [showRankingOnRaport, setShowRankingOnRaport] = useState(true);
+  const [showRankingOnRaport, setShowRankingOnRaport] = useState(false);
 
   // Pengaturan Semester Form State
   const [settingsForm, setSettingsForm] = useState<EReportSettingsConfig>({
@@ -180,6 +187,7 @@ export default function ERaportClient({
     semester: defaultSettings.semester,
     reportCity: defaultSettings.reportCity,
     reportDate: defaultSettings.reportDate,
+    reportMode: defaultSettings.reportMode === 'hybrid' ? 'hybrid' : 'kurmer',
   });
 
   const jurusanName = useMemo(() => {
@@ -241,10 +249,34 @@ export default function ERaportClient({
     homeroomNotes: st.homeroomNotes || '',
     extracurriculars: st.extracurriculars || [],
     achievements: st.achievements || [],
-    pklNotes: st.pklNotes || '',
+    pklNotes: st.pklItems && st.pklItems.length > 0 ? serializePklItems(st.pklItems) : st.pklNotes || '',
+    pklItems: st.pklItems || [],
+    p5Projects: st.p5Projects || [],
     promotionStatus: st.promotionStatus,
     isPublishedToStudent: Boolean(st.isPublishedToStudent),
   });
+
+  const handleApplyP5TemplateToClass = () => {
+    if (!mergedStudents.length) return;
+    setStudentEdits((prev) => {
+      const next = { ...prev };
+      mergedStudents.forEach((st) => {
+        const existing = next[st.studentKey] || st;
+        next[st.studentKey] = {
+          ...existing,
+          p5Projects:
+            existing.p5Projects && existing.p5Projects.length > 0
+              ? existing.p5Projects
+              : DEFAULT_P5_TEMPLATES.map((t) => ({ ...t })),
+        };
+      });
+      return next;
+    });
+    showFeedback(
+      'success',
+      `Template Projek P5 diterapkan ke siswa kelas ${selectedClass}. Jangan lupa klik "Simpan Semua Perubahan Kelas".`
+    );
+  };
 
   const handleSaveSingleStudent = (st: EReportStudentRow) => {
     startTransition(async () => {
@@ -1052,59 +1084,75 @@ export default function ERaportClient({
                       </div>
                     </div>
 
-                    <div className="space-y-3 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60">
-                      <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-                        Penilaian Sikap &amp; Karakter
-                      </h3>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                            Dimensi Spiritual / Iman
-                          </label>
-                          <select
-                            disabled={!access.canEditBKFields}
-                            value={activeStudent.attitudeSpiritual}
-                            onChange={(e) =>
-                              updateStudentField(
-                                activeStudent.studentKey,
-                                'attitudeSpiritual',
-                                e.target.value
-                              )
-                            }
-                            className="w-full px-2.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-                          >
-                            {['Sangat Baik', 'Baik', 'Cukup', 'Perlu Bimbingan'].map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                            Dimensi Sosial / Gotong Royong
-                          </label>
-                          <select
-                            disabled={!access.canEditBKFields}
-                            value={activeStudent.attitudeSocial}
-                            onChange={(e) =>
-                              updateStudentField(
-                                activeStudent.studentKey,
-                                'attitudeSocial',
-                                e.target.value
-                              )
-                            }
-                            className="w-full px-2.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-                          >
-                            {['Sangat Baik', 'Baik', 'Cukup', 'Perlu Bimbingan'].map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
+                    {classData.settings.reportMode === 'hybrid' ? (
+                      <div className="space-y-3 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60">
+                        <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                          Penilaian Sikap &amp; Karakter (Mode Hybrid)
+                        </h3>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                              Dimensi Spiritual / Iman
+                            </label>
+                            <select
+                              disabled={!access.canEditBKFields}
+                              value={activeStudent.attitudeSpiritual}
+                              onChange={(e) =>
+                                updateStudentField(
+                                  activeStudent.studentKey,
+                                  'attitudeSpiritual',
+                                  e.target.value
+                                )
+                              }
+                              className="w-full px-2.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                            >
+                              {['Sangat Baik', 'Baik', 'Cukup', 'Perlu Bimbingan'].map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                              Dimensi Sosial / Gotong Royong
+                            </label>
+                            <select
+                              disabled={!access.canEditBKFields}
+                              value={activeStudent.attitudeSocial}
+                              onChange={(e) =>
+                                updateStudentField(
+                                  activeStudent.studentKey,
+                                  'attitudeSocial',
+                                  e.target.value
+                                )
+                              }
+                              className="w-full px-2.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                            >
+                              {['Sangat Baik', 'Baik', 'Cukup', 'Perlu Bimbingan'].map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
                         </div>
                       </div>
-                    </div>
+                    ) : (
+                      <div className="space-y-2 p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/50">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-xs font-extrabold uppercase tracking-wider text-emerald-900 dark:text-emerald-200">
+                            Mode Rapor: Kurikulum Merdeka Resmi
+                          </h3>
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
+                            Kemendikbudristek
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-emerald-800/90 dark:text-emerald-300/90 leading-relaxed">
+                          Sikap &amp; karakter dilaporkan melalui <strong>Rapor Projek P5</strong> dan <strong>Catatan Wali Kelas</strong> (tanpa kolom KKM, Predikat huruf, atau Peringkat pada lembar cetak siswa).
+                        </p>
+                      </div>
+                    )}
                   </div>
 
                   {/* B. Catatan Wali Kelas / BK */}
@@ -1319,24 +1367,103 @@ export default function ERaportClient({
                     </div>
 
                     <div className="space-y-3 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
-                      <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-                        Keputusan Rapor, PKL &amp; Publikasi
-                      </h3>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                          Catatan Praktik Kerja Lapangan (Opsional)
-                        </label>
-                        <input
-                          type="text"
-                          disabled={!access.canEditWaliFields}
-                          value={activeStudent.pklNotes}
-                          onChange={(e) =>
-                            updateStudentField(activeStudent.studentKey, 'pklNotes', e.target.value)
-                          }
-                          placeholder="Contoh: PT Telkom Akses - Predikat Sangat Baik"
-                          className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                        />
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                          Praktik Kerja Lapangan (PKL) &amp; Keputusan
+                        </h3>
+                        {access.canEditWaliFields && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next: PklItem[] = [
+                                ...(activeStudent.pklItems || []),
+                                { partnerName: '', location: '', durationMonths: '4 Bulan', notes: 'Sangat Baik' },
+                              ];
+                              updateStudentField(activeStudent.studentKey, 'pklItems', next);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-indigo-600 text-white text-[11px] font-bold"
+                          >
+                            <Plus size={12} /> Tambah DU/DI
+                          </button>
+                        )}
                       </div>
+
+                      {(activeStudent.pklItems || []).length === 0 ? (
+                        <p className="text-[11px] text-slate-400 italic">
+                          Opsional (wajib untuk kelas XII / siswa peserta PKL). Klik &quot;+ Tambah DU/DI&quot; jika ada.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {(activeStudent.pklItems || []).map((pkl, i) => (
+                            <div key={i} className="space-y-1.5 p-2 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/60">
+                              <div className="flex gap-2">
+                                <input
+                                  type="text"
+                                  disabled={!access.canEditWaliFields}
+                                  value={pkl.partnerName}
+                                  onChange={(e) => {
+                                    const next = [...(activeStudent.pklItems || [])];
+                                    next[i] = { ...next[i], partnerName: e.target.value };
+                                    updateStudentField(activeStudent.studentKey, 'pklItems', next);
+                                  }}
+                                  placeholder="Nama Mitra DU/DI (misal: PT Telkom Akses)"
+                                  className="flex-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                />
+                                {access.canEditWaliFields && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const next = (activeStudent.pklItems || []).filter((_, idx) => idx !== i);
+                                      updateStudentField(activeStudent.studentKey, 'pklItems', next);
+                                    }}
+                                    className="p-1 text-rose-500"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                )}
+                              </div>
+                              <div className="grid grid-cols-3 gap-1.5">
+                                <input
+                                  type="text"
+                                  disabled={!access.canEditWaliFields}
+                                  value={pkl.location}
+                                  onChange={(e) => {
+                                    const next = [...(activeStudent.pklItems || [])];
+                                    next[i] = { ...next[i], location: e.target.value };
+                                    updateStudentField(activeStudent.studentKey, 'pklItems', next);
+                                  }}
+                                  placeholder="Kota/Lokasi"
+                                  className="px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                />
+                                <input
+                                  type="text"
+                                  disabled={!access.canEditWaliFields}
+                                  value={pkl.durationMonths}
+                                  onChange={(e) => {
+                                    const next = [...(activeStudent.pklItems || [])];
+                                    next[i] = { ...next[i], durationMonths: e.target.value };
+                                    updateStudentField(activeStudent.studentKey, 'pklItems', next);
+                                  }}
+                                  placeholder="4 Bulan"
+                                  className="px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                />
+                                <input
+                                  type="text"
+                                  disabled={!access.canEditWaliFields}
+                                  value={pkl.notes}
+                                  onChange={(e) => {
+                                    const next = [...(activeStudent.pklItems || [])];
+                                    next[i] = { ...next[i], notes: e.target.value };
+                                    updateStudentField(activeStudent.studentKey, 'pklItems', next);
+                                  }}
+                                  placeholder="Keterangan"
+                                  className="px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
 
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-500 mb-1">
@@ -1381,6 +1508,148 @@ export default function ERaportClient({
                         </span>
                       </label>
                     </div>
+                  </div>
+
+                  {/* E. Rapor Projek P5 (Kurikulum Merdeka) */}
+                  <div className="space-y-3 p-4 rounded-xl border border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/40 dark:bg-emerald-950/15">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-xs font-extrabold uppercase tracking-wider text-emerald-900 dark:text-emerald-200">
+                          Rapor Projek Penguatan Profil Pelajar Pancasila (P5)
+                        </h3>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Jika diisi, lembar Rapor P5 otomatis tercetak sebagai halaman ke-2 pada PDF E-Raport resmi.
+                        </p>
+                      </div>
+                      {access.canEditWaliFields && (
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={handleApplyP5TemplateToClass}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-bold"
+                          >
+                            <Sparkles size={12} /> Template P5 Satu Kelas
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next: P5ProjectItem[] = [
+                                ...(activeStudent.p5Projects || []),
+                                { ...DEFAULT_P5_TEMPLATES[0] },
+                              ];
+                              updateStudentField(activeStudent.studentKey, 'p5Projects', next);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
+                          >
+                            <Plus size={12} /> Tambah Projek P5
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {(activeStudent.p5Projects || []).length === 0 ? (
+                      <p className="text-xs text-slate-500 italic">
+                        Belum ada projek P5 diisi untuk siswa ini. Klik &quot;+ Tambah Projek P5&quot; atau &quot;Template P5 Satu Kelas&quot;.
+                      </p>
+                    ) : (
+                      <div className="space-y-3">
+                        {(activeStudent.p5Projects || []).map((proj, i) => (
+                          <div
+                            key={i}
+                            className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200/70 dark:border-emerald-800/50 space-y-2"
+                          >
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                              <input
+                                type="text"
+                                disabled={!access.canEditWaliFields}
+                                value={proj.theme}
+                                onChange={(e) => {
+                                  const next = [...(activeStudent.p5Projects || [])];
+                                  next[i] = { ...next[i], theme: e.target.value };
+                                  updateStudentField(activeStudent.studentKey, 'p5Projects', next);
+                                }}
+                                placeholder="Tema (misal: Kebekerjaan)"
+                                className="sm:col-span-3 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                              />
+                              <input
+                                type="text"
+                                disabled={!access.canEditWaliFields}
+                                value={proj.title}
+                                onChange={(e) => {
+                                  const next = [...(activeStudent.p5Projects || [])];
+                                  next[i] = { ...next[i], title: e.target.value };
+                                  updateStudentField(activeStudent.studentKey, 'p5Projects', next);
+                                }}
+                                placeholder="Judul Projek P5"
+                                className="sm:col-span-4 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                              />
+                              <select
+                                disabled={!access.canEditWaliFields}
+                                value={proj.dimension}
+                                onChange={(e) => {
+                                  const next = [...(activeStudent.p5Projects || [])];
+                                  next[i] = { ...next[i], dimension: e.target.value };
+                                  updateStudentField(activeStudent.studentKey, 'p5Projects', next);
+                                }}
+                                className="sm:col-span-3 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                              >
+                                <option value="Mandiri & Bergotong Royong">Mandiri &amp; Bergotong Royong</option>
+                                <option value="Kreatif & Bernalar Kritis">Kreatif &amp; Bernalar Kritis</option>
+                                {P5_DIMENSION_OPTIONS.map((dim) => (
+                                  <option key={dim} value={dim}>
+                                    {dim}
+                                  </option>
+                                ))}
+                              </select>
+                              <div className="sm:col-span-2 flex items-center gap-1">
+                                <select
+                                  disabled={!access.canEditWaliFields}
+                                  value={proj.predicate}
+                                  onChange={(e) => {
+                                    const next = [...(activeStudent.p5Projects || [])];
+                                    next[i] = { ...next[i], predicate: e.target.value };
+                                    updateStudentField(activeStudent.studentKey, 'p5Projects', next);
+                                  }}
+                                  className="w-full px-2 py-1.5 text-xs font-extrabold rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200"
+                                >
+                                  {P5_LEVEL_OPTIONS.map((lvl) => (
+                                    <option key={lvl.value} value={lvl.value}>
+                                      {lvl.shortLabel}
+                                    </option>
+                                  ))}
+                                </select>
+                                {access.canEditWaliFields && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const next = (activeStudent.p5Projects || []).filter(
+                                        (_, idx) => idx !== i
+                                      );
+                                      updateStudentField(activeStudent.studentKey, 'p5Projects', next);
+                                    }}
+                                    className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <textarea
+                              rows={2}
+                              disabled={!access.canEditWaliFields}
+                              value={proj.description}
+                              onChange={(e) => {
+                                const next = [...(activeStudent.p5Projects || [])];
+                                next[i] = { ...next[i], description: e.target.value };
+                                updateStudentField(activeStudent.studentKey, 'p5Projects', next);
+                              }}
+                              placeholder="Deskripsi capaian proses P5 peserta didik..."
+                              className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -1443,15 +1712,21 @@ export default function ERaportClient({
                 <ChevronRight size={16} />
               </button>
 
-              <label className="inline-flex items-center gap-1.5 ml-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={showRankingOnRaport}
-                  onChange={(e) => setShowRankingOnRaport(e.target.checked)}
-                  className="accent-indigo-600"
-                />
-                <span>Tampilkan Peringkat</span>
-              </label>
+              {classData.settings.reportMode === 'hybrid' ? (
+                <label className="inline-flex items-center gap-1.5 ml-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showRankingOnRaport}
+                    onChange={(e) => setShowRankingOnRaport(e.target.checked)}
+                    className="accent-indigo-600"
+                  />
+                  <span>Tampilkan Peringkat</span>
+                </label>
+              ) : (
+                <span className="inline-flex items-center gap-1 ml-2 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
+                  <CheckCircle2 size={13} /> Format Resmi Kurikulum Merdeka
+                </span>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -1581,6 +1856,46 @@ export default function ERaportClient({
                   placeholder="19 Desember 2026"
                   className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                 />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
+                Format Lembar Cetak E-Raport Siswa
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setSettingsForm((prev) => ({ ...prev, reportMode: 'kurmer' }))}
+                  className={`p-3 rounded-xl border text-left transition ${
+                    settingsForm.reportMode !== 'hybrid'
+                      ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 ring-1 ring-emerald-500'
+                      : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <div className="text-xs font-extrabold text-slate-900 dark:text-white">
+                    Kurikulum Merdeka Resmi (Disarankan)
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Tabel 4 kolom (tanpa KKM, predikat huruf, &amp; ranking), Mapel Umum vs Kejuruan, PKL, Prestasi &amp; Lembar P5.
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsForm((prev) => ({ ...prev, reportMode: 'hybrid' }))}
+                  className={`p-3 rounded-xl border text-left transition ${
+                    settingsForm.reportMode === 'hybrid'
+                      ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/30 ring-1 ring-indigo-500'
+                      : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <div className="text-xs font-extrabold text-slate-900 dark:text-white">
+                    Mode Hybrid (Dengan KKM &amp; Peringkat)
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Menambahkan kolom KKM, Predikat huruf (A/B/C), rata-rata nilai, dan peringkat di lembar rapor.
+                  </div>
+                </button>
               </div>
             </div>
 

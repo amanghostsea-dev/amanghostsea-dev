@@ -14,11 +14,68 @@ export interface AchievementItem {
   notes: string;
 }
 
+export interface PklItem {
+  partnerName: string;
+  location: string;
+  durationMonths: string;
+  notes: string;
+}
+
+export type P5DimensionLevel = 'BB' | 'MB' | 'BSH' | 'SB';
+
+export interface P5ProjectItem {
+  theme: string;
+  title: string;
+  dimension: string;
+  predicate: P5DimensionLevel | string;
+  description: string;
+}
+
+export const P5_DIMENSION_OPTIONS = [
+  'Beriman, Bertakwa Kepada Tuhan YME, dan Berakhlak Mulia',
+  'Berkebinekaan Global',
+  'Bergotong Royong',
+  'Mandiri',
+  'Bernalar Kritis',
+  'Kreatif',
+] as const;
+
+export const P5_LEVEL_OPTIONS: Array<{
+  value: P5DimensionLevel;
+  shortLabel: string;
+  label: string;
+}> = [
+  { value: 'BB', shortLabel: 'BB', label: 'Belum Berkembang (BB)' },
+  { value: 'MB', shortLabel: 'MB', label: 'Mulai Berkembang (MB)' },
+  { value: 'BSH', shortLabel: 'BSH', label: 'Berkembang Sesuai Harapan (BSH)' },
+  { value: 'SB', shortLabel: 'SB', label: 'Sangat Berkembang (SB)' },
+];
+
+export const DEFAULT_P5_TEMPLATES: P5ProjectItem[] = [
+  {
+    theme: 'Kebekerjaan',
+    title: 'Membangun Budaya Kerja & Etika Profesional Industri',
+    dimension: 'Mandiri & Bergotong Royong',
+    predicate: 'BSH',
+    description:
+      'Peserta didik mampu merancang portofolio kesiapan kerja, menerapkan budaya kerja 5R, serta berkolaborasi efektif dalam simulasi tim industri.',
+  },
+  {
+    theme: 'Gaya Hidup Berkelanjutan',
+    title: 'Inovasi Produk & Lingkungan Sekolah Hijau',
+    dimension: 'Kreatif & Bernalar Kritis',
+    predicate: 'BSH',
+    description:
+      'Peserta didik menunjukkan inisiatif dalam mengidentifikasi persoalan lingkungan sekitar dan menghasilkan gagasan solusi berkelanjutan.',
+  },
+];
+
 export interface EReportSettingsConfig {
   academicYear: string;
   semester: 'Ganjil' | 'Genap';
   reportCity: string;
   reportDate: string;
+  reportMode?: 'kurmer' | 'hybrid';
 }
 
 export const DEFAULT_ERAPORT_SETTINGS: EReportSettingsConfig = {
@@ -30,6 +87,7 @@ export const DEFAULT_ERAPORT_SETTINGS: EReportSettingsConfig = {
     month: 'long',
     year: 'numeric',
   }),
+  reportMode: 'kurmer',
 };
 
 export interface EReportSubjectGradeItem {
@@ -71,6 +129,8 @@ export interface EReportStudentRow {
   extracurriculars: ExtracurricularItem[];
   achievements: AchievementItem[];
   pklNotes: string;
+  pklItems: PklItem[];
+  p5Projects: P5ProjectItem[];
   promotionStatus: string;
   isPublishedToStudent: boolean;
   publishedAt?: string | null;
@@ -191,24 +251,134 @@ export function generateCompetencyDescription(
   const isSystemSyncNote = cleanNote.startsWith('Sinkronisasi Otomatis CBT:');
 
   if (!isEvaluated) {
-    return `Proses penilaian untuk mata pelajaran ${subjectName} sedang berlangsung.`;
+    return `Capaian pembelajaran mata pelajaran ${subjectName} sedang dalam proses asesmen semester berjalan.`;
   }
 
-  let baseDesc = '';
+  let strengthPart = '';
+  let improvementPart = '';
   if (finalScore >= 90) {
-    baseDesc = `Menunjukkan penguasaan kompetensi yang sangat baik dan konsisten dalam memahami konsep serta mempraktikkan materi ${subjectName}.`;
+    strengthPart = `Menunjukkan penguasaan sangat baik dalam memahami konsep esensial, menganalisis, dan mempraktikkan materi ${subjectName}.`;
+    improvementPart = `Perlu pengayaan tantangan lanjutan agar kreativitas dan kemandirian terus berkembang.`;
   } else if (finalScore >= 80) {
-    baseDesc = `Menunjukkan penguasaan yang baik dalam memahami materi esensial dan menyelesaikan proyek/evaluasi pada mata pelajaran ${subjectName}.`;
+    strengthPart = `Menunjukkan penguasaan baik dalam memahami konsep dan menyelesaikan proyek serta evaluasi pembelajaran ${subjectName}.`;
+    improvementPart = `Perlu peningkatan ketelitian pada pendalaman aplikasi materi kompleks.`;
   } else if (finalScore >= kkm) {
-    baseDesc = `Mampu mencapai ketuntasan belajar minimum (KKM ${kkm}) pada mata pelajaran ${subjectName}, pertahankan ketekunan dalam latihan terapan.`;
+    strengthPart = `Menunjukkan penguasaan cukup baik dalam memahami kompetensi dasar pada mata pelajaran ${subjectName}.`;
+    improvementPart = `Perlu bimbingan konsisten dalam latihan terapan untuk menguatkan pemahaman materi.`;
   } else {
-    baseDesc = `Perlu bimbingan dan pendampingan lebih lanjut untuk mencapai ketuntasan minimum (KKM ${kkm}) pada kompetensi dasar ${subjectName}.`;
+    strengthPart = `Menunjukkan penguasaan awal pada sebagian materi dasar ${subjectName}.`;
+    improvementPart = `Perlu bimbingan dan pendampingan intensif untuk menguatkan capaian kompetensi esensial.`;
   }
 
+  const baseDesc = `${strengthPart} ${improvementPart}`;
   if (cleanNote && !isSystemSyncNote && cleanNote.length > 4) {
     return `${baseDesc} (${cleanNote})`;
   }
   return baseDesc;
+}
+
+export function classifyKurmerSubjectGroup(
+  subjectName: string,
+  rawCategory?: string | null
+): {
+  code: 'A' | 'B';
+  label: string;
+  sortOrder: number;
+} {
+  const upperName = (subjectName || '').toUpperCase().trim();
+  const upperCat = (rawCategory || '').toUpperCase().trim();
+
+  if (
+    /MULOK|MULOJ|\bBTA\b/.test(upperName) ||
+    upperCat.includes('LOKAL') ||
+    upperCat.includes('MULOK')
+  ) {
+    return {
+      code: 'A',
+      label: 'A. Kelompok Mata Pelajaran Umum',
+      sortOrder: 2,
+    };
+  }
+
+  if (
+    /AGAMA|\bPABP\b|\bPAI\b|PANCASILA|BAHASA INDONESIA|PJOK|SEJARAH|SENI BUDAYA|PPKN/.test(
+      upperName
+    ) ||
+    upperCat.includes('UMUM') ||
+    upperCat.includes('NASIONAL')
+  ) {
+    return {
+      code: 'A',
+      label: 'A. Kelompok Mata Pelajaran Umum',
+      sortOrder: 1,
+    };
+  }
+
+  return {
+    code: 'B',
+    label: 'B. Kelompok Mata Pelajaran Kejuruan',
+    sortOrder: 3,
+  };
+}
+
+export function parsePklItems(raw?: string | null): PklItem[] {
+  if (!raw || !raw.trim()) return [];
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return parsed
+          .map((item) => ({
+            partnerName: String(item?.partnerName || '').trim(),
+            location: String(item?.location || '-').trim(),
+            durationMonths: String(item?.durationMonths || '-').trim(),
+            notes: String(item?.notes || '').trim(),
+          }))
+          .filter((i) => i.partnerName.length > 0);
+      }
+    } catch {}
+  }
+  return [
+    {
+      partnerName: trimmed,
+      location: '-',
+      durationMonths: '-',
+      notes: 'Telah mengikuti kegiatan PKL sesuai catatan pembimbing.',
+    },
+  ];
+}
+
+export function serializePklItems(items?: PklItem[] | null): string {
+  const clean = (items || []).filter((i) => i.partnerName && i.partnerName.trim() !== '');
+  return clean.length > 0 ? JSON.stringify(clean) : '';
+}
+
+export function parseP5Projects(raw?: string | null): P5ProjectItem[] {
+  if (!raw || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed
+        .map((item) => ({
+          theme: String(item?.theme || '').trim(),
+          title: String(item?.title || '').trim(),
+          dimension: String(item?.dimension || 'Mandiri').trim(),
+          predicate: String(item?.predicate || 'BSH').trim(),
+          description: String(item?.description || '').trim(),
+        }))
+        .filter((i) => i.title.length > 0 || i.theme.length > 0);
+    }
+  } catch {}
+  return [];
+}
+
+export function formatP5LevelLabel(level?: string | null): string {
+  const up = (level || '').trim().toUpperCase();
+  if (up === 'BB') return 'Belum Berkembang (BB)';
+  if (up === 'MB') return 'Mulai Berkembang (MB)';
+  if (up === 'SB') return 'Sangat Berkembang (SB)';
+  return 'Berkembang Sesuai Harapan (BSH)';
 }
 
 export function detectSubjectReligionTag(subjectName: string, subjectCode?: string): string {

@@ -344,6 +344,7 @@ model StudentEReport {
   extracurriculars     String    @default("[]") @db.Text
   achievements         String    @default("[]") @db.Text
   pklNotes             String?   @db.Text
+  p5Projects           String    @default("[]") @db.Text
   promotionStatus      String    @default("NAIK_KELAS")
   isPublishedToStudent Boolean   @default(false)
   publishedAt          DateTime?
