@@ -188,13 +188,13 @@ export async function ensureDefaultSubjectsAndGrades(
             ...(targetStudentNis ? [{ nisn: targetStudentNis }, { username: targetStudentNis }] : []),
           ],
         },
-        select: { role: true },
+        select: { id: true, role: true, studentClass: true },
       });
       if (!matchedUser || matchedUser.role !== 'Siswa') {
         return;
       }
 
-      let studentClass = targetStudentClass || '';
+      let studentClass = matchedUser.studentClass || targetStudentClass || '';
       if (!studentClass) {
         const found = await prisma.studentGrade.findFirst({
           where: { studentName: targetStudentName },
@@ -227,6 +227,7 @@ export async function ensureDefaultSubjectsAndGrades(
           await prisma.studentGrade.create({
             data: {
               subjectId: subj.id,
+              studentId: matchedUser.id,
               studentName: targetStudentName,
               studentNis: targetStudentNis || undefined,
               studentClass: studentClass,
@@ -236,6 +237,14 @@ export async function ensureDefaultSubjectsAndGrades(
               finalGrade: '-',
               notes: 'Menunggu penilaian guru pengampu.',
               updatedBy: subj.teacherName || 'Guru Pengampu',
+            },
+          });
+        } else if (!existingGrade.studentId || (studentClass && existingGrade.studentClass !== studentClass)) {
+          await prisma.studentGrade.update({
+            where: { id: existingGrade.id },
+            data: {
+              studentId: existingGrade.studentId || matchedUser.id,
+              studentClass: studentClass || existingGrade.studentClass,
             },
           });
         }

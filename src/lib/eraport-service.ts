@@ -604,15 +604,19 @@ export async function buildClassEReportData(params: {
     signatories,
     kopSuratConfig,
     jurusans,
-    subjects: classSubjects.map((s) => ({
-      id: s.id,
-      code: s.code,
-      name: formatEReportSubjectDisplayName(s.name),
-      category: classifyKurmerSubjectGroup(s.name, s.category).label,
-      kkm: s.kkm,
-      credits: s.credits,
-      teacherName: s.teacherName || 'Guru Pengampu',
-    })),
+    subjects: classSubjects.map((s) => {
+      const grp = classifyKurmerSubjectGroup(s.name, s.category);
+      return {
+        id: s.id,
+        code: s.code,
+        name: formatEReportSubjectDisplayName(s.name),
+        category: grp.label,
+        groupCode: grp.code,
+        kkm: s.kkm,
+        credits: s.credits,
+        teacherName: s.teacherName || 'Guru Pengampu',
+      };
+    }),
     students: studentRows,
   };
 }

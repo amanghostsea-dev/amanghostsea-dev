@@ -52,6 +52,10 @@ import {
   formatTeacherIdentityBadge,
   formatTeacherIdentityPrint,
 } from '@/lib/teacher-positions';
+import {
+  formatShortSubjectName,
+  formatShortTeacherName,
+} from '@/lib/subject-code';
 import type { TeacherEReportAccess } from '@/lib/eraport-service';
 import type { KopSuratConfig } from '@/app/admin/settings/types';
 import {
@@ -74,6 +78,7 @@ interface ClassSubjectHeader {
   code: string;
   name: string;
   category: string;
+  groupCode?: 'A' | 'B';
   kkm: number;
   credits: number;
   teacherName: string;
@@ -115,6 +120,7 @@ export default function ERaportClient({
 
   const [activeTab, setActiveTab] = useState<'leger' | 'input' | 'cetak' | 'pengaturan'>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
+  const [legerGroupFilter, setLegerGroupFilter] = useState<'ALL' | 'A' | 'B'>('ALL');
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // State editable draft untuk setiap siswa
@@ -174,6 +180,71 @@ export default function ERaportClient({
         (s.studentNis || '').toLowerCase().includes(q)
     );
   }, [mergedStudents, searchQuery]);
+
+  const legerSubjects = useMemo(() => {
+    const all = (classData?.subjects || []).map((s) => ({
+      ...s,
+      resolvedGroup: s.groupCode || (s.category.startsWith('A.') ? 'A' : 'B'),
+      shortName: formatShortSubjectName(s.name),
+      shortTeacher: formatShortTeacherName(s.teacherName),
+    }));
+    if (legerGroupFilter === 'ALL') return all;
+    return all.filter((s) => s.resolvedGroup === legerGroupFilter);
+  }, [classData?.subjects, legerGroupFilter]);
+
+  const legerGroupCounts = useMemo(() => {
+    const all = classData?.subjects || [];
+    const groupA = all.filter((s) => (s.groupCode || (s.category.startsWith('A.') ? 'A' : 'B')) === 'A').length;
+    const groupB = all.length - groupA;
+    return { total: all.length, groupA, groupB };
+  }, [classData?.subjects]);
+
+  const legerSubjectStats = useMemo(() => {
+    const statsMap: Record<string, { average: number; evaluated: number; passed: number; applicable: number }> = {};
+    for (const subj of legerSubjects) {
+      let sum = 0;
+      let evaluated = 0;
+      let passed = 0;
+      let applicable = 0;
+      for (const st of filteredStudents) {
+        const item = st.subjects.find((s) => s.subjectId === subj.id);
+        if (!item) continue;
+        applicable++;
+        if (item.isEvaluated) {
+          evaluated++;
+          sum += item.finalScore;
+          if (item.isPassed) passed++;
+        }
+      }
+      statsMap[subj.id] = {
+        average: evaluated > 0 ? Math.round((sum / evaluated) * 10) / 10 : 0,
+        evaluated,
+        passed,
+        applicable,
+      };
+    }
+    return statsMap;
+  }, [legerSubjects, filteredStudents]);
+
+  const classKpi = useMemo(() => {
+    const evaluatedStudents = mergedStudents.filter((s) => s.totalEvaluated > 0);
+    const avgClass =
+      evaluatedStudents.length > 0
+        ? Math.round(
+            (evaluatedStudents.reduce((acc, s) => acc + s.averageScore, 0) / evaluatedStudents.length) * 10
+          ) / 10
+        : 0;
+    const publishedCount = mergedStudents.filter((s) => s.isPublishedToStudent).length;
+    const allPassedCount = mergedStudents.filter(
+      (s) => s.subjects.length > 0 && s.totalEvaluated > 0 && s.passedCount === s.totalEvaluated
+    ).length;
+    return {
+      totalStudents: mergedStudents.length,
+      avgClass,
+      publishedCount,
+      allPassedCount,
+    };
+  }, [mergedStudents]);
 
   // Modal Print State
   const [showLegerPrintModal, setShowLegerPrintModal] = useState(false);
@@ -367,7 +438,7 @@ export default function ERaportClient({
       'Nama Siswa',
       'NISN/NIS',
       'Agama',
-      ...classData.subjects.map((s) => `${s.code || s.name} (KKM ${s.kkm})`),
+      ...classData.subjects.map((s) => `${s.name} [${s.code}] (KKM ${s.kkm})`),
       'Rata-Rata',
       'Mapel Dinilai',
       'Mapel Tuntas',
@@ -763,11 +834,87 @@ export default function ERaportClient({
             </div>
           </div>
 
-          {/* Info Keterangan */}
+          {/* Ringkasan KPI & Filter Kelompok Mapel */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Siswa Aktif</div>
+                <div className="text-xl font-black text-slate-900 dark:text-white">{classKpi.totalStudents} Siswa</div>
+              </div>
+              <span className="p-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400">
+                <Users size={18} />
+              </span>
+            </div>
+
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Mapel Rombel</div>
+                <div className="text-xl font-black text-slate-900 dark:text-white">{legerGroupCounts.total} Mapel</div>
+                <div className="text-[10px] text-slate-500">
+                  {legerGroupCounts.groupA} Umum • {legerGroupCounts.groupB} Kejuruan
+                </div>
+              </div>
+              <span className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400">
+                <BookOpen size={18} />
+              </span>
+            </div>
+
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Rata-Rata Kelas</div>
+                <div className="text-xl font-black text-indigo-600 dark:text-indigo-400">
+                  {classKpi.avgClass > 0 ? classKpi.avgClass.toFixed(1) : '-'}
+                </div>
+              </div>
+              <span className="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400">
+                <Sparkles size={18} />
+              </span>
+            </div>
+
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Rapor Terbit</div>
+                <div className="text-xl font-black text-emerald-600 dark:text-emerald-400">
+                  {classKpi.publishedCount} / {classKpi.totalStudents}
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  {classKpi.allPassedCount} siswa tuntas 100%
+                </div>
+              </div>
+              <span className="p-2 rounded-lg bg-teal-50 dark:bg-teal-950/50 text-teal-600 dark:text-teal-400">
+                <CheckCircle2 size={18} />
+              </span>
+            </div>
+          </div>
+
+          {/* Info Keterangan & Filter Kelompok Mapel */}
           <div className="text-xs text-slate-600 dark:text-slate-300 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-900/50 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
-            <span>
-              Nilai di Leger diambil otomatis dari <strong>Buku Nilai Guru Mapel</strong> &amp; hasil <strong>Ujian CBT</strong>. Mapel keagamaan disaring otomatis sesuai agama masing-masing siswa (tanda <code className="px-1 bg-white dark:bg-slate-800 rounded">—</code> berarti mapel agama lain).
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-semibold text-slate-700 dark:text-slate-200 mr-1">Kelompok Mapel:</span>
+              {(
+                [
+                  { id: 'ALL', label: `Semua (${legerGroupCounts.total})` },
+                  { id: 'A', label: `A. Umum (${legerGroupCounts.groupA})` },
+                  { id: 'B', label: `B. Kejuruan (${legerGroupCounts.groupB})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setLegerGroupFilter(tab.id)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                    legerGroupFilter === tab.id
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'bg-white/90 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-white border border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+              <span className="hidden xl:inline text-[11px] text-slate-500 dark:text-slate-400 ml-2">
+                • Arahkan kursor ke judul mapel untuk detail nama lengkap &amp; guru pengampu
+              </span>
+            </div>
             <Link href="/portal/guru/nilai" className="font-bold text-indigo-600 dark:text-indigo-400 hover:underline">
               Buka Buku Nilai Mapel →
             </Link>
@@ -778,44 +925,104 @@ export default function ERaportClient({
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left border-collapse">
                 <thead className="bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                  {/* Baris 1: Pengelompokan Kurikulum Merdeka */}
+                  {(() => {
+                    const groupACount = legerSubjects.filter((s) => s.resolvedGroup === 'A').length;
+                    const groupBCount = legerSubjects.filter((s) => s.resolvedGroup === 'B').length;
+                    return (
+                      <tr className="border-b border-slate-200 dark:border-slate-700 text-[10px] uppercase tracking-wider">
+                        <th
+                          rowSpan={2}
+                          className="py-3 px-2.5 font-bold sticky left-0 z-20 bg-slate-100 dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 w-10 text-center"
+                        >
+                          No
+                        </th>
+                        <th
+                          rowSpan={2}
+                          className="py-3 px-3 font-bold sticky left-10 z-20 bg-slate-100 dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 min-w-[205px]"
+                        >
+                          Nama Peserta Didik / NISN
+                        </th>
+                        {groupACount > 0 && (
+                          <th
+                            colSpan={groupACount}
+                            className="py-1.5 px-3 text-center font-extrabold bg-indigo-100/80 dark:bg-indigo-950/60 text-indigo-900 dark:text-indigo-200 border-r border-slate-200 dark:border-slate-700"
+                          >
+                            A. Kelompok Mata Pelajaran Umum ({groupACount})
+                          </th>
+                        )}
+                        {groupBCount > 0 && (
+                          <th
+                            colSpan={groupBCount}
+                            className="py-1.5 px-3 text-center font-extrabold bg-amber-100/80 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border-r border-slate-200 dark:border-slate-700"
+                          >
+                            B. Kelompok Mata Pelajaran Kejuruan ({groupBCount})
+                          </th>
+                        )}
+                        <th
+                          rowSpan={2}
+                          className="py-3 px-3 font-bold text-center border-r border-slate-200 dark:border-slate-700 bg-indigo-50/70 dark:bg-indigo-950/30"
+                        >
+                          Rata-Rata
+                        </th>
+                        <th
+                          rowSpan={2}
+                          className="py-3 px-3 font-bold text-center border-r border-slate-200 dark:border-slate-700"
+                        >
+                          Tuntas
+                        </th>
+                        <th
+                          rowSpan={2}
+                          className="py-3 px-3 font-bold text-center border-r border-slate-200 dark:border-slate-700"
+                        >
+                          Rank
+                        </th>
+                        <th
+                          rowSpan={2}
+                          className="py-3 px-3 font-bold text-center border-r border-slate-200 dark:border-slate-700"
+                        >
+                          S/I/A
+                        </th>
+                        <th rowSpan={2} className="py-3 px-3 font-bold text-center">
+                          Aksi
+                        </th>
+                      </tr>
+                    );
+                  })()}
+                  {/* Baris 2: Nama Mapel Terbaca + Kode + Guru + KKM */}
                   <tr>
-                    <th className="py-3 px-3 font-bold sticky left-0 z-10 bg-slate-100 dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 w-10 text-center">
-                      No
-                    </th>
-                    <th className="py-3 px-3 font-bold sticky left-10 z-10 bg-slate-100 dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 min-w-[200px]">
-                      Nama Peserta Didik / NISN
-                    </th>
-                    {classData.subjects.map((subj) => (
+                    {legerSubjects.map((subj) => (
                       <th
                         key={subj.id}
-                        title={`${subj.name} • Guru: ${subj.teacherName} • KKM: ${subj.kkm}`}
-                        className="py-2.5 px-2.5 font-bold text-center border-r border-slate-200/70 dark:border-slate-700/70 min-w-[82px]"
+                        title={`${subj.name}\nKode: ${subj.code}\nGuru: ${subj.teacherName}\nKKM: ${subj.kkm}`}
+                        className={`py-2 px-2.5 text-center border-r border-slate-200/80 dark:border-slate-700/80 min-w-[112px] max-w-[140px] align-top ${
+                          subj.resolvedGroup === 'A'
+                            ? 'bg-slate-50/90 dark:bg-slate-800/80'
+                            : 'bg-amber-50/30 dark:bg-amber-950/10'
+                        }`}
                       >
-                        <div className="truncate max-w-[90px] mx-auto">{subj.code || subj.name}</div>
-                        <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
-                          KKM {subj.kkm}
+                        <div className="font-extrabold text-[11px] leading-tight text-slate-900 dark:text-white line-clamp-2 min-h-[28px] flex items-center justify-center">
+                          {subj.shortName}
+                        </div>
+                        <div className="mt-1 flex items-center justify-center gap-1 flex-wrap">
+                          <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-[9px] font-bold text-indigo-700 dark:text-indigo-300">
+                            {subj.code}
+                          </span>
+                          <span className="text-[9px] font-semibold text-slate-500 dark:text-slate-400">
+                            KKM {subj.kkm}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[9px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                          {subj.shortTeacher}
                         </div>
                       </th>
                     ))}
-                    <th className="py-3 px-3 font-bold text-center border-r border-slate-200 dark:border-slate-700 bg-indigo-50/70 dark:bg-indigo-950/30">
-                      Rata-Rata
-                    </th>
-                    <th className="py-3 px-3 font-bold text-center border-r border-slate-200 dark:border-slate-700">
-                      Tuntas
-                    </th>
-                    <th className="py-3 px-3 font-bold text-center border-r border-slate-200 dark:border-slate-700">
-                      Rank
-                    </th>
-                    <th className="py-3 px-3 font-bold text-center border-r border-slate-200 dark:border-slate-700">
-                      S/I/A
-                    </th>
-                    <th className="py-3 px-3 font-bold text-center">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {filteredStudents.length === 0 ? (
                     <tr>
-                      <td colSpan={classData.subjects.length + 7} className="py-10 text-center text-slate-500">
+                      <td colSpan={legerSubjects.length + 7} className="py-10 text-center text-slate-500">
                         Belum ada siswa aktif terdaftar di kelas {classData.className}.
                       </td>
                     </tr>
@@ -825,10 +1032,10 @@ export default function ERaportClient({
                         key={st.studentKey}
                         className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
                       >
-                        <td className="py-2.5 px-3 text-center font-semibold text-slate-500 sticky left-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
+                        <td className="py-2.5 px-2.5 text-center font-semibold text-slate-500 sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
                           {idx + 1}
                         </td>
-                        <td className="py-2.5 px-3 sticky left-10 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
+                        <td className="py-2.5 px-3 sticky left-10 z-10 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
                           <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                             <span className="truncate max-w-[165px]">{st.studentName}</span>
                             {st.isPublishedToStudent && (
@@ -842,13 +1049,13 @@ export default function ERaportClient({
                             {st.studentNis || '-'} • {st.studentReligion}
                           </div>
                         </td>
-                        {classData.subjects.map((subj) => {
+                        {legerSubjects.map((subj) => {
                           const item = st.subjects.find((s) => s.subjectId === subj.id);
                           if (!item) {
                             return (
                               <td
                                 key={subj.id}
-                                className="py-2.5 px-2 text-center text-slate-300 dark:text-slate-600 border-r border-slate-100 dark:border-slate-800/60"
+                                className="py-2.5 px-2 text-center text-slate-300 dark:text-slate-600 bg-slate-50/40 dark:bg-slate-950/30 border-r border-slate-100 dark:border-slate-800/60"
                                 title="Bukan mapel agama siswa"
                               >
                                 —
@@ -859,19 +1066,25 @@ export default function ERaportClient({
                             return (
                               <td
                                 key={subj.id}
-                                className="py-2.5 px-2 text-center text-slate-400 border-r border-slate-100 dark:border-slate-800/60"
+                                title={`${subj.name}: Belum dinilai oleh ${subj.teacherName}`}
+                                className="py-2.5 px-2 text-center border-r border-slate-100 dark:border-slate-800/60"
                               >
-                                0
+                                <span className="inline-block px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-400 dark:text-slate-500">
+                                  Belum
+                                </span>
                               </td>
                             );
                           }
                           return (
                             <td
                               key={subj.id}
+                              title={`${subj.shortName}: ${item.finalScore} (${item.isPassed ? 'Tuntas' : 'Di bawah KKM ' + subj.kkm})`}
                               className={`py-2.5 px-2 text-center font-bold border-r border-slate-100 dark:border-slate-800/60 ${
-                                item.isPassed
-                                  ? 'text-slate-800 dark:text-slate-100'
-                                  : 'text-rose-600 dark:text-rose-400 bg-rose-50/70 dark:bg-rose-950/30'
+                                !item.isPassed
+                                  ? 'text-rose-600 dark:text-rose-400 bg-rose-50/70 dark:bg-rose-950/30'
+                                  : item.finalScore >= 88
+                                  ? 'text-emerald-700 dark:text-emerald-300 bg-emerald-50/30 dark:bg-emerald-950/15'
+                                  : 'text-slate-800 dark:text-slate-100'
                               }`}
                             >
                               {item.finalScore}
@@ -922,6 +1135,40 @@ export default function ERaportClient({
                     ))
                   )}
                 </tbody>
+                {filteredStudents.length > 0 && legerSubjects.length > 0 && (
+                  <tfoot className="bg-slate-100/90 dark:bg-slate-800/80 border-t-2 border-slate-200 dark:border-slate-700 text-[11px]">
+                    <tr>
+                      <td
+                        colSpan={2}
+                        className="py-2.5 px-3 font-extrabold text-slate-700 dark:text-slate-200 sticky left-0 z-10 bg-slate-100 dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700"
+                      >
+                        Rata-Rata &amp; Ketuntasan Kelas
+                      </td>
+                      {legerSubjects.map((subj) => {
+                        const stat = legerSubjectStats[subj.id];
+                        return (
+                          <td
+                            key={subj.id}
+                            className="py-2 px-2 text-center border-r border-slate-200/70 dark:border-slate-700/70"
+                          >
+                            <div className="font-extrabold text-slate-900 dark:text-white">
+                              {stat && stat.evaluated > 0 ? stat.average.toFixed(1) : '-'}
+                            </div>
+                            <div className="text-[9px] text-slate-500 dark:text-slate-400">
+                              {stat ? `${stat.passed}/${stat.applicable} tuntas` : '-'}
+                            </div>
+                          </td>
+                        );
+                      })}
+                      <td className="py-2 px-3 text-center font-black text-indigo-700 dark:text-indigo-300 border-r border-slate-200 dark:border-slate-700">
+                        {classKpi.avgClass > 0 ? classKpi.avgClass.toFixed(1) : '-'}
+                      </td>
+                      <td colSpan={4} className="py-2 px-3 text-center text-[10px] font-semibold text-slate-500">
+                        {classKpi.allPassedCount}/{classKpi.totalStudents} siswa tuntas semua mapel
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
           </div>
@@ -2029,16 +2276,37 @@ export default function ERaportClient({
             <table className="w-full border-collapse border border-slate-800 text-[10px]">
               <thead>
                 <tr className="bg-slate-100">
-                  <th className="border border-slate-800 p-1 text-center w-7">No</th>
-                  <th className="border border-slate-800 p-1.5 text-left min-w-[140px]">Nama Siswa</th>
+                  <th rowSpan={2} className="border border-slate-800 p-1 text-center w-7">No</th>
+                  <th rowSpan={2} className="border border-slate-800 p-1.5 text-left min-w-[140px]">Nama Siswa</th>
+                  {(() => {
+                    const countA = classData.subjects.filter((s) => (s.groupCode || (s.category.startsWith('A.') ? 'A' : 'B')) === 'A').length;
+                    const countB = classData.subjects.length - countA;
+                    return (
+                      <>
+                        {countA > 0 && (
+                          <th colSpan={countA} className="border border-slate-800 p-1 text-center font-bold bg-slate-200/70">
+                            A. Kelompok Mata Pelajaran Umum
+                          </th>
+                        )}
+                        {countB > 0 && (
+                          <th colSpan={countB} className="border border-slate-800 p-1 text-center font-bold bg-slate-200/70">
+                            B. Kelompok Mata Pelajaran Kejuruan
+                          </th>
+                        )}
+                      </>
+                    );
+                  })()}
+                  <th rowSpan={2} className="border border-slate-800 p-1 text-center">Rata2</th>
+                  <th rowSpan={2} className="border border-slate-800 p-1 text-center">Rank</th>
+                  <th rowSpan={2} className="border border-slate-800 p-1 text-center">S/I/A</th>
+                </tr>
+                <tr className="bg-slate-50">
                   {classData.subjects.map((subj) => (
-                    <th key={subj.id} className="border border-slate-800 p-1 text-center">
-                      {subj.code || subj.name.slice(0, 6)}
+                    <th key={subj.id} className="border border-slate-800 p-1 text-center align-bottom">
+                      <div className="font-bold leading-tight">{formatShortSubjectName(subj.name)}</div>
+                      <div className="text-[8px] font-mono text-slate-600">{subj.code}</div>
                     </th>
                   ))}
-                  <th className="border border-slate-800 p-1 text-center">Rata2</th>
-                  <th className="border border-slate-800 p-1 text-center">Rank</th>
-                  <th className="border border-slate-800 p-1 text-center">S/I/A</th>
                 </tr>
               </thead>
               <tbody>
@@ -2050,7 +2318,7 @@ export default function ERaportClient({
                       const item = st.subjects.find((s) => s.subjectId === subj.id);
                       return (
                         <td key={subj.id} className="border border-slate-800 p-1 text-center">
-                          {item ? (item.isEvaluated ? item.finalScore : '0') : '—'}
+                          {item ? (item.isEvaluated ? item.finalScore : '-') : '—'}
                         </td>
                       );
                     })}
@@ -2067,6 +2335,19 @@ export default function ERaportClient({
                 ))}
               </tbody>
             </table>
+
+            {/* Legenda Kode, Nama Lengkap & Guru Pengampu pada Dokumen Cetak */}
+            <div className="text-[9px] text-slate-700 border border-slate-400 rounded p-2.5">
+              <div className="font-bold uppercase mb-1.5">Keterangan Mata Pelajaran &amp; Guru Pengampu:</div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1">
+                {classData.subjects.map((subj, i) => (
+                  <div key={subj.id}>
+                    <span className="font-bold">{i + 1}. {formatShortSubjectName(subj.name)}</span>{' '}
+                    <span className="font-mono">[{subj.code}]</span>: {subj.name} — {subj.teacherName} (KKM {subj.kkm})
+                  </div>
+                ))}
+              </div>
+            </div>
 
             <CbtOfficialSignatures
               mode="two-column"

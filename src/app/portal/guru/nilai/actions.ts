@@ -186,6 +186,7 @@ export async function updateSingleGrade(
     });
 
     revalidatePath('/portal/guru/nilai');
+    revalidatePath('/portal/guru/eraport');
     revalidatePath('/portal/siswa');
     revalidatePath('/admin/mapel');
 
@@ -228,6 +229,7 @@ export async function batchSaveGrades(
     }
 
     revalidatePath('/portal/guru/nilai');
+    revalidatePath('/portal/guru/eraport');
     revalidatePath('/portal/siswa');
     revalidatePath('/admin/mapel');
 

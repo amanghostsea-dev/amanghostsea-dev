@@ -28,6 +28,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import Link from 'next/link';
+import { generateSmartSubjectCode } from '@/lib/subject-code';
 import { 
   saveSubject, 
   plotTeacher, 
@@ -131,6 +132,7 @@ export default function MapelClient({
 
   // Form Fields
   const [formCode, setFormCode] = useState('');
+  const [codeManuallyEdited, setCodeManuallyEdited] = useState(false);
   const [formName, setFormName] = useState('');
   const [formCategory, setFormCategory] = useState('Muatan Kejuruan');
   const [formJurusan, setFormJurusan] = useState(jurusans[0]?.code || 'TJKT');
@@ -143,13 +145,24 @@ export default function MapelClient({
   const [formKkm, setFormKkm] = useState(78);
   const [formCredits, setFormCredits] = useState(3);
 
+  const suggestSubjectCode = (name: string, targetClass: string, excludeSubjectId?: string | null) => {
+    const existingCodes = subjects
+      .filter((s) => s.id !== excludeSubjectId)
+      .map((s) => s.code);
+    return generateSmartSubjectCode(name, targetClass, existingCodes);
+  };
+
   const handleFormJurusanChange = (code: string) => {
     setFormJurusan(code);
-    if (code === 'ALL') {
-      setFormClassTarget('Semua Kelas');
-    } else {
-      const match = classTargets.find((c) => c !== 'Semua Kelas' && c.toUpperCase().includes(code.toUpperCase())) || `XI ${code} 1`;
-      setFormClassTarget(match);
+    let nextTarget = 'Semua Kelas';
+    if (code !== 'ALL') {
+      nextTarget =
+        classTargets.find((c) => c !== 'Semua Kelas' && c.toUpperCase().includes(code.toUpperCase())) ||
+        `XI ${code} 1`;
+    }
+    setFormClassTarget(nextTarget);
+    if (!editingSubject && !codeManuallyEdited && formName.trim()) {
+      setFormCode(suggestSubjectCode(formName, nextTarget, null));
     }
   };
 
@@ -198,13 +211,14 @@ export default function MapelClient({
 
   const openCreateModal = () => {
     setEditingSubject(null);
-    setFormCode(`MAPEL-${subjects.length + 1}`);
+    setCodeManuallyEdited(false);
     setFormName('');
     setFormCategory('Muatan Kejuruan');
     const defaultJurusan = jurusans[0]?.code || 'TJKT';
     setFormJurusan(defaultJurusan);
     const defaultClass = classTargets.find((c) => c !== 'Semua Kelas' && c.toUpperCase().includes(defaultJurusan.toUpperCase())) || `XI ${defaultJurusan} 1`;
     setFormClassTarget(defaultClass);
+    setFormCode(suggestSubjectCode('', defaultClass, null));
 
     if (!isSuperAdmin) {
       setFormTeacherId(currentUser?.id || '');
@@ -224,6 +238,7 @@ export default function MapelClient({
 
   const openEditModal = (subject: SubjectItem) => {
     setEditingSubject(subject);
+    setCodeManuallyEdited(true);
     setFormCode(subject.code);
     setFormName(subject.name);
     setFormCategory(subject.category);
@@ -478,7 +493,26 @@ export default function MapelClient({
   const updateBulkRow = (index: number, field: keyof BulkSubjectInput, value: any) => {
     setBulkRows((prev) => {
       const next = [...prev];
-      next[index] = { ...next[index], [field]: value };
+      const prevRow = next[index];
+      const updated = { ...prevRow, [field]: value };
+
+      // Auto-sesuaikan kode generik MAPEL-* / hasil auto-generate ketika nama atau kelas diubah
+      if (field === 'name' || field === 'classTarget') {
+        const expectedPrevAuto = generateSmartSubjectCode(prevRow.name, prevRow.classTarget);
+        const isGenericOrAuto =
+          !prevRow.code ||
+          /^MAPEL-\d+$/i.test(prevRow.code.trim()) ||
+          prevRow.code.trim().toUpperCase().startsWith(expectedPrevAuto);
+        if (isGenericOrAuto && updated.name.trim()) {
+          const otherCodes = [
+            ...subjects.map((s) => s.code),
+            ...next.filter((_, idx) => idx !== index).map((r) => r.code),
+          ];
+          updated.code = generateSmartSubjectCode(updated.name, updated.classTarget, otherCodes);
+        }
+      }
+
+      next[index] = updated;
       return next;
     });
   };
@@ -1192,15 +1226,31 @@ export default function MapelClient({
             <form onSubmit={handleSaveSubject} className="p-6 overflow-y-auto space-y-4 flex-1">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
-                    Kode Mapel *
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-bold text-gray-700 dark:text-gray-300">
+                      Kode Mapel *
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCodeManuallyEdited(false);
+                        setFormCode(suggestSubjectCode(formName, formClassTarget, editingSubject?.id));
+                      }}
+                      className="text-[11px] font-bold text-blue-600 hover:text-blue-700 dark:text-blue-400 flex items-center gap-1 cursor-pointer"
+                    >
+                      <Sparkles size={11} />
+                      <span>Sesuaikan Nama</span>
+                    </button>
+                  </div>
                   <input
                     type="text"
                     required
-                    placeholder="Contoh: PWM-01"
+                    placeholder="Contoh: BING-X-DKV1"
                     value={formCode}
-                    onChange={(e) => setFormCode(e.target.value.toUpperCase())}
+                    onChange={(e) => {
+                      setCodeManuallyEdited(true);
+                      setFormCode(e.target.value.toUpperCase());
+                    }}
                     className="w-full px-3.5 py-2 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-xs font-mono font-bold text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
@@ -1231,7 +1281,13 @@ export default function MapelClient({
                   required
                   placeholder="Contoh: Pemrograman Web & Mobile"
                   value={formName}
-                  onChange={(e) => setFormName(e.target.value)}
+                  onChange={(e) => {
+                    const nextName = e.target.value;
+                    setFormName(nextName);
+                    if (!editingSubject && !codeManuallyEdited) {
+                      setFormCode(suggestSubjectCode(nextName, formClassTarget, null));
+                    }
+                  }}
                   className="w-full px-3.5 py-2 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-xs font-bold text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
                 />
               </div>
@@ -1263,7 +1319,13 @@ export default function MapelClient({
                     </label>
                     <select
                       value={formClassTarget}
-                      onChange={(e) => setFormClassTarget(e.target.value)}
+                      onChange={(e) => {
+                        const nextClass = e.target.value;
+                        setFormClassTarget(nextClass);
+                        if (!editingSubject && !codeManuallyEdited && formName.trim()) {
+                          setFormCode(suggestSubjectCode(formName, nextClass, null));
+                        }
+                      }}
                       className="w-full px-3 py-2 bg-white dark:bg-gray-900 border border-blue-300 dark:border-blue-700 rounded-xl text-xs font-bold text-blue-700 dark:text-blue-300 focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
                     >
                       {modalClassOptions.map((c) => (
