@@ -11,6 +11,12 @@ import {
   hasJabatan,
 } from './teacher-positions';
 import {
+  SubjectCompetencyConfig,
+  buildHybridCompetencyDescription,
+  parseCompetencyConfig,
+  resolveStudentCompetencyOverride,
+} from './competency';
+import {
   EReportSettingsConfig,
   DEFAULT_ERAPORT_SETTINGS,
   EReportStudentRow,
@@ -383,6 +389,7 @@ export async function buildClassEReportData(params: {
     wali,
     kopSuratConfig,
     jurusans,
+    competencySettings,
   ] = await Promise.all([
     prisma.user.findMany({
       where: { role: 'Siswa', status: 'Aktif' },
@@ -416,7 +423,19 @@ export async function buildClassEReportData(params: {
     resolveClassWaliKelas(targetClass),
     getKopSuratConfig(),
     ensureDefaultJurusans(),
+    prisma.setting.findMany({
+      where: { key: { startsWith: 'subject_competency_' } },
+      select: { key: true, value: true },
+    }),
   ]);
+
+  const competencyBySubjectId = new Map<string, SubjectCompetencyConfig>();
+  for (const row of competencySettings) {
+    const subjId = row.key.replace(/^subject_competency_/, '');
+    if (subjId) {
+      competencyBySubjectId.set(subjId, parseCompetencyConfig(row.value));
+    }
+  }
 
   // Resolusi kelas aktual siswa (konsisten dengan KelasClient)
   const fallbackClassMap: Record<string, string> = {};
@@ -500,13 +519,17 @@ export async function buildClassEReportData(params: {
       const isPassed = isEvaluated ? finalScore >= kkm : false;
       const predicate = isEvaluated ? computeGradePredicate(finalScore) : '-';
       const cleanSubjectName = formatEReportSubjectDisplayName(subj.name);
-      const description = generateCompetencyDescription(
-        cleanSubjectName,
+      const compConfig = competencyBySubjectId.get(subj.id);
+      const compOverride = resolveStudentCompetencyOverride(compConfig, st.id, st.name);
+      const { text: description } = buildHybridCompetencyDescription({
+        subjectName: cleanSubjectName,
         finalScore,
         kkm,
         isEvaluated,
-        matchedGrade?.notes
-      );
+        tpList: compConfig?.tpList,
+        override: compOverride,
+        customNotes: matchedGrade?.notes,
+      });
 
       return {
         subjectId: subj.id,

@@ -5,12 +5,19 @@ import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { computeSmartReportScore, computeGradePredicate, ensureDefaultSubjectsAndGrades } from '@/lib/subject-seed';
 import { isClassTargetMatch } from '@/lib/cbt-schedule';
+import {
+  EMPTY_COMPETENCY_CONFIG,
+  SubjectCompetencyConfig,
+  getCompetencySettingKey,
+  parseCompetencyConfig,
+} from '@/lib/competency';
 
 async function resolveFastGradesForSubject(
   activeSubject: { id: string; classTarget: string },
   teacherName: string
 ) {
-  const [allStudents, existingSubjectGrades] = await Promise.all([
+  const compKey = getCompetencySettingKey(activeSubject.id);
+  const [allStudents, existingSubjectGrades, competencyRow] = await Promise.all([
     prisma.user.findMany({
       where: { role: 'Siswa', status: 'Aktif' },
       select: { id: true, name: true, nisn: true, username: true, studentClass: true },
@@ -20,6 +27,7 @@ async function resolveFastGradesForSubject(
       where: { subjectId: activeSubject.id },
       orderBy: { studentName: 'asc' },
     }),
+    prisma.setting.findUnique({ where: { key: compKey } }),
   ]);
 
   const studentByName = new Map(
@@ -76,7 +84,7 @@ async function resolveFastGradesForSubject(
       .map((v) => String(v).trim().toLowerCase())
   );
 
-  return allGrades.filter((g) => {
+  const grades = allGrades.filter((g) => {
     const matchedStudent = studentByName.get(g.studentName.trim().toLowerCase());
     const effectiveClass = matchedStudent?.studentClass || g.studentClass;
     const matchesClass = isClassTargetMatch(activeSubject.classTarget, effectiveClass);
@@ -86,6 +94,11 @@ async function resolveFastGradesForSubject(
       (g.studentNis && validStudentNisSet.has(g.studentNis.trim().toLowerCase()));
     return Boolean(isRealStudentRow);
   });
+
+  return {
+    grades,
+    competencyConfig: parseCompetencyConfig(competencyRow?.value),
+  };
 }
 
 export async function getTeacherGradingData(selectedSubjectId?: string) {
@@ -139,6 +152,7 @@ export async function getTeacherGradingData(selectedSubjectId?: string) {
       subjects: [],
       activeSubject: null,
       grades: [],
+      competencyConfig: EMPTY_COMPETENCY_CONFIG,
       teacherName,
       isSuperAdmin,
     };
@@ -154,12 +168,13 @@ export async function getTeacherGradingData(selectedSubjectId?: string) {
   }
 
   // 3. Ambil & sinkronkan nilai dengan query paralel cepat (tanpa loop N+1)
-  const grades = await resolveFastGradesForSubject(activeSubject, teacherName);
+  const { grades, competencyConfig } = await resolveFastGradesForSubject(activeSubject, teacherName);
 
   return {
     subjects: teacherSubjects,
     activeSubject,
     grades,
+    competencyConfig,
     teacherName,
     isSuperAdmin,
   };
@@ -213,15 +228,72 @@ export async function getSubjectGradesFast(subjectId: string) {
       }
     }
 
-    const grades = await resolveFastGradesForSubject(subject, teacherName);
+    const { grades, competencyConfig } = await resolveFastGradesForSubject(subject, teacherName);
     return {
       success: true,
       subjectId: subject.id,
       grades,
+      competencyConfig,
     };
   } catch (error) {
     console.error('Error in getSubjectGradesFast:', error);
     return { error: 'Gagal memuat daftar nilai mata pelajaran.' };
+  }
+}
+
+function sanitizeCompetencyConfig(input: SubjectCompetencyConfig): SubjectCompetencyConfig {
+  const tpList = (input?.tpList || [])
+    .map((s) => String(s || '').trim())
+    .filter(Boolean)
+    .slice(0, 6);
+
+  const overrides: SubjectCompetencyConfig['overrides'] = {};
+  if (input?.overrides && typeof input.overrides === 'object') {
+    for (const [k, v] of Object.entries(input.overrides)) {
+      if (!k) continue;
+      const mode = v?.mode === 'manual' ? 'manual' : 'auto';
+      const manualText = String(v?.manualText || '').trim();
+      if (mode === 'manual' || manualText.length > 0) {
+        overrides[k] = { mode, manualText };
+      }
+    }
+  }
+
+  return { tpList, overrides };
+}
+
+export async function saveSubjectCompetencyConfigAction(
+  subjectId: string,
+  config: SubjectCompetencyConfig
+) {
+  try {
+    const cookieStore = await cookies();
+    const authRole = cookieStore.get('auth_token')?.value;
+    if (!authRole) {
+      return { error: 'Sesi login tidak valid.' };
+    }
+
+    const cleanConfig = sanitizeCompetencyConfig(config);
+    const key = getCompetencySettingKey(subjectId);
+
+    await prisma.setting.upsert({
+      where: { key },
+      update: { value: JSON.stringify(cleanConfig) },
+      create: {
+        key,
+        value: JSON.stringify(cleanConfig),
+        description: `Konfigurasi Tujuan Pembelajaran & Capaian Kompetensi untuk Subject ${subjectId}`,
+      },
+    });
+
+    revalidatePath('/portal/guru/nilai');
+    revalidatePath('/portal/guru/eraport');
+    revalidatePath('/portal/siswa');
+
+    return { success: true, competencyConfig: cleanConfig };
+  } catch (error) {
+    console.error('Error saving subject competency config:', error);
+    return { error: 'Gagal menyimpan pengaturan Capaian Kompetensi.' };
   }
 }
 
@@ -232,6 +304,13 @@ export async function updateSingleGrade(
     midExam: number;
     finalExam: number;
     notes?: string;
+    competencyOverride?: {
+      subjectId: string;
+      studentKey: string;
+      altStudentKey?: string;
+      mode: 'auto' | 'manual';
+      manualText: string;
+    };
   }
 ) {
   const cookieStore = await cookies();
@@ -253,6 +332,36 @@ export async function updateSingleGrade(
       },
     });
 
+    if (data.competencyOverride?.subjectId && data.competencyOverride.studentKey) {
+      const key = getCompetencySettingKey(data.competencyOverride.subjectId);
+      const existingRow = await prisma.setting.findUnique({ where: { key } });
+      const parsed = parseCompetencyConfig(existingRow?.value);
+      if (data.competencyOverride.altStudentKey) {
+        delete parsed.overrides[data.competencyOverride.altStudentKey];
+      }
+      if (
+        data.competencyOverride.mode === 'manual' ||
+        data.competencyOverride.manualText.trim().length > 0
+      ) {
+        parsed.overrides[data.competencyOverride.studentKey] = {
+          mode: data.competencyOverride.mode,
+          manualText: data.competencyOverride.manualText.trim(),
+        };
+      } else {
+        delete parsed.overrides[data.competencyOverride.studentKey];
+      }
+      const clean = sanitizeCompetencyConfig(parsed);
+      await prisma.setting.upsert({
+        where: { key },
+        update: { value: JSON.stringify(clean) },
+        create: {
+          key,
+          value: JSON.stringify(clean),
+          description: `Konfigurasi Tujuan Pembelajaran & Capaian Kompetensi untuk Subject ${data.competencyOverride.subjectId}`,
+        },
+      });
+    }
+
     revalidatePath('/portal/guru/nilai');
     revalidatePath('/portal/guru/eraport');
     revalidatePath('/portal/siswa');
@@ -273,25 +382,41 @@ export async function batchSaveGrades(
     midExam: number;
     finalExam: number;
     notes?: string;
-  }[]
+  }[],
+  competencyConfig?: SubjectCompetencyConfig
 ) {
   const cookieStore = await cookies();
   const updaterName = cookieStore.get('auth_name')?.value || 'Guru Pengampu';
 
   try {
-    for (const row of gradeRows) {
-      const finalScore = computeSmartReportScore(row.assignment, row.midExam, row.finalExam);
-      const finalGrade = computeGradePredicate(finalScore);
+    await Promise.all(
+      gradeRows.map((row) => {
+        const finalScore = computeSmartReportScore(row.assignment, row.midExam, row.finalExam);
+        const finalGrade = computeGradePredicate(finalScore);
+        return prisma.studentGrade.update({
+          where: { id: row.id },
+          data: {
+            assignment: Number(row.assignment),
+            midExam: Number(row.midExam),
+            finalExam: Number(row.finalExam),
+            finalGrade,
+            notes: row.notes || '',
+            updatedBy: updaterName,
+          },
+        });
+      })
+    );
 
-      await prisma.studentGrade.update({
-        where: { id: row.id },
-        data: {
-          assignment: Number(row.assignment),
-          midExam: Number(row.midExam),
-          finalExam: Number(row.finalExam),
-          finalGrade,
-          notes: row.notes || '',
-          updatedBy: updaterName,
+    if (competencyConfig) {
+      const clean = sanitizeCompetencyConfig(competencyConfig);
+      const key = getCompetencySettingKey(subjectId);
+      await prisma.setting.upsert({
+        where: { key },
+        update: { value: JSON.stringify(clean) },
+        create: {
+          key,
+          value: JSON.stringify(clean),
+          description: `Konfigurasi Tujuan Pembelajaran & Capaian Kompetensi untuk Subject ${subjectId}`,
         },
       });
     }

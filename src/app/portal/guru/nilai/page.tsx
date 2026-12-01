@@ -9,7 +9,7 @@ export default async function GuruNilaiPage({
   searchParams: Promise<{ subjectId?: string }>;
 }) {
   const resolvedParams = await searchParams;
-  const { subjects, activeSubject, grades, teacherName } = await getTeacherGradingData(
+  const { subjects, activeSubject, grades, competencyConfig, teacherName } = await getTeacherGradingData(
     resolvedParams.subjectId
   );
 
@@ -19,6 +19,7 @@ export default async function GuruNilaiPage({
         subjects={subjects}
         activeSubject={activeSubject}
         initialGrades={grades}
+        initialCompetencyConfig={competencyConfig}
         teacherName={teacherName}
       />
     </main>

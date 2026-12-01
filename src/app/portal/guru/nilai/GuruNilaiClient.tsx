@@ -20,9 +20,29 @@ import {
   Search,
   Loader2,
   RefreshCw,
+  Wand2,
+  SlidersHorizontal,
+  Plus,
+  Trash2,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
 } from 'lucide-react';
-import { updateSingleGrade, batchSaveGrades, getSubjectGradesFast } from './actions';
+import {
+  updateSingleGrade,
+  batchSaveGrades,
+  getSubjectGradesFast,
+  saveSubjectCompetencyConfigAction,
+} from './actions';
 import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
+import {
+  EMPTY_COMPETENCY_CONFIG,
+  SubjectCompetencyConfig,
+  buildHybridCompetencyDescription,
+  getPrimaryStudentCompetencyKey,
+  resolveStudentCompetencyOverride,
+  suggestDefaultTpsForSubject,
+} from '@/lib/competency';
 
 interface SubjectItem {
   id: string;
@@ -41,6 +61,7 @@ interface SubjectItem {
 interface GradeRecord {
   id: string;
   subjectId: string;
+  studentId?: string | null;
   studentName: string;
   studentNis: string | null;
   studentClass: string;
@@ -57,6 +78,7 @@ interface GuruNilaiClientProps {
   subjects: SubjectItem[];
   activeSubject: SubjectItem | null;
   initialGrades: GradeRecord[];
+  initialCompetencyConfig?: SubjectCompetencyConfig;
   teacherName: string;
 }
 
@@ -64,9 +86,13 @@ export default function GuruNilaiClient({
   subjects,
   activeSubject,
   initialGrades,
+  initialCompetencyConfig = EMPTY_COMPETENCY_CONFIG,
   teacherName,
 }: GuruNilaiClientProps) {
   const [grades, setGrades] = useState<GradeRecord[]>(initialGrades);
+  const [compConfig, setCompConfig] = useState<SubjectCompetencyConfig>(initialCompetencyConfig);
+  const [showTpPanel, setShowTpPanel] = useState(false);
+  const [isSavingTp, setIsSavingTp] = useState(false);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>(activeSubject?.id || '');
   const [loadedSubjectId, setLoadedSubjectId] = useState<string>(activeSubject?.id || '');
   const [isLoadingSubject, setIsLoadingSubject] = useState(false);
@@ -79,6 +105,9 @@ export default function GuruNilaiClient({
   const gradesCacheRef = useRef<Record<string, GradeRecord[]>>(
     activeSubject?.id ? { [activeSubject.id]: initialGrades } : {}
   );
+  const compCacheRef = useRef<Record<string, SubjectCompetencyConfig>>(
+    activeSubject?.id ? { [activeSubject.id]: initialCompetencyConfig } : {}
+  );
   const dirtySubjectIdsRef = useRef<Set<string>>(new Set());
   const latestRequestRef = useRef<number>(0);
 
@@ -87,13 +116,15 @@ export default function GuruNilaiClient({
     const subId = activeSubject?.id || '';
     if (subId) {
       gradesCacheRef.current[subId] = initialGrades;
+      compCacheRef.current[subId] = initialCompetencyConfig;
     }
     setGrades(initialGrades);
+    setCompConfig(initialCompetencyConfig);
     setSelectedSubjectId(subId);
     setLoadedSubjectId(subId);
     setIsLoadingSubject(false);
     setIsRefreshingCached(false);
-  }, [initialGrades, activeSubject?.id]);
+  }, [initialGrades, initialCompetencyConfig, activeSubject?.id]);
 
   // Preload 1-2 mapel berikutnya di background agar pindah mapel terasa instan
   useEffect(() => {
@@ -106,6 +137,9 @@ export default function GuruNilaiClient({
         const res = await getSubjectGradesFast(cand.id);
         if (res?.success && res.grades && !gradesCacheRef.current[cand.id]) {
           gradesCacheRef.current[cand.id] = res.grades as GradeRecord[];
+          if (res.competencyConfig) {
+            compCacheRef.current[cand.id] = res.competencyConfig;
+          }
         }
       });
     }, 350);
@@ -132,15 +166,18 @@ export default function GuruNilaiClient({
     }
 
     const cached = gradesCacheRef.current[newSubjectId];
+    const cachedComp = compCacheRef.current[newSubjectId];
     if (cached) {
       // Instan 0ms dari cache sesi + segarkan di background tanpa delay
       setGrades(cached);
+      if (cachedComp) setCompConfig(cachedComp);
       setLoadedSubjectId(newSubjectId);
       setIsLoadingSubject(false);
       setIsRefreshingCached(true);
     } else {
       // Kosongkan segera agar angka mapel lama MUSTAHIL tampil di bawah judul mapel baru
       setGrades([]);
+      setCompConfig(EMPTY_COMPETENCY_CONFIG);
       setIsLoadingSubject(true);
       setIsRefreshingCached(false);
     }
@@ -158,9 +195,12 @@ export default function GuruNilaiClient({
 
       if (res.grades) {
         const freshGrades = res.grades as GradeRecord[];
+        const freshComp = res.competencyConfig || EMPTY_COMPETENCY_CONFIG;
         gradesCacheRef.current[newSubjectId] = freshGrades;
+        compCacheRef.current[newSubjectId] = freshComp;
         if (!cached || !dirtySubjectIdsRef.current.has(newSubjectId)) {
           setGrades(freshGrades);
+          setCompConfig(freshComp);
           setLoadedSubjectId(newSubjectId);
         }
       }
@@ -174,6 +214,95 @@ export default function GuruNilaiClient({
         setIsRefreshingCached(false);
       }
     }
+  };
+
+  const setStudentCompetencyOverride = (
+    g: GradeRecord,
+    mode: 'auto' | 'manual',
+    manualText: string
+  ) => {
+    const primaryKey = getPrimaryStudentCompetencyKey(g.studentId, g.studentName);
+    const nameKey = `name:${g.studentName.trim().toLowerCase()}`;
+    if (selectedSubjectId) dirtySubjectIdsRef.current.add(selectedSubjectId);
+
+    setCompConfig((prev) => {
+      const nextOverrides = { ...prev.overrides };
+      if (primaryKey !== nameKey) delete nextOverrides[nameKey];
+      if (mode === 'auto' && !manualText.trim()) {
+        delete nextOverrides[primaryKey];
+      } else {
+        nextOverrides[primaryKey] = { mode, manualText };
+      }
+      return { ...prev, overrides: nextOverrides };
+    });
+  };
+
+  const handleGenerateSuggestedTps = () => {
+    if (!currentSubject) return;
+    const suggested = suggestDefaultTpsForSubject(currentSubject.name);
+    if (selectedSubjectId) dirtySubjectIdsRef.current.add(selectedSubjectId);
+    setCompConfig((prev) => ({ ...prev, tpList: suggested }));
+    showNotify('success', `Draf ${suggested.length} Tujuan Pembelajaran (TP) otomatis diisi! Klik "Simpan Pengaturan TP" untuk menerapkan ke E-Raport.`);
+  };
+
+  const handleSaveCompetencyPanel = async () => {
+    if (!currentSubject || isSubjectTransitioning) return;
+    setIsSavingTp(true);
+    try {
+      const res = await saveSubjectCompetencyConfigAction(currentSubject.id, compConfig);
+      if (res.error) {
+        showNotify('error', res.error);
+      } else if (res.competencyConfig) {
+        setCompConfig(res.competencyConfig);
+        compCacheRef.current[currentSubject.id] = res.competencyConfig;
+        dirtySubjectIdsRef.current.delete(currentSubject.id);
+        showNotify('success', 'Bank TP & pengaturan Capaian Kompetensi tersimpan dan tersinkron ke E-Raport!');
+      }
+    } catch {
+      showNotify('error', 'Gagal menyimpan pengaturan Capaian Kompetensi.');
+    } finally {
+      setIsSavingTp(false);
+    }
+  };
+
+  const handleResetAllCompetencyToAuto = async () => {
+    if (!currentSubject || isSubjectTransitioning) return;
+    const nextConfig: SubjectCompetencyConfig = { ...compConfig, overrides: {} };
+    setCompConfig(nextConfig);
+    setIsSavingTp(true);
+    try {
+      const res = await saveSubjectCompetencyConfigAction(currentSubject.id, nextConfig);
+      if (res.competencyConfig) {
+        compCacheRef.current[currentSubject.id] = res.competencyConfig;
+        dirtySubjectIdsRef.current.delete(currentSubject.id);
+        showNotify('success', 'Semua siswa dikembalikan ke mode Capaian Kompetensi Otomatis.');
+      }
+    } finally {
+      setIsSavingTp(false);
+    }
+  };
+
+  const handleCopyAllAutoToManual = () => {
+    if (!currentSubject || isSubjectTransitioning) return;
+    if (selectedSubjectId) dirtySubjectIdsRef.current.add(selectedSubjectId);
+    const nextOverrides: SubjectCompetencyConfig['overrides'] = {};
+    for (const g of grades) {
+      const isEval = g.assignment > 0 || g.midExam > 0 || g.finalExam > 0;
+      const score = isEval ? computeSmartReportScore(g.assignment, g.midExam, g.finalExam) : 0;
+      const autoText = buildHybridCompetencyDescription({
+        subjectName: currentSubject.name,
+        finalScore: score,
+        kkm,
+        isEvaluated: isEval,
+        tpList: compConfig.tpList,
+        override: null,
+        customNotes: g.notes,
+      }).text;
+      const primaryKey = getPrimaryStudentCompetencyKey(g.studentId, g.studentName);
+      nextOverrides[primaryKey] = { mode: 'manual', manualText: autoText };
+    }
+    setCompConfig((prev) => ({ ...prev, overrides: nextOverrides }));
+    showNotify('success', 'Draft deskripsi otomatis disalin ke mode Manual untuk semua siswa. Silakan ubah sesuai kebutuhan lalu klik Simpan Semua Nilai.');
   };
 
   const handleInputChange = (
@@ -208,11 +337,26 @@ export default function GuruNilaiClient({
   const handleSaveRow = async (g: GradeRecord) => {
     setRowSavingId(g.id);
     try {
+      const primaryKey = getPrimaryStudentCompetencyKey(g.studentId, g.studentName);
+      const nameKey = `name:${g.studentName.trim().toLowerCase()}`;
+      const existingOv = resolveStudentCompetencyOverride(compConfig, g.studentId, g.studentName);
+
       const res = await updateSingleGrade(g.id, {
         assignment: g.assignment,
         midExam: g.midExam,
         finalExam: g.finalExam,
         notes: g.notes || '',
+        ...(currentSubject
+          ? {
+              competencyOverride: {
+                subjectId: currentSubject.id,
+                studentKey: primaryKey,
+                altStudentKey: primaryKey !== nameKey ? nameKey : undefined,
+                mode: existingOv?.mode || 'auto',
+                manualText: existingOv?.manualText || '',
+              },
+            }
+          : {}),
       });
 
       if (res.error) {
@@ -220,9 +364,10 @@ export default function GuruNilaiClient({
       } else {
         if (selectedSubjectId) {
           gradesCacheRef.current[selectedSubjectId] = grades;
+          compCacheRef.current[selectedSubjectId] = compConfig;
           dirtySubjectIdsRef.current.delete(selectedSubjectId);
         }
-        showNotify('success', `Nilai ${g.studentName} berhasil disimpan!`);
+        showNotify('success', `Nilai & capaian ${g.studentName} berhasil disimpan!`);
       }
     } catch {
       showNotify('error', 'Gagal menyimpan nilai');
@@ -243,13 +388,14 @@ export default function GuruNilaiClient({
         notes: g.notes || '',
       }));
 
-      const res = await batchSaveGrades(currentSubject.id, payload);
+      const res = await batchSaveGrades(currentSubject.id, payload, compConfig);
       if (res.error) {
         showNotify('error', res.error);
       } else {
         gradesCacheRef.current[currentSubject.id] = grades;
+        compCacheRef.current[currentSubject.id] = compConfig;
         dirtySubjectIdsRef.current.delete(currentSubject.id);
-        showNotify('success', `Semua nilai (${res.count} siswa) berhasil disimpan dan disinkronkan!`);
+        showNotify('success', `Semua nilai & capaian kompetensi (${res.count} siswa) berhasil disimpan dan disinkronkan!`);
       }
     } catch {
       showNotify('error', 'Gagal menyimpan semua nilai');
@@ -457,6 +603,159 @@ export default function GuruNilaiClient({
         </div>
       )}
 
+      {/* Panel Bank Tujuan Pembelajaran (TP) & Capaian Kompetensi Hybrid */}
+      {currentSubject && (
+        <div className="bg-white dark:bg-gray-900 rounded-3xl border border-indigo-100 dark:border-indigo-900/40 shadow-sm overflow-hidden print:hidden">
+          <div className="px-6 py-4 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-indigo-50/80 via-white to-emerald-50/60 dark:from-indigo-950/30 dark:via-gray-900 dark:to-emerald-950/20">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                <SlidersHorizontal size={18} />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-bold text-gray-900 dark:text-white text-sm sm:text-base">
+                    Pengaturan Capaian Kompetensi (E-Raport Kurmer)
+                  </h3>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300">
+                    {compConfig.tpList.length > 0
+                      ? `${compConfig.tpList.length} TP Aktif`
+                      : 'Template Otomatis Standar'}
+                  </span>
+                  {Object.values(compConfig.overrides).filter((o) => o.mode === 'manual').length > 0 && (
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                      {Object.values(compConfig.overrides).filter((o) => o.mode === 'manual').length} Manual Guru
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  Isi Tujuan Pembelajaran (TP) agar deskripsi otomatis memakai materi mapel ini, atau ubah per siswa ke mode <strong>Manual</strong> langsung di tabel.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowTpPanel((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-gray-800 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-bold hover:bg-indigo-50 transition cursor-pointer"
+            >
+              <span>{showTpPanel ? 'Tutup Pengaturan TP' : 'Atur Bank TP & Batch'}</span>
+              {showTpPanel ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+            </button>
+          </div>
+
+          {showTpPanel && (
+            <div className="p-6 border-t border-indigo-100/80 dark:border-gray-800 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold text-gray-700 dark:text-gray-200">
+                  Daftar Tujuan Pembelajaran (TP) — [{currentSubject.code}] {currentSubject.name}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleGenerateSuggestedTps}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50 text-xs font-bold transition cursor-pointer"
+                  >
+                    <Wand2 size={13} />
+                    <span>Generate Contoh TP Mapel</span>
+                  </button>
+                  {compConfig.tpList.length < 6 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectedSubjectId) dirtySubjectIdsRef.current.add(selectedSubjectId);
+                        setCompConfig((prev) => ({ ...prev, tpList: [...prev.tpList, ''] }));
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 text-gray-700 dark:text-gray-200 text-xs font-bold transition cursor-pointer"
+                    >
+                      <Plus size={13} />
+                      <span>Tambah TP</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {compConfig.tpList.length === 0 ? (
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-gray-800/60 border border-dashed border-slate-200 dark:border-gray-700 text-xs text-slate-500 dark:text-slate-400">
+                  Belum ada TP khusus untuk mapel ini. Saat ini mode <strong>Otomatis</strong> menggunakan kalimat standar Kurikulum Merdeka. Klik <strong>Generate Contoh TP Mapel</strong> atau <strong>Tambah TP</strong> untuk membuat deskripsi otomatis berbasis materi asli!
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {compConfig.tpList.map((tp, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <span className="px-2.5 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-bold text-xs shrink-0">
+                        TP {idx + 1}
+                      </span>
+                      <input
+                        type="text"
+                        value={tp}
+                        placeholder="Contoh: Memahami nilai-nilai keimanan dan menerapkannya dalam perilaku sehari-hari"
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (selectedSubjectId) dirtySubjectIdsRef.current.add(selectedSubjectId);
+                          setCompConfig((prev) => {
+                            const nextList = [...prev.tpList];
+                            nextList[idx] = val;
+                            return { ...prev, tpList: nextList };
+                          });
+                        }}
+                        className="flex-1 px-3.5 py-2 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-xs text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (selectedSubjectId) dirtySubjectIdsRef.current.add(selectedSubjectId);
+                          setCompConfig((prev) => ({
+                            ...prev,
+                            tpList: prev.tpList.filter((_, i) => i !== idx),
+                          }));
+                        }}
+                        title="Hapus TP ini"
+                        className="p-2 rounded-xl text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="pt-2 border-t border-gray-100 dark:border-gray-800 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyAllAutoToManual}
+                    disabled={isSubjectTransitioning}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-gray-800 text-slate-700 dark:text-gray-200 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                  >
+                    <Sparkles size={13} />
+                    <span>Salin Draf Otomatis ke Manual (Semua Siswa)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetAllCompetencyToAuto}
+                    disabled={isSavingTp || isSubjectTransitioning}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-gray-800 text-slate-700 dark:text-gray-200 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                  >
+                    <RotateCcw size={13} />
+                    <span>Reset Semua ke Otomatis</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleSaveCompetencyPanel}
+                  disabled={isSavingTp || isSubjectTransitioning}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition cursor-pointer disabled:opacity-50"
+                >
+                  <Save size={14} />
+                  <span>{isSavingTp ? 'Menyimpan...' : 'Simpan Pengaturan TP'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Spreadsheet Matrix Table */}
       <div className="bg-white dark:bg-gray-900 rounded-3xl border border-gray-100 dark:border-gray-800 shadow-sm overflow-hidden">
         <div className="p-6 border-b border-gray-100 dark:border-gray-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -500,7 +799,7 @@ export default function GuruNilaiClient({
                 <th className="py-3.5 px-4 font-bold text-xs uppercase tracking-wider text-center w-28">Nilai Akhir</th>
                 <th className="py-3.5 px-4 font-bold text-xs uppercase tracking-wider text-center w-24">Mutu</th>
                 <th className="py-3.5 px-4 font-bold text-xs uppercase tracking-wider text-center w-28">Status</th>
-                <th className="py-3.5 px-4 font-bold text-xs uppercase tracking-wider min-w-[200px]">Catatan Guru</th>
+                <th className="py-3.5 px-4 font-bold text-xs uppercase tracking-wider min-w-[300px]">Capaian Kompetensi (Otomatis / Manual) &amp; Catatan</th>
                 <th className="py-3.5 px-4 font-bold text-xs uppercase tracking-wider text-right w-24 print:hidden">Simpan</th>
               </tr>
             </thead>
@@ -551,6 +850,17 @@ export default function GuruNilaiClient({
                 const displayPredicate = isEvaluated ? computeGradePredicate(finalScore) : '-';
                 const isPassed = isEvaluated && finalScore >= kkm;
                 const isRowSaving = rowSavingId === g.id;
+                const compOverride = resolveStudentCompetencyOverride(compConfig, g.studentId, g.studentName);
+                const isManualMode = compOverride?.mode === 'manual';
+                const compPreview = buildHybridCompetencyDescription({
+                  subjectName: currentSubject?.name || '',
+                  finalScore,
+                  kkm,
+                  isEvaluated,
+                  tpList: compConfig.tpList,
+                  override: compOverride,
+                  customNotes: g.notes,
+                });
 
                 return (
                   <tr key={g.id} className="hover:bg-gray-50/70 dark:hover:bg-gray-800/40 transition-colors">
@@ -657,14 +967,76 @@ export default function GuruNilaiClient({
                       )}
                     </td>
 
-                    {/* Input: Catatan Guru */}
-                    <td className="py-3 px-4">
+                    {/* Input: Capaian Kompetensi Hybrid (Otomatis / Manual) & Catatan */}
+                    <td className="py-3 px-4 space-y-2 align-top">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="inline-flex rounded-lg p-0.5 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700">
+                          <button
+                            type="button"
+                            onClick={() => setStudentCompetencyOverride(g, 'auto', compOverride?.manualText || '')}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition cursor-pointer ${
+                              !isManualMode
+                                ? 'bg-indigo-600 text-white shadow-xs'
+                                : 'text-gray-500 dark:text-gray-400 hover:text-gray-800'
+                            }`}
+                          >
+                            Otomatis
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const initialManual =
+                                compOverride?.manualText?.trim() ||
+                                buildHybridCompetencyDescription({
+                                  subjectName: currentSubject?.name || '',
+                                  finalScore,
+                                  kkm,
+                                  isEvaluated,
+                                  tpList: compConfig.tpList,
+                                  override: null,
+                                  customNotes: g.notes,
+                                }).text;
+                              setStudentCompetencyOverride(g, 'manual', initialManual);
+                            }}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition cursor-pointer ${
+                              isManualMode
+                                ? 'bg-amber-600 text-white shadow-xs'
+                                : 'text-gray-500 dark:text-gray-400 hover:text-gray-800'
+                            }`}
+                          >
+                            Manual Guru
+                          </button>
+                        </div>
+
+                        <span className="text-[10px] font-semibold text-gray-400">
+                          {compPreview.source === 'manual'
+                            ? 'Teks Custom Guru'
+                            : compPreview.source === 'tp-auto'
+                            ? 'Otomatis (TP Mapel)'
+                            : 'Otomatis Standar'}
+                        </span>
+                      </div>
+
+                      {isManualMode ? (
+                        <textarea
+                          rows={2}
+                          value={compOverride?.manualText || ''}
+                          onChange={(e) => setStudentCompetencyOverride(g, 'manual', e.target.value)}
+                          placeholder="Tulis deskripsi capaian kompetensi E-Raport untuk siswa ini..."
+                          className="w-full px-2.5 py-1.5 text-[11px] leading-snug bg-amber-50/50 dark:bg-amber-950/20 border border-amber-300 dark:border-amber-800/60 rounded-xl text-gray-800 dark:text-gray-100 focus:ring-2 focus:ring-amber-500"
+                        />
+                      ) : (
+                        <div className="p-2 rounded-xl bg-slate-50 dark:bg-gray-800/60 border border-slate-200/80 dark:border-gray-700/60 text-[11px] leading-snug text-slate-600 dark:text-slate-300">
+                          {compPreview.text}
+                        </div>
+                      )}
+
                       <input
                         type="text"
                         value={g.notes || ''}
-                        placeholder="Catatan kemajuan siswa..."
+                        placeholder="Catatan internal guru (opsional)..."
                         onChange={(e) => handleInputChange(g.id, 'notes', e.target.value)}
-                        className="w-full px-3 py-1.5 text-xs bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-gray-700 dark:text-gray-300 focus:ring-2 focus:ring-emerald-500"
+                        className="w-full px-2.5 py-1 text-[11px] bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-gray-600 dark:text-gray-300 focus:ring-1 focus:ring-emerald-500"
                       />
                     </td>
 
