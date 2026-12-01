@@ -1340,22 +1340,45 @@ export async function importExamAttemptScoresAction(params: {
       return { error: 'Tidak ada baris nilai valid untuk diimpor.' };
     }
 
-    const exam = await prisma.exam.findUnique({
-      where: { id: params.examId },
-      include: {
-        questions: { select: { id: true } },
-        attempts: true,
-      },
-    });
+    // Ambil metadata penting secara paralel agar latency minimal
+    const [exam, existingAttempts, activeRoster, activeSubjects] = await Promise.all([
+      prisma.exam.findUnique({
+        where: { id: params.examId },
+        select: {
+          id: true,
+          title: true,
+          subject: true,
+          classTarget: true,
+          authorName: true,
+          _count: { select: { questions: true } },
+        },
+      }),
+      prisma.examAttempt.findMany({
+        where: { examId: params.examId },
+        select: {
+          id: true,
+          studentName: true,
+          studentNis: true,
+          studentClass: true,
+          submittedAt: true,
+          proctorNotes: true,
+        },
+      }),
+      prisma.user.findMany({
+        where: { role: 'Siswa', status: 'Aktif' },
+        select: { id: true, name: true, username: true, nisn: true, studentClass: true },
+      }),
+      params.syncToStudentGrade
+        ? prisma.subject.findMany({
+            where: { status: 'ACTIVE' },
+            select: { id: true, code: true, name: true, classTarget: true, status: true },
+          })
+        : Promise.resolve([] as Array<{ id: string; code: string; name: string; classTarget: string; status: string }>),
+    ]);
 
     if (!exam) {
       return { error: 'Paket ujian tidak ditemukan.' };
     }
-
-    const activeRoster = await prisma.user.findMany({
-      where: { role: 'Siswa', status: 'Aktif' },
-      select: { id: true, name: true, username: true, nisn: true, studentClass: true },
-    });
 
     const rosterByNis = new Map<string, (typeof activeRoster)[number]>();
     const rosterByName = new Map<string, (typeof activeRoster)[number]>();
@@ -1368,18 +1391,60 @@ export async function importExamAttemptScoresAction(params: {
       if (nm) rosterByName.set(nm, s);
     }
 
-    const attemptByNis = new Map<string, (typeof exam.attempts)[number]>();
-    const attemptByName = new Map<string, (typeof exam.attempts)[number]>();
-    for (const att of exam.attempts) {
+    const attemptByNis = new Map<string, (typeof existingAttempts)[number]>();
+    const attemptByName = new Map<string, (typeof existingAttempts)[number]>();
+    for (const att of existingAttempts) {
       const nisKey = (att.studentNis || '').trim().toLowerCase();
       const nameKey = (att.studentName || '').trim().toLowerCase();
       if (nisKey && !attemptByNis.has(nisKey)) attemptByNis.set(nisKey, att);
       if (nameKey && !attemptByName.has(nameKey)) attemptByName.set(nameKey, att);
     }
 
-    let createdCount = 0;
-    let updatedCount = 0;
     const now = new Date();
+    const defaultTotalQ = exam._count.questions;
+
+    // Deduplikasi baris upload dalam memori (baris terakhir menang jika siswa sama muncul ganda)
+    const createByKey = new Map<
+      string,
+      {
+        examId: string;
+        studentName: string;
+        studentNis: string | null;
+        studentClass: string | null;
+        answers: string;
+        score: number;
+        totalQuestions: number;
+        totalCorrect: number;
+        status: string;
+        startedAt: Date;
+        submittedAt: Date;
+        proctorNotes: string;
+      }
+    >();
+    const updateById = new Map<
+      string,
+      {
+        id: string;
+        studentName: string;
+        studentNis: string | null;
+        studentClass: string | null;
+        score: number;
+        totalQuestions: number;
+        totalCorrect: number;
+        submittedAt: Date;
+        proctorNotes: string;
+      }
+    >();
+    const affectedForSync = new Map<
+      string,
+      {
+        studentId?: string;
+        studentName: string;
+        studentNis: string | null;
+        studentClass: string;
+        score: number;
+      }
+    >();
 
     for (const rawRow of params.rows) {
       const numericScore = Number(rawRow.score);
@@ -1409,7 +1474,7 @@ export async function importExamAttemptScoresAction(params: {
         Math.round(
           typeof rawRow.totalQuestions === 'number' && Number.isFinite(rawRow.totalQuestions)
             ? rawRow.totalQuestions
-            : exam.questions.length
+            : defaultTotalQ
         )
       );
       const totalCorrect = Math.max(
@@ -1429,50 +1494,229 @@ export async function importExamAttemptScoresAction(params: {
         attemptByName.get(finalName.toLowerCase());
 
       if (existingAttempt) {
-        await prisma.examAttempt.update({
-          where: { id: existingAttempt.id },
-          data: {
-            studentName: finalName,
-            studentNis: finalNis || existingAttempt.studentNis,
-            studentClass: finalClass || existingAttempt.studentClass,
-            score: normalizedScore,
-            totalQuestions,
-            totalCorrect,
-            status: 'SUBMITTED',
-            submittedAt: existingAttempt.submittedAt ?? now,
-            proctorNotes: existingAttempt.proctorNotes || 'Diimpor / diperbarui via Upload Nilai',
-          },
+        updateById.set(existingAttempt.id, {
+          id: existingAttempt.id,
+          studentName: finalName,
+          studentNis: finalNis || existingAttempt.studentNis,
+          studentClass: finalClass || existingAttempt.studentClass,
+          score: normalizedScore,
+          totalQuestions,
+          totalCorrect,
+          submittedAt: existingAttempt.submittedAt ?? now,
+          proctorNotes: existingAttempt.proctorNotes || 'Diimpor / diperbarui via Upload Nilai',
         });
-        updatedCount++;
       } else {
-        const created = await prisma.examAttempt.create({
-          data: {
-            examId: params.examId,
-            studentName: finalName,
-            studentNis: finalNis,
-            studentClass: finalClass,
-            answers: '{}',
-            score: normalizedScore,
-            totalQuestions,
-            totalCorrect,
-            status: 'SUBMITTED',
-            startedAt: now,
-            submittedAt: now,
-            proctorNotes: 'Diimpor via Upload Nilai',
-          },
+        const dedupKey = (finalNis || finalName).toLowerCase();
+        createByKey.set(dedupKey, {
+          examId: params.examId,
+          studentName: finalName,
+          studentNis: finalNis,
+          studentClass: finalClass,
+          answers: '{}',
+          score: normalizedScore,
+          totalQuestions,
+          totalCorrect,
+          status: 'SUBMITTED',
+          startedAt: now,
+          submittedAt: now,
+          proctorNotes: 'Diimpor via Upload Nilai',
         });
-        if (finalNis) attemptByNis.set(finalNis.toLowerCase(), created);
-        attemptByName.set(finalName.toLowerCase(), created);
-        createdCount++;
       }
+
+      affectedForSync.set(finalName.toLowerCase(), {
+        studentId: matchedStudent?.id,
+        studentName: finalName,
+        studentNis: finalNis,
+        studentClass: finalClass || exam.classTarget || 'Semua Kelas',
+        score: Math.round(normalizedScore),
+      });
     }
 
+    const toCreate = Array.from(createByKey.values());
+    const toUpdate = Array.from(updateById.values());
+
+    // Eksekusi bulk createMany & chunked parallel update untuk kecepatan maksimal
+    if (toCreate.length > 0) {
+      await prisma.examAttempt.createMany({ data: toCreate });
+    }
+
+    const CHUNK_SIZE = 10;
+    for (let i = 0; i < toUpdate.length; i += CHUNK_SIZE) {
+      const chunk = toUpdate.slice(i, i + CHUNK_SIZE);
+      await Promise.all(
+        chunk.map((item) =>
+          prisma.examAttempt.update({
+            where: { id: item.id },
+            data: {
+              studentName: item.studentName,
+              studentNis: item.studentNis,
+              studentClass: item.studentClass,
+              score: item.score,
+              totalQuestions: item.totalQuestions,
+              totalCorrect: item.totalCorrect,
+              status: 'SUBMITTED',
+              submittedAt: item.submittedAt,
+              proctorNotes: item.proctorNotes,
+            },
+          })
+        )
+      );
+    }
+
+    const createdCount = toCreate.length;
+    const updatedCount = toUpdate.length;
     let syncedCount = 0;
-    if (params.syncToStudentGrade && createdCount + updatedCount > 0) {
-      const syncRes = await syncCbtScoresToStudentGradesAction(params.examId);
-      if (syncRes && 'syncedCount' in syncRes && typeof syncRes.syncedCount === 'number') {
-        syncedCount = syncRes.syncedCount;
+
+    // Sinkronisasi massal class-aware ke StudentGrade tanpa N+1 query
+    if (params.syncToStudentGrade && affectedForSync.size > 0) {
+      const allActiveSubjects = [...activeSubjects];
+      let fallbackSubject = findBestSubjectMatch(allActiveSubjects, exam.subject, exam.classTarget);
+
+      if (!fallbackSubject) {
+        const newCode = generateSmartSubjectCode(
+          exam.subject,
+          exam.classTarget || 'Semua Kelas',
+          allActiveSubjects.map((s) => s.code)
+        );
+        fallbackSubject = await prisma.subject.create({
+          data: {
+            code: newCode,
+            name: exam.subject.trim(),
+            category: 'Muatan Kejuruan',
+            classTarget: exam.classTarget || 'Semua Kelas',
+            teacherName: exam.authorName || 'Guru Pengampu',
+            kkm: 75,
+          },
+          select: { id: true, code: true, name: true, classTarget: true, status: true },
+        });
+        allActiveSubjects.push(fallbackSubject);
       }
+
+      const isUTS = isUtsExamTitle(exam.title);
+      const isUAS = isUasExamTitle(exam.title);
+
+      const resolvedSyncItems = Array.from(affectedForSync.values())
+        .map((item) => {
+          const targetSubject =
+            findBestSubjectMatch(allActiveSubjects, exam.subject, item.studentClass) || fallbackSubject;
+          return targetSubject ? { ...item, subjectId: targetSubject.id } : null;
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      const targetSubjectIds = Array.from(new Set(resolvedSyncItems.map((x) => x.subjectId)));
+      const existingGrades =
+        targetSubjectIds.length > 0
+          ? await prisma.studentGrade.findMany({
+              where: { subjectId: { in: targetSubjectIds } },
+            })
+          : [];
+
+      const existingGradeMap = new Map<string, (typeof existingGrades)[number]>();
+      for (const g of existingGrades) {
+        existingGradeMap.set(`${g.subjectId}::${g.studentName.trim().toLowerCase()}`, g);
+      }
+
+      const gradesToCreate: Array<{
+        subjectId: string;
+        studentId?: string;
+        studentName: string;
+        studentNis: string | null;
+        studentClass: string;
+        assignment: number;
+        midExam: number;
+        finalExam: number;
+        finalGrade: string;
+        notes: string;
+        updatedBy: string;
+      }> = [];
+      const gradesToUpdate: Array<{
+        id: string;
+        assignment: number;
+        midExam: number;
+        finalExam: number;
+        finalGrade: string;
+        notes: string;
+        studentClass: string;
+        studentNis: string | null;
+      }> = [];
+
+      for (const item of resolvedSyncItems) {
+        const key = `${item.subjectId}::${item.studentName.trim().toLowerCase()}`;
+        const existingGrade = existingGradeMap.get(key);
+
+        let assignment = existingGrade && existingGrade.assignment > 0 ? existingGrade.assignment : 0;
+        let midExam = existingGrade && existingGrade.midExam > 0 ? existingGrade.midExam : 0;
+        let finalExam = existingGrade && existingGrade.finalExam > 0 ? existingGrade.finalExam : 0;
+
+        if (isUTS) {
+          midExam = item.score;
+        } else if (isUAS) {
+          finalExam = item.score;
+        } else {
+          assignment = item.score;
+        }
+
+        const finalNumeric = computeSmartReportScore(assignment, midExam, finalExam);
+        const finalGradeLetter = computeGradePredicate(finalNumeric);
+        const notes = `Sinkronisasi Otomatis CBT: ${exam.title} (Skor: ${item.score})`;
+
+        if (existingGrade) {
+          gradesToUpdate.push({
+            id: existingGrade.id,
+            assignment,
+            midExam,
+            finalExam,
+            finalGrade: finalGradeLetter,
+            notes,
+            studentClass: item.studentClass,
+            studentNis: item.studentNis || existingGrade.studentNis,
+          });
+        } else {
+          gradesToCreate.push({
+            subjectId: item.subjectId,
+            studentId: item.studentId,
+            studentName: item.studentName,
+            studentNis: item.studentNis,
+            studentClass: item.studentClass,
+            assignment,
+            midExam,
+            finalExam,
+            finalGrade: finalGradeLetter,
+            notes,
+            updatedBy: `CBT Sync (${exam.authorName || 'Sistem'})`,
+          });
+        }
+      }
+
+      if (gradesToCreate.length > 0) {
+        await prisma.studentGrade.createMany({
+          data: gradesToCreate,
+          skipDuplicates: true,
+        });
+      }
+
+      for (let i = 0; i < gradesToUpdate.length; i += CHUNK_SIZE) {
+        const chunk = gradesToUpdate.slice(i, i + CHUNK_SIZE);
+        await Promise.all(
+          chunk.map((g) =>
+            prisma.studentGrade.update({
+              where: { id: g.id },
+              data: {
+                assignment: g.assignment,
+                midExam: g.midExam,
+                finalExam: g.finalExam,
+                finalGrade: g.finalGrade,
+                notes: g.notes,
+                studentClass: g.studentClass,
+                studentNis: g.studentNis,
+                updatedBy: `CBT Sync (${exam.authorName || 'Sistem'})`,
+              },
+            })
+          )
+        );
+      }
+
+      syncedCount = resolvedSyncItems.length;
     }
 
     const updatedAttempts = await prisma.examAttempt.findMany({
@@ -1480,8 +1724,9 @@ export async function importExamAttemptScoresAction(params: {
       orderBy: [{ score: 'desc' }, { submittedAt: 'desc' }],
     });
 
+    // Hindari revalidatePath(`/admin/cbt/${params.examId}`) agar action tidak menunggu
+    // re-render RSC penuh karena client sudah menerima attempts terbaru secara langsung.
     revalidatePath('/admin/cbt');
-    revalidatePath(`/admin/cbt/${params.examId}`);
     revalidatePath('/portal/guru/nilai');
     revalidatePath('/portal/guru/eraport');
 
@@ -1492,8 +1737,8 @@ export async function importExamAttemptScoresAction(params: {
       syncedCount,
       attempts: updatedAttempts,
     };
-  } catch (error: any) {
-    return { error: error.message || 'Gagal mengimpor data nilai ujian.' };
+  } catch (error: unknown) {
+    return { error: error instanceof Error ? error.message : 'Gagal mengimpor data nilai ujian.' };
   }
 }
 

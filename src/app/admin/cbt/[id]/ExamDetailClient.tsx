@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback, startTransition } from 'react';
 import Link from 'next/link';
 import { 
   ArrowLeft, 
@@ -1127,13 +1127,8 @@ export default function ExamDetailClient({
       });
 
       if (res.success) {
-        if (Array.isArray(res.attempts)) {
-          setAttempts(res.attempts);
-        }
         const skippedInvalidCount = parsedScoreRows.length - validScoreRows.length;
-        setSelectedAttemptIds([]);
-        setIsImportScoreModalOpen(false);
-        setImportScoreRawText('');
+        const processedCount = validScoreRows.length;
 
         const stats: CenterNotificationStat[] = [];
         if ((res.createdCount ?? 0) > 0) {
@@ -1149,6 +1144,9 @@ export default function ExamDetailClient({
           stats.push({ label: `${skippedInvalidCount} Baris Dilewati`, tone: 'slate' });
         }
 
+        // Tutup modal seketika & tampilkan notifikasi tengah sebelum tabel besar me-render ulang
+        setIsImportScoreModalOpen(false);
+        setImportScoreLoading(false);
         showCenterNotification({
           variant: 'success',
           title: 'Upload Nilai Selesai',
@@ -1156,8 +1154,16 @@ export default function ExamDetailClient({
           stats:
             stats.length > 0
               ? stats
-              : [{ label: `${validScoreRows.length} Baris Diproses`, tone: 'emerald' }],
+              : [{ label: `${processedCount} Baris Diproses`, tone: 'emerald' }],
           autoCloseMs: 4800,
+        });
+
+        startTransition(() => {
+          if (Array.isArray(res.attempts)) {
+            setAttempts(res.attempts);
+          }
+          setSelectedAttemptIds([]);
+          setImportScoreRawText('');
         });
       } else {
         const errMsg = res.error || 'Gagal mengimpor nilai ujian.';
