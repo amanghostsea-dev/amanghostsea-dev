@@ -1240,6 +1240,263 @@ export async function deleteAttempt(attemptId: string, examId: string) {
   }
 }
 
+export async function deleteBulkAttempts(attemptIds: string[], examId: string) {
+  try {
+    const authCheck = await verifyExamAuthorOrAdmin(examId);
+    if (!authCheck.allowed) {
+      return { error: authCheck.error };
+    }
+
+    const cleanIds = Array.from(new Set(attemptIds.map((id) => id.trim()).filter(Boolean)));
+    if (cleanIds.length === 0) {
+      return { error: 'Pilih minimal satu data nilai siswa untuk dihapus.' };
+    }
+
+    const existingAttempts = await prisma.examAttempt.findMany({
+      where: {
+        id: { in: cleanIds },
+        examId,
+      },
+      select: {
+        id: true,
+        studentName: true,
+        studentNis: true,
+      },
+    });
+
+    if (existingAttempts.length === 0) {
+      return { error: 'Data nilai yang dipilih tidak ditemukan pada paket ujian ini.' };
+    }
+
+    const deletedRes = await prisma.examAttempt.deleteMany({
+      where: {
+        id: { in: existingAttempts.map((a) => a.id) },
+        examId,
+      },
+    });
+
+    // Lepaskan kunci sesi perangkat secara best-effort untuk siswa yang nilainya dihapus
+    const nisList = Array.from(
+      new Set(existingAttempts.map((a) => (a.studentNis || '').trim()).filter(Boolean))
+    );
+    const nameList = Array.from(
+      new Set(existingAttempts.map((a) => (a.studentName || '').trim()).filter(Boolean))
+    );
+
+    if (nisList.length > 0 || nameList.length > 0) {
+      try {
+        const matchedUsers = await prisma.user.findMany({
+          where: {
+            role: 'Siswa',
+            OR: [
+              ...(nisList.length > 0 ? [{ username: { in: nisList } }, { nisn: { in: nisList } }] : []),
+              ...(nameList.length > 0 ? [{ name: { in: nameList } }] : []),
+            ],
+          },
+          select: { id: true },
+        });
+        await Promise.all(matchedUsers.map((u) => clearDeviceSession(u.id).catch(() => undefined)));
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    revalidatePath('/admin/cbt');
+    revalidatePath(`/admin/cbt/${examId}`);
+    revalidatePath('/portal/siswa/cbt');
+    revalidatePath(`/portal/siswa/cbt/${examId}`);
+    revalidatePath('/ujian');
+
+    return {
+      success: true,
+      deletedCount: deletedRes.count,
+    };
+  } catch (error: any) {
+    return { error: error.message || 'Gagal menghapus data nilai secara kolektif.' };
+  }
+}
+
+export interface ImportExamScoreRowInput {
+  studentName: string;
+  studentNis?: string;
+  studentClass?: string;
+  score: number;
+  totalCorrect?: number;
+  totalQuestions?: number;
+}
+
+export async function importExamAttemptScoresAction(params: {
+  examId: string;
+  rows: ImportExamScoreRowInput[];
+  syncToStudentGrade?: boolean;
+}) {
+  try {
+    const authCheck = await verifyExamAuthorOrAdmin(params.examId);
+    if (!authCheck.allowed) {
+      return { error: authCheck.error };
+    }
+
+    if (!Array.isArray(params.rows) || params.rows.length === 0) {
+      return { error: 'Tidak ada baris nilai valid untuk diimpor.' };
+    }
+
+    const exam = await prisma.exam.findUnique({
+      where: { id: params.examId },
+      include: {
+        questions: { select: { id: true } },
+        attempts: true,
+      },
+    });
+
+    if (!exam) {
+      return { error: 'Paket ujian tidak ditemukan.' };
+    }
+
+    const activeRoster = await prisma.user.findMany({
+      where: { role: 'Siswa', status: 'Aktif' },
+      select: { id: true, name: true, username: true, nisn: true, studentClass: true },
+    });
+
+    const rosterByNis = new Map<string, (typeof activeRoster)[number]>();
+    const rosterByName = new Map<string, (typeof activeRoster)[number]>();
+    for (const s of activeRoster) {
+      const u = (s.username || '').trim().toLowerCase();
+      const n = (s.nisn || '').trim().toLowerCase();
+      const nm = (s.name || '').trim().toLowerCase();
+      if (u) rosterByNis.set(u, s);
+      if (n) rosterByNis.set(n, s);
+      if (nm) rosterByName.set(nm, s);
+    }
+
+    const attemptByNis = new Map<string, (typeof exam.attempts)[number]>();
+    const attemptByName = new Map<string, (typeof exam.attempts)[number]>();
+    for (const att of exam.attempts) {
+      const nisKey = (att.studentNis || '').trim().toLowerCase();
+      const nameKey = (att.studentName || '').trim().toLowerCase();
+      if (nisKey && !attemptByNis.has(nisKey)) attemptByNis.set(nisKey, att);
+      if (nameKey && !attemptByName.has(nameKey)) attemptByName.set(nameKey, att);
+    }
+
+    let createdCount = 0;
+    let updatedCount = 0;
+    const now = new Date();
+
+    for (const rawRow of params.rows) {
+      const numericScore = Number(rawRow.score);
+      if (!Number.isFinite(numericScore) || numericScore < 0 || numericScore > 100) {
+        continue;
+      }
+      const normalizedScore = Math.round(numericScore * 100) / 100;
+
+      const nisInput = (rawRow.studentNis || '').trim();
+      const nameInput = (rawRow.studentName || '').trim();
+      if (!nameInput && !nisInput) continue;
+
+      const matchedStudent =
+        (nisInput ? rosterByNis.get(nisInput.toLowerCase()) : undefined) ||
+        (nameInput ? rosterByName.get(nameInput.toLowerCase()) : undefined);
+
+      const finalName = matchedStudent?.name || nameInput;
+      const finalNis = matchedStudent?.username || nisInput || matchedStudent?.nisn || null;
+      const finalClass =
+        (rawRow.studentClass || '').trim() ||
+        matchedStudent?.studentClass ||
+        exam.classTarget ||
+        null;
+
+      const totalQuestions = Math.max(
+        0,
+        Math.round(
+          typeof rawRow.totalQuestions === 'number' && Number.isFinite(rawRow.totalQuestions)
+            ? rawRow.totalQuestions
+            : exam.questions.length
+        )
+      );
+      const totalCorrect = Math.max(
+        0,
+        Math.round(
+          typeof rawRow.totalCorrect === 'number' && Number.isFinite(rawRow.totalCorrect)
+            ? rawRow.totalCorrect
+            : totalQuestions > 0
+            ? (normalizedScore / 100) * totalQuestions
+            : 0
+        )
+      );
+
+      const existingAttempt =
+        (finalNis ? attemptByNis.get(finalNis.toLowerCase()) : undefined) ||
+        (nisInput ? attemptByNis.get(nisInput.toLowerCase()) : undefined) ||
+        attemptByName.get(finalName.toLowerCase());
+
+      if (existingAttempt) {
+        await prisma.examAttempt.update({
+          where: { id: existingAttempt.id },
+          data: {
+            studentName: finalName,
+            studentNis: finalNis || existingAttempt.studentNis,
+            studentClass: finalClass || existingAttempt.studentClass,
+            score: normalizedScore,
+            totalQuestions,
+            totalCorrect,
+            status: 'SUBMITTED',
+            submittedAt: existingAttempt.submittedAt ?? now,
+            proctorNotes: existingAttempt.proctorNotes || 'Diimpor / diperbarui via Upload Nilai',
+          },
+        });
+        updatedCount++;
+      } else {
+        const created = await prisma.examAttempt.create({
+          data: {
+            examId: params.examId,
+            studentName: finalName,
+            studentNis: finalNis,
+            studentClass: finalClass,
+            answers: '{}',
+            score: normalizedScore,
+            totalQuestions,
+            totalCorrect,
+            status: 'SUBMITTED',
+            startedAt: now,
+            submittedAt: now,
+            proctorNotes: 'Diimpor via Upload Nilai',
+          },
+        });
+        if (finalNis) attemptByNis.set(finalNis.toLowerCase(), created);
+        attemptByName.set(finalName.toLowerCase(), created);
+        createdCount++;
+      }
+    }
+
+    let syncedCount = 0;
+    if (params.syncToStudentGrade && createdCount + updatedCount > 0) {
+      const syncRes = await syncCbtScoresToStudentGradesAction(params.examId);
+      if (syncRes && 'syncedCount' in syncRes && typeof syncRes.syncedCount === 'number') {
+        syncedCount = syncRes.syncedCount;
+      }
+    }
+
+    const updatedAttempts = await prisma.examAttempt.findMany({
+      where: { examId: params.examId },
+      orderBy: [{ score: 'desc' }, { submittedAt: 'desc' }],
+    });
+
+    revalidatePath('/admin/cbt');
+    revalidatePath(`/admin/cbt/${params.examId}`);
+    revalidatePath('/portal/guru/nilai');
+    revalidatePath('/portal/guru/eraport');
+
+    return {
+      success: true,
+      createdCount,
+      updatedCount,
+      syncedCount,
+      attempts: updatedAttempts,
+    };
+  } catch (error: any) {
+    return { error: error.message || 'Gagal mengimpor data nilai ujian.' };
+  }
+}
+
 export async function resetStudentAttemptAction(attemptId: string) {
   try {
     const attempt = await prisma.examAttempt.findUnique({

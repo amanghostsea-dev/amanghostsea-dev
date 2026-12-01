@@ -55,7 +55,8 @@ import {
   ArrowUpDown,
   AlignLeft,
   ChevronUp,
-  ChevronDown
+  ChevronDown,
+  CheckSquare
 } from 'lucide-react';
 import ConfirmModal from '@/components/ConfirmModal';
 import { 
@@ -64,6 +65,8 @@ import {
   deleteBulkQuestions,
   deleteAllQuestions,
   deleteAttempt, 
+  deleteBulkAttempts,
+  importExamAttemptScoresAction,
   toggleExamSession, 
   createBatchQuestions, 
   updateQuestion, 
@@ -111,6 +114,12 @@ import {
   parseBulkQuestions,
   ParsedQuestion,
 } from '@/lib/cbt-bank-soal';
+import {
+  generateScoreUploadTemplateCsv,
+  parseExamScoreImportText,
+  ParsedScoreImportRow,
+  RosterStudentItem,
+} from '@/lib/cbt-score-import';
 import CbtDownloadBankSoalModal from '@/components/cbt/CbtDownloadBankSoalModal';
 
 interface QuestionItem {
@@ -193,6 +202,7 @@ interface ExamDetailProps {
   };
   isProctorMode?: boolean;
   subjectKkm?: number;
+  rosterStudents?: RosterStudentItem[];
 }
 
 export default function ExamDetailClient({ 
@@ -201,6 +211,7 @@ export default function ExamDetailClient({
   currentUser,
   isProctorMode: propIsProctorMode,
   subjectKkm = 75,
+  rosterStudents = [],
 }: ExamDetailProps) {
   const isSuperAdmin = currentUser?.role === 'Super Admin' || currentUser?.role === 'Admin Utama';
   const cleanCurrentName = (currentUser?.name || '').trim().toLowerCase();
@@ -918,12 +929,154 @@ export default function ExamDetailClient({
     const res = await deleteAttempt(deleteAttemptId, exam.id);
     if (res.success) {
       setAttempts(attempts.filter((a) => a.id !== deleteAttemptId));
+      setSelectedAttemptIds((prev) => prev.filter((id) => id !== deleteAttemptId));
       setIsDeleteAttemptModal(false);
       setDeleteAttemptId(null);
     } else {
       alert(res.error || 'Gagal menghapus riwayat pengerjaan siswa.');
     }
     setLoading(false);
+  };
+
+  // Bulk Delete Nilai Siswa (Hapus Kolektif ExamAttempt)
+  const [selectedAttemptIds, setSelectedAttemptIds] = useState<string[]>([]);
+  const [isBulkDeleteAttemptsModalOpen, setIsBulkDeleteAttemptsModalOpen] = useState(false);
+  const [bulkDeletingAttempts, setBulkDeletingAttempts] = useState(false);
+  const [resultFeedbackToast, setResultFeedbackToast] = useState<string | null>(null);
+
+  const allFilteredAttemptsSelected =
+    filteredAttempts.length > 0 &&
+    filteredAttempts.every((att: AttemptItem) => selectedAttemptIds.includes(att.id));
+
+  const handleToggleSelectAttempt = (id: string) => {
+    setSelectedAttemptIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleSelectAllFilteredAttempts = () => {
+    const filteredIds = filteredAttempts.map((att: AttemptItem) => att.id);
+    if (filteredIds.length === 0) return;
+    if (allFilteredAttemptsSelected) {
+      const filteredSet = new Set(filteredIds);
+      setSelectedAttemptIds((prev) => prev.filter((id) => !filteredSet.has(id)));
+    } else {
+      setSelectedAttemptIds((prev) => Array.from(new Set([...prev, ...filteredIds])));
+    }
+  };
+
+  const confirmDeleteBulkAttempts = async () => {
+    if (selectedAttemptIds.length === 0) return;
+    setBulkDeletingAttempts(true);
+    try {
+      const res = await deleteBulkAttempts(selectedAttemptIds, exam.id);
+      if (res.success) {
+        const deletedSet = new Set(selectedAttemptIds);
+        setAttempts((prev) => prev.filter((a) => !deletedSet.has(a.id)));
+        setSelectedAttemptIds([]);
+        setIsBulkDeleteAttemptsModalOpen(false);
+        setResultFeedbackToast(
+          `Berhasil menghapus ${res.deletedCount ?? deletedSet.size} data nilai siswa secara kolektif.`
+        );
+        setTimeout(() => setResultFeedbackToast(null), 5000);
+      } else {
+        alert(res.error || 'Gagal menghapus data nilai siswa secara kolektif.');
+      }
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Gagal menghapus data nilai siswa secara kolektif.');
+    } finally {
+      setBulkDeletingAttempts(false);
+    }
+  };
+
+  // Upload / Import Nilai Sesuai Format Rekap Nilai CBT
+  const [isImportScoreModalOpen, setIsImportScoreModalOpen] = useState(false);
+  const [importScoreRawText, setImportScoreRawText] = useState('');
+  const [importScoreSyncGrade, setImportScoreSyncGrade] = useState(true);
+  const [importScoreLoading, setImportScoreLoading] = useState(false);
+  const [importScoreError, setImportScoreError] = useState<string | null>(null);
+  const importScoreFileInputRef = useRef<HTMLInputElement>(null);
+
+  const parsedScoreRows: ParsedScoreImportRow[] = useMemo(
+    () => parseExamScoreImportText(importScoreRawText, rosterStudents, attempts, questions.length),
+    [importScoreRawText, rosterStudents, attempts, questions.length]
+  );
+
+  const validScoreRows = useMemo(
+    () => parsedScoreRows.filter((row) => row.status !== 'invalid'),
+    [parsedScoreRows]
+  );
+
+  const handleDownloadScoreTemplate = () => {
+    const csvContent = generateScoreUploadTemplateCsv({
+      examTitle: exam.title,
+      examSubject: exam.subject,
+      classTarget: exam.classTarget || 'Semua Kelas',
+      totalQuestions: questions.length,
+      rosterStudents,
+    });
+    const safeSlug = exam.title.replace(/[^a-z0-9]/gi, '_').slice(0, 40) || 'CBT';
+    triggerBrowserDownload(csvContent, `Template_Nilai_${safeSlug}.csv`, 'text/csv;charset=utf-8');
+  };
+
+  const handleImportScoreFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setImportScoreError(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setImportScoreRawText(text);
+    } catch {
+      setImportScoreError('Gagal membaca file yang dipilih. Pastikan file berformat .csv atau .txt/.tsv.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleExecuteScoreImport = async () => {
+    setImportScoreError(null);
+    if (validScoreRows.length === 0) {
+      setImportScoreError('Belum ada baris nilai valid untuk diimpor.');
+      return;
+    }
+
+    setImportScoreLoading(true);
+    try {
+      const res = await importExamAttemptScoresAction({
+        examId: exam.id,
+        rows: validScoreRows.map((row) => ({
+          studentName: row.studentName,
+          studentNis: row.studentNis,
+          studentClass: row.studentClass,
+          score: row.score,
+          totalCorrect: row.totalCorrect,
+          totalQuestions: row.totalQuestions,
+        })),
+        syncToStudentGrade: importScoreSyncGrade,
+      });
+
+      if (res.success) {
+        if (Array.isArray(res.attempts)) {
+          setAttempts(res.attempts);
+        }
+        setSelectedAttemptIds([]);
+        setIsImportScoreModalOpen(false);
+        setImportScoreRawText('');
+        const syncNote = importScoreSyncGrade && res.syncedCount
+          ? ` & disinkronkan ke ${res.syncedCount} nilai E-Raport`
+          : '';
+        setResultFeedbackToast(
+          `Import selesai: ${res.createdCount ?? 0} nilai baru ditambahkan, ${res.updatedCount ?? 0} nilai diperbarui${syncNote}.`
+        );
+        setTimeout(() => setResultFeedbackToast(null), 6000);
+      } else {
+        setImportScoreError(res.error || 'Gagal mengimpor nilai ujian.');
+      }
+    } catch (err: unknown) {
+      setImportScoreError(err instanceof Error ? err.message : 'Terjadi kesalahan saat mengimpor nilai.');
+    } finally {
+      setImportScoreLoading(false);
+    }
   };
 
   const totalPoints = questions.reduce((sum, q) => sum + q.points, 0);
@@ -2148,6 +2301,20 @@ Poin: 10
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {!isProctorOnly && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportScoreError(null);
+                    setIsImportScoreModalOpen(true);
+                  }}
+                  className="group relative overflow-hidden px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white rounded-xl text-xs font-bold transition-all duration-200 shadow-md shadow-indigo-600/20 hover:shadow-lg hover:shadow-indigo-600/30 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] flex items-center gap-2 cursor-pointer"
+                >
+                  <Upload size={15} className="group-hover:-translate-y-0.5 transition-transform duration-200" />
+                  <span>Upload / Import Nilai</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setIsDownloadModalOpen(true)}
@@ -2173,6 +2340,22 @@ Poin: 10
               </button>
             </div>
           </div>
+
+          {resultFeedbackToast && (
+            <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <CheckCircle size={16} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span>{resultFeedbackToast}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResultFeedbackToast(null)}
+                className="p-1 rounded-lg hover:bg-emerald-200/50 dark:hover:bg-emerald-900/50"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
 
           {/* 🔍 FILTER BAR PER JURUSAN & ROMBEL */}
           <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-3">
@@ -2291,6 +2474,41 @@ Poin: 10
             </div>
           )}
 
+          {!isProctorOnly && filteredAttempts.length > 0 && selectedAttemptIds.length > 0 && (
+            <div className="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/70 flex flex-wrap items-center justify-between gap-3 animate-in fade-in duration-150">
+              <div className="flex items-center gap-2.5 text-xs font-bold text-rose-800 dark:text-rose-200">
+                <CheckSquare size={16} className="text-rose-600 dark:text-rose-400 shrink-0" />
+                <span>{selectedAttemptIds.length} Data Nilai Dipilih</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSelectAllFilteredAttempts}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer transition-colors"
+                >
+                  {allFilteredAttemptsSelected
+                    ? `Batal Pilih Halaman Ini (${filteredAttempts.length})`
+                    : `Pilih Semua Terfilter (${filteredAttempts.length})`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedAttemptIds([])}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer transition-colors"
+                >
+                  Reset Pilihan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsBulkDeleteAttemptsModalOpen(true)}
+                  className="px-3.5 py-1.5 rounded-xl text-xs font-black bg-rose-600 hover:bg-rose-500 text-white shadow-sm shadow-rose-600/25 inline-flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
+                >
+                  <Trash2 size={14} />
+                  <span>Hapus Kolektif ({selectedAttemptIds.length})</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {filteredAttempts.length === 0 ? (
             <div className="p-12 text-center bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800">
               <Users className="mx-auto text-slate-300 dark:text-slate-600 mb-3" size={48} />
@@ -2306,6 +2524,22 @@ Poin: 10
                 <table className="w-full text-left text-sm">
                   <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800">
                     <tr>
+                      {!isProctorOnly && (
+                        <th className="py-3.5 pl-5 pr-2 w-10">
+                          <button
+                            type="button"
+                            onClick={handleSelectAllFilteredAttempts}
+                            className="p-1 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+                            title={allFilteredAttemptsSelected ? 'Batal pilih semua terfilter' : 'Pilih semua nilai terfilter'}
+                          >
+                            {allFilteredAttemptsSelected ? (
+                              <CheckSquare size={17} className="text-indigo-600 dark:text-indigo-400" />
+                            ) : (
+                              <Square size={17} />
+                            )}
+                          </button>
+                        </th>
+                      )}
                       <th className="py-3.5 px-6">Nama Siswa</th>
                       <th className="py-3.5 px-4">Jurusan</th>
                       <th className="py-3.5 px-6">NIS & Rombel</th>
@@ -2319,8 +2553,25 @@ Poin: 10
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {filteredAttempts.map((att: AttemptItem) => {
                       const jur = extractJurusanCode(att.studentClass) || '-';
+                      const isRowSelected = selectedAttemptIds.includes(att.id);
                       return (
-                      <tr key={att.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <tr key={att.id} className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 ${isRowSelected ? 'bg-indigo-50/50 dark:bg-indigo-950/20' : ''}`}>
+                        {!isProctorOnly && (
+                          <td className="py-4 pl-5 pr-2 w-10">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleSelectAttempt(att.id)}
+                              className="p-1 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 cursor-pointer"
+                              aria-label={`Pilih nilai ${att.studentName}`}
+                            >
+                              {isRowSelected ? (
+                                <CheckSquare size={17} className="text-indigo-600 dark:text-indigo-400" />
+                              ) : (
+                                <Square size={17} />
+                              )}
+                            </button>
+                          </td>
+                        )}
                         <td className="py-4 px-6 font-bold text-slate-900 dark:text-white">
                           {att.studentName}
                         </td>
@@ -3943,6 +4194,245 @@ Poin: 15`}
         variant="danger"
         isLoading={loading}
       />
+
+      {/* Modal Hapus Kolektif Nilai Siswa */}
+      <ConfirmModal
+        isOpen={isBulkDeleteAttemptsModalOpen}
+        onClose={() => {
+          if (!bulkDeletingAttempts) setIsBulkDeleteAttemptsModalOpen(false);
+        }}
+        onConfirm={confirmDeleteBulkAttempts}
+        title="Hapus Kolektif Nilai Siswa"
+        message={`PERINGATAN: Anda akan menghapus ${selectedAttemptIds.length} data nilai siswa terpilih dari paket ujian ini. Riwayat pengerjaan & skor mereka akan dihapus permanen dan kunci perangkat CBT siswa terkait akan dilepaskan. Lanjutkan?`}
+        confirmText={`Ya, Hapus ${selectedAttemptIds.length} Nilai`}
+        variant="danger"
+        isLoading={bulkDeletingAttempts}
+      />
+
+      {/* Modal Upload / Import Nilai Sesuai Format Rekap Nilai */}
+      {isImportScoreModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-150">
+          <div className="w-full max-w-4xl max-h-[90vh] flex flex-col bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+            <div className="px-6 py-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                  <FileSpreadsheet size={20} />
+                </div>
+                <div>
+                  <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                    Upload / Import Nilai Siswa
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Mendukung file `.csv` format Rekap Nilai CBT atau tempel langsung tabel dari Excel / Google Sheets
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!importScoreLoading) setIsImportScoreModalOpen(false);
+                }}
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-5 flex-1">
+              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/70 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                    Format Kolom Standar Rekap Nilai CBT
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Template otomatis terisi {rosterStudents.length} siswa aktif sesuai target kelas{' '}
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                      {formatClassTargetDisplay(exam.classTarget)}
+                    </span>. Cukup isi kolom <strong>Nilai Akhir</strong> (0–100).
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDownloadScoreTemplate}
+                    className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                  >
+                    <Download size={14} className="text-emerald-600" />
+                    <span>Unduh Template CSV</span>
+                  </button>
+                  <input
+                    ref={importScoreFileInputRef}
+                    type="file"
+                    accept=".csv,.txt,.tsv,text/csv,text/plain"
+                    onChange={handleImportScoreFileChange}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => importScoreFileInputRef.current?.click()}
+                    className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+                  >
+                    <Upload size={14} />
+                    <span>Pilih File CSV</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Data CSV / Paste dari Excel (Header opsional)
+                  </label>
+                  {importScoreRawText && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImportScoreRawText('');
+                        setImportScoreError(null);
+                      }}
+                      className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                    >
+                      Bersihkan Teks
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  value={importScoreRawText}
+                  onChange={(e) => {
+                    setImportScoreError(null);
+                    setImportScoreRawText(e.target.value);
+                  }}
+                  rows={5}
+                  placeholder={`Tempel isi CSV atau blok tabel dari Excel di sini, contoh:\nNama Siswa\tNIS / NISN\tKelas / Rombel\tNilai Akhir\nAhmad Fauzi\t12345678\tX TJKT 1\t88`}
+                  className="w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-4 py-3 text-xs font-mono text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                />
+              </div>
+
+              {importScoreError && (
+                <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center gap-2">
+                  <AlertCircle size={16} className="shrink-0" />
+                  <span>{importScoreError}</span>
+                </div>
+              )}
+
+              {parsedScoreRows.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                      Pratinjau Validasi ({parsedScoreRows.length} baris terbaca)
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                      <span className="px-2.5 py-1 rounded-full bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300">
+                        Baru: {parsedScoreRows.filter((r) => r.status === 'ready_create').length}
+                      </span>
+                      <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                        Update: {parsedScoreRows.filter((r) => r.status === 'ready_update').length}
+                      </span>
+                      <span className="px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+                        Invalid: {parsedScoreRows.filter((r) => r.status === 'invalid').length}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden max-h-64 overflow-y-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 sticky top-0">
+                        <tr>
+                          <th className="py-2.5 px-3">Baris</th>
+                          <th className="py-2.5 px-3">Nama Siswa</th>
+                          <th className="py-2.5 px-3">NIS / Kelas</th>
+                          <th className="py-2.5 px-3">Nilai</th>
+                          <th className="py-2.5 px-3">Status Import</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {parsedScoreRows.map((row) => (
+                          <tr key={`${row.rowNumber}-${row.studentName}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                            <td className="py-2 px-3 text-slate-400 font-mono">#{row.rowNumber}</td>
+                            <td className="py-2 px-3 font-bold text-slate-800 dark:text-slate-100">
+                              {row.studentName || '-'}
+                            </td>
+                            <td className="py-2 px-3 text-slate-500 dark:text-slate-400">
+                              {row.studentNis || '-'} • {row.studentClass || '-'}
+                            </td>
+                            <td className="py-2 px-3 font-bold">
+                              {row.status === 'invalid' ? (
+                                <span className="text-rose-600">-</span>
+                              ) : row.status === 'ready_update' && typeof row.existingScore === 'number' ? (
+                                <span className="text-amber-600 dark:text-amber-400">
+                                  {row.existingScore} → {row.score}
+                                </span>
+                              ) : (
+                                <span className="text-emerald-600 dark:text-emerald-400">{row.score}</span>
+                              )}
+                            </td>
+                            <td className="py-2 px-3">
+                              {row.status === 'ready_create' ? (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300">
+                                  Data Baru
+                                </span>
+                              ) : row.status === 'ready_update' ? (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                                  Perbarui Skor
+                                </span>
+                              ) : (
+                                <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                                  {row.reason || 'Data tidak valid'}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={importScoreSyncGrade}
+                  onChange={(e) => setImportScoreSyncGrade(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <div className="text-xs">
+                  <div className="font-bold text-slate-800 dark:text-slate-100">
+                    Sekaligus sinkronkan nilai ke Daftar Nilai Mapel / E-Raport
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Nilai akan otomatis dipetakan sesuai mata pelajaran & kelas siswa (UTS/UAS/Tugas).
+                  </div>
+                </div>
+              </label>
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                disabled={importScoreLoading}
+                onClick={() => setIsImportScoreModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={importScoreLoading || validScoreRows.length === 0}
+                onClick={handleExecuteScoreImport}
+                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-extrabold shadow-md shadow-indigo-600/20 inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Upload size={15} />
+                <span>
+                  {importScoreLoading
+                    ? 'Mengimpor Nilai...'
+                    : `Simpan ${validScoreRows.length} Nilai Valid`}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal Buka Suspend Siswa (Strike 3) */}
       <ConfirmModal

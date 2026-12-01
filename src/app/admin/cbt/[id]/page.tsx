@@ -3,6 +3,7 @@ import { notFound, redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 import ExamDetailClient from './ExamDetailClient';
 import { getKopSuratConfig } from '@/lib/settings';
+import { isClassTargetMatch } from '@/lib/cbt-schedule';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,7 +15,7 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ id:
   const userRole = cookieStore.get('auth_token')?.value || 'Guru';
   const isSuperAdmin = userRole === 'Super Admin' || userRole === 'Admin Utama';
 
-  const [exam, kopSuratConfig] = await Promise.all([
+  const [exam, kopSuratConfig, activeStudents] = await Promise.all([
     prisma.exam.findUnique({
       where: { id },
       include: {
@@ -31,6 +32,11 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ id:
       },
     }),
     getKopSuratConfig(),
+    prisma.user.findMany({
+      where: { role: 'Siswa', status: 'Aktif' },
+      select: { id: true, name: true, username: true, nisn: true, studentClass: true },
+      orderBy: [{ studentClass: 'asc' }, { name: 'asc' }],
+    }),
   ]);
 
   if (!exam) {
@@ -69,6 +75,9 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ id:
   }
 
   const isProctorMode = !isOwner && !!isProctor;
+  const rosterStudents = activeStudents.filter((st) =>
+    isClassTargetMatch(exam.classTarget, st.studentClass)
+  );
 
   return (
     <ExamDetailClient 
@@ -77,6 +86,7 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ id:
       currentUser={{ name: userName, role: userRole }}
       isProctorMode={isProctorMode}
       subjectKkm={subjectKkm}
+      rosterStudents={rosterStudents}
     />
   );
 }
