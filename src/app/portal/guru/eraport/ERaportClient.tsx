@@ -89,7 +89,7 @@ interface ClassEReportData {
   settings: EReportSettingsConfig;
   signatories: EReportSignatoryInfo;
   kopSuratConfig: KopSuratConfig;
-  jurusans: { name: string; fullName?: string | null }[];
+  jurusans: { code?: string | null; name: string; fullName?: string | null }[];
   subjects: ClassSubjectHeader[];
   students: EReportStudentRow[];
 }

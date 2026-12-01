@@ -481,15 +481,28 @@ export function detectSubjectReligionTag(subjectName: string, subjectCode?: stri
 
 export function resolveJurusanNameForClass(
   className: string,
-  jurusans: { name: string; fullName?: string | null }[]
+  jurusans: { code?: string | null; name: string; fullName?: string | null }[]
 ): string {
   const upperClass = (className || '').toUpperCase();
   const matched = jurusans.find((j) => {
-    const jUpper = (j.name || '').trim().toUpperCase();
-    return jUpper && upperClass.includes(jUpper);
+    const codeUpper = (j.code || '').trim().toUpperCase();
+    const nameUpper = (j.name || '').trim().toUpperCase();
+    return (
+      (codeUpper && upperClass.includes(codeUpper)) ||
+      (nameUpper && upperClass.includes(nameUpper))
+    );
   });
   if (matched) {
-    return matched.fullName ? `${matched.fullName} (${matched.name})` : matched.name;
+    if (matched.fullName) {
+      return `${matched.fullName} (${matched.code || matched.name})`;
+    }
+    if (matched.code && matched.name.toUpperCase() !== matched.code.toUpperCase()) {
+      return `${matched.name} (${matched.code})`;
+    }
+    return matched.name;
   }
-  return 'Semua Program Keahlian';
+  if (upperClass.includes('TJKT')) return 'Teknik Jaringan Komputer & Telekomunikasi (TJKT)';
+  if (upperClass.includes('DKV')) return 'Desain Komunikasi Visual (DKV)';
+  if (upperClass.includes('MPLB')) return 'Manajemen Perkantoran & Layanan Bisnis (MPLB)';
+  return 'Program Keahlian Terpadu';
 }
