@@ -1,26 +1,27 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { 
-  Award, 
-  BookOpen, 
-  GraduationCap, 
-  Users, 
-  Save, 
-  CheckCircle2, 
-  AlertCircle, 
-  X, 
-  Printer, 
-  Clock, 
-  UserCheck, 
-  Check, 
+import { useEffect, useRef, useState } from 'react';
+import {
+  Award,
+  BookOpen,
+  GraduationCap,
+  Users,
+  Save,
+  CheckCircle2,
+  AlertCircle,
+  X,
+  Printer,
+  Clock,
+  UserCheck,
+  Check,
   ArrowRight,
   TrendingUp,
   Sparkles,
-  Search
+  Search,
+  Loader2,
+  RefreshCw,
 } from 'lucide-react';
-import { useRouter } from 'next/navigation';
-import { updateSingleGrade, batchSaveGrades } from './actions';
+import { updateSingleGrade, batchSaveGrades, getSubjectGradesFast } from './actions';
 import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 
 interface SubjectItem {
@@ -65,20 +66,51 @@ export default function GuruNilaiClient({
   initialGrades,
   teacherName,
 }: GuruNilaiClientProps) {
-  const router = useRouter();
-
   const [grades, setGrades] = useState<GradeRecord[]>(initialGrades);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>(activeSubject?.id || '');
+  const [loadedSubjectId, setLoadedSubjectId] = useState<string>(activeSubject?.id || '');
+  const [isLoadingSubject, setIsLoadingSubject] = useState(false);
+  const [isRefreshingCached, setIsRefreshingCached] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [rowSavingId, setRowSavingId] = useState<string | null>(null);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  // Sinkronkan state tabel nilai setiap kali guru berpindah mata pelajaran atau data server diperbarui
+  const gradesCacheRef = useRef<Record<string, GradeRecord[]>>(
+    activeSubject?.id ? { [activeSubject.id]: initialGrades } : {}
+  );
+  const dirtySubjectIdsRef = useRef<Set<string>>(new Set());
+  const latestRequestRef = useRef<number>(0);
+
+  // Sinkronkan cache & state saat props server berubah
   useEffect(() => {
+    const subId = activeSubject?.id || '';
+    if (subId) {
+      gradesCacheRef.current[subId] = initialGrades;
+    }
     setGrades(initialGrades);
-    setSelectedSubjectId(activeSubject?.id || '');
+    setSelectedSubjectId(subId);
+    setLoadedSubjectId(subId);
+    setIsLoadingSubject(false);
+    setIsRefreshingCached(false);
   }, [initialGrades, activeSubject?.id]);
+
+  // Preload 1-2 mapel berikutnya di background agar pindah mapel terasa instan
+  useEffect(() => {
+    if (!activeSubject?.id || subjects.length <= 1) return;
+    const idx = subjects.findIndex((s) => s.id === activeSubject.id);
+    const nextCandidates = [subjects[idx + 1], subjects[idx + 2]].filter(Boolean);
+    const timer = setTimeout(() => {
+      nextCandidates.forEach(async (cand) => {
+        if (!cand || gradesCacheRef.current[cand.id]) return;
+        const res = await getSubjectGradesFast(cand.id);
+        if (res?.success && res.grades && !gradesCacheRef.current[cand.id]) {
+          gradesCacheRef.current[cand.id] = res.grades as GradeRecord[];
+        }
+      });
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [activeSubject?.id, subjects]);
 
   const showNotify = (type: 'success' | 'error', message: string) => {
     setNotification({ type, message });
@@ -87,10 +119,61 @@ export default function GuruNilaiClient({
 
   const currentSubject = subjects.find((s) => s.id === selectedSubjectId) || activeSubject;
   const kkm = currentSubject?.kkm || 75;
+  const isSubjectTransitioning = isLoadingSubject || (Boolean(selectedSubjectId) && selectedSubjectId !== loadedSubjectId);
 
-  const handleSubjectChange = (newSubjectId: string) => {
+  const handleSubjectChange = async (newSubjectId: string) => {
+    if (!newSubjectId || newSubjectId === selectedSubjectId) return;
+
+    const reqId = ++latestRequestRef.current;
     setSelectedSubjectId(newSubjectId);
-    router.push(`/portal/guru/nilai?subjectId=${newSubjectId}`);
+
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', `/portal/guru/nilai?subjectId=${encodeURIComponent(newSubjectId)}`);
+    }
+
+    const cached = gradesCacheRef.current[newSubjectId];
+    if (cached) {
+      // Instan 0ms dari cache sesi + segarkan di background tanpa delay
+      setGrades(cached);
+      setLoadedSubjectId(newSubjectId);
+      setIsLoadingSubject(false);
+      setIsRefreshingCached(true);
+    } else {
+      // Kosongkan segera agar angka mapel lama MUSTAHIL tampil di bawah judul mapel baru
+      setGrades([]);
+      setIsLoadingSubject(true);
+      setIsRefreshingCached(false);
+    }
+
+    try {
+      const res = await getSubjectGradesFast(newSubjectId);
+      if (latestRequestRef.current !== reqId) return;
+
+      if (res.error) {
+        showNotify('error', res.error);
+        setIsLoadingSubject(false);
+        setIsRefreshingCached(false);
+        return;
+      }
+
+      if (res.grades) {
+        const freshGrades = res.grades as GradeRecord[];
+        gradesCacheRef.current[newSubjectId] = freshGrades;
+        if (!cached || !dirtySubjectIdsRef.current.has(newSubjectId)) {
+          setGrades(freshGrades);
+          setLoadedSubjectId(newSubjectId);
+        }
+      }
+    } catch {
+      if (latestRequestRef.current === reqId) {
+        showNotify('error', 'Gagal memuat data mata pelajaran.');
+      }
+    } finally {
+      if (latestRequestRef.current === reqId) {
+        setIsLoadingSubject(false);
+        setIsRefreshingCached(false);
+      }
+    }
   };
 
   const handleInputChange = (
@@ -98,6 +181,9 @@ export default function GuruNilaiClient({
     field: 'assignment' | 'midExam' | 'finalExam' | 'notes',
     value: string | number
   ) => {
+    if (selectedSubjectId) {
+      dirtySubjectIdsRef.current.add(selectedSubjectId);
+    }
     setGrades((prev) =>
       prev.map((g) => {
         if (g.id !== gradeId) return g;
@@ -132,6 +218,10 @@ export default function GuruNilaiClient({
       if (res.error) {
         showNotify('error', res.error);
       } else {
+        if (selectedSubjectId) {
+          gradesCacheRef.current[selectedSubjectId] = grades;
+          dirtySubjectIdsRef.current.delete(selectedSubjectId);
+        }
         showNotify('success', `Nilai ${g.studentName} berhasil disimpan!`);
       }
     } catch {
@@ -142,7 +232,7 @@ export default function GuruNilaiClient({
   };
 
   const handleSaveAll = async () => {
-    if (!currentSubject) return;
+    if (!currentSubject || isSubjectTransitioning) return;
     setIsSaving(true);
     try {
       const payload = grades.map((g) => ({
@@ -157,6 +247,8 @@ export default function GuruNilaiClient({
       if (res.error) {
         showNotify('error', res.error);
       } else {
+        gradesCacheRef.current[currentSubject.id] = grades;
+        dirtySubjectIdsRef.current.delete(currentSubject.id);
         showNotify('success', `Semua nilai (${res.count} siswa) berhasil disimpan dan disinkronkan!`);
       }
     } catch {
@@ -273,7 +365,7 @@ export default function GuruNilaiClient({
           <button
             type="button"
             onClick={handleSaveAll}
-            disabled={isSaving}
+            disabled={isSaving || isSubjectTransitioning}
             className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs sm:text-sm font-bold shadow-lg shadow-emerald-500/25 transition-all flex items-center gap-2 disabled:opacity-50 cursor-pointer"
           >
             <Save size={16} />
@@ -377,9 +469,23 @@ export default function GuruNilaiClient({
               Bobot otomatis: <strong>30% Tugas &amp; Kuis</strong> + <strong>30% UTS</strong> + <strong>40% UAS</strong> (proporsional untuk komponen &gt; 0, tersinkron 100% dengan E-Raport)
             </p>
           </div>
-          <span className="text-xs font-semibold px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300">
-            {filteredGrades.length} Siswa Terdaftar
-          </span>
+          <div className="flex items-center gap-2 flex-wrap">
+            {isSubjectTransitioning ? (
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
+                <Loader2 size={13} className="animate-spin" />
+                Memuat {currentSubject?.code || 'mapel'}...
+              </span>
+            ) : isRefreshingCached ? (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-sky-50 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300">
+                <RefreshCw size={12} className="animate-spin" />
+                Menyegarkan data...
+              </span>
+            ) : (
+              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300">
+                [{currentSubject?.code}] • {filteredGrades.length} Siswa Terdaftar
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -399,7 +505,46 @@ export default function GuruNilaiClient({
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
-              {filteredGrades.map((g, index) => {
+              {isSubjectTransitioning ? (
+                <>
+                  <tr>
+                    <td colSpan={10} className="py-4 px-6 bg-amber-50/70 dark:bg-amber-950/30 border-b border-amber-200/70 dark:border-amber-900/40">
+                      <div className="flex items-center justify-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
+                        <Loader2 size={15} className="animate-spin" />
+                        <span>
+                          Sedang memuat daftar nilai [{currentSubject?.code}] {currentSubject?.name} ({currentSubject?.classTarget})...
+                        </span>
+                      </div>
+                    </td>
+                  </tr>
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <tr key={`skel-${idx}`} className="animate-pulse">
+                      <td className="py-3.5 px-4 text-center">
+                        <div className="h-4 w-5 bg-gray-200 dark:bg-gray-800 rounded mx-auto" />
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="h-4 w-36 bg-gray-200 dark:bg-gray-800 rounded mb-1.5" />
+                        <div className="h-3 w-20 bg-gray-100 dark:bg-gray-800/70 rounded" />
+                      </td>
+                      <td className="py-3.5 px-4"><div className="h-8 w-20 bg-gray-200 dark:bg-gray-800 rounded-xl mx-auto" /></td>
+                      <td className="py-3.5 px-4"><div className="h-8 w-20 bg-gray-200 dark:bg-gray-800 rounded-xl mx-auto" /></td>
+                      <td className="py-3.5 px-4"><div className="h-8 w-20 bg-gray-200 dark:bg-gray-800 rounded-xl mx-auto" /></td>
+                      <td className="py-3.5 px-4"><div className="h-5 w-10 bg-gray-200 dark:bg-gray-800 rounded mx-auto" /></td>
+                      <td className="py-3.5 px-4"><div className="h-8 w-8 bg-gray-200 dark:bg-gray-800 rounded-xl mx-auto" /></td>
+                      <td className="py-3.5 px-4"><div className="h-6 w-20 bg-gray-200 dark:bg-gray-800 rounded-full mx-auto" /></td>
+                      <td className="py-3.5 px-4"><div className="h-8 w-full bg-gray-100 dark:bg-gray-800/70 rounded-xl" /></td>
+                      <td className="py-3.5 px-4"><div className="h-8 w-16 bg-gray-200 dark:bg-gray-800 rounded-xl ml-auto" /></td>
+                    </tr>
+                  ))}
+                </>
+              ) : filteredGrades.length === 0 ? (
+                <tr>
+                  <td colSpan={10} className="py-10 text-center text-sm text-gray-500 dark:text-gray-400">
+                    Tidak ada siswa yang sesuai untuk mata pelajaran ini.
+                  </td>
+                </tr>
+              ) : (
+                filteredGrades.map((g, index) => {
                 const isEvaluated = g.assignment > 0 || g.midExam > 0 || g.finalExam > 0;
                 const finalScore = isEvaluated ? computeSmartReportScore(g.assignment, g.midExam, g.finalExam) : 0;
                 const isPartial = isEvaluated && (g.assignment <= 0 || g.midExam <= 0 || g.finalExam <= 0);
@@ -536,7 +681,8 @@ export default function GuruNilaiClient({
                     </td>
                   </tr>
                 );
-              })}
+              })
+              )}
             </tbody>
           </table>
         </div>
