@@ -3,7 +3,12 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import prisma from "@/lib/prisma";
 import { logoutAction } from "@/app/login/actions";
-import { parseJabatanList, parseWaliKelasTargets, getJabatanOptionMeta } from "@/lib/teacher-positions";
+import {
+  parseJabatanList,
+  parseWaliKelasTargets,
+  getJabatanOptionMeta,
+  formatTeacherIdentityBadge,
+} from "@/lib/teacher-positions";
 import { getManagedClasses } from "@/lib/kelas-service";
 
 export const dynamic = 'force-dynamic';
@@ -244,9 +249,9 @@ export default async function PortalGuru() {
           </h1>
           <p className="text-gray-500 dark:text-gray-400 text-sm flex flex-wrap items-center gap-2">
             <span>Guru Mata Pelajaran & Pendidik Produktif SMK Garuda Mahadhika</span>
-            {teacherNip && (
+            {formatTeacherIdentityBadge(teacherNip) && (
               <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono text-xs font-semibold border border-slate-200 dark:border-slate-700">
-                NIP/NUPTK: {teacherNip}
+                {formatTeacherIdentityBadge(teacherNip)}
               </span>
             )}
           </p>

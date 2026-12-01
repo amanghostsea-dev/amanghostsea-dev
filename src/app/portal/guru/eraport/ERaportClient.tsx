@@ -42,6 +42,10 @@ import {
   formatPromotionStatusLabel,
   resolveJurusanNameForClass,
 } from '@/lib/eraport-types';
+import {
+  formatTeacherIdentityBadge,
+  formatTeacherIdentityPrint,
+} from '@/lib/teacher-positions';
 import type { TeacherEReportAccess } from '@/lib/eraport-service';
 import type { KopSuratConfig } from '@/app/admin/settings/types';
 import {
@@ -420,7 +424,7 @@ export default function ERaportClient({
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-300 max-w-xl mx-auto leading-relaxed">
             Saat ini akun Anda (<span className="font-semibold">{access.userName}</span>
-            {access.nip ? ` • NIP ${access.nip}` : ''}) belum memiliki penugasan jabatan E-Raport (
+            {formatTeacherIdentityBadge(access.nip) ? ` • ${formatTeacherIdentityBadge(access.nip)}` : ''}) belum memiliki penugasan jabatan E-Raport (
             <span className="font-semibold">
               Wali Kelas, Kepala Program Keahlian, Guru BK, Pembina Ekstrakurikuler, Wakil
               Kurikulum/Kesiswaan, atau Kepala Sekolah
@@ -488,8 +492,10 @@ export default function ERaportClient({
               Modul E-Raport &amp; Leger Nilai Siswa
             </h1>
             <p className="text-xs sm:text-sm text-slate-300">
-              Terintegrasi otomatis dengan Data Jabatan Wali Kelas, NIP Guru, Buku Nilai Mapel, dan Hasil CBT Online.
-              {access.nip ? ` • Penanggungjawab: ${access.userName} (NIP ${access.nip})` : ` • Akun: ${access.userName}`}
+              Terintegrasi otomatis dengan Data Jabatan Wali Kelas, NIP/NUPTK Guru, Buku Nilai Mapel, dan Hasil CBT Online.
+              {formatTeacherIdentityBadge(access.nip)
+                ? ` • Penanggungjawab: ${access.userName} (${formatTeacherIdentityBadge(access.nip)})`
+                : ` • Akun: ${access.userName}`}
             </p>
           </div>
 
@@ -620,7 +626,7 @@ export default function ERaportClient({
               Kepsek: {classData.signatories.headmasterName}
             </p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-              NIP Wali: <span className="font-mono">{classData.signatories.waliKelasNip || 'Belum diisi'}</span>
+              Identitas Wali: <span className="font-mono">{formatTeacherIdentityPrint(classData.signatories.waliKelasNip, 'Belum diisi')}</span>
             </p>
           </div>
         </div>
@@ -1609,7 +1615,7 @@ export default function ERaportClient({
                       {classData.signatories.headmasterName}
                     </div>
                     <div className="font-mono text-slate-600 dark:text-slate-300">
-                      NIP. {classData.signatories.headmasterNip || 'Belum diisi'}
+                      {formatTeacherIdentityPrint(classData.signatories.headmasterNip, 'NIP. Belum diisi')}
                     </div>
                   </div>
                   <Award size={22} className="text-amber-500 shrink-0" />
@@ -1624,7 +1630,10 @@ export default function ERaportClient({
                       {classData.signatories.waliKelasName}
                     </div>
                     <div className="font-mono text-slate-600 dark:text-slate-300">
-                      NIP. {classData.signatories.waliKelasNip || 'Belum diisi pada Data Akun Guru'}
+                      {formatTeacherIdentityPrint(
+                        classData.signatories.waliKelasNip,
+                        'NIP/NUPTK/NIY. Belum diisi pada Data Akun Guru'
+                      )}
                     </div>
                   </div>
                   <BookOpen size={22} className="text-indigo-500 shrink-0" />
@@ -1731,11 +1740,10 @@ export default function ERaportClient({
               roleTitle={`Wali Kelas ${classData.className}`}
               teacherName={classData.signatories.waliKelasName}
               teacherNip={classData.signatories.waliKelasNip || undefined}
-              subTitle={
-                classData.signatories.waliKelasNip
-                  ? `NIP. ${classData.signatories.waliKelasNip}`
-                  : 'NUPTK / NIP. -'
-              }
+              subTitle={formatTeacherIdentityPrint(
+                classData.signatories.waliKelasNip,
+                'NIP/NUPTK. -'
+              )}
               city={classData.settings.reportCity || classData.kopSuratConfig.city}
               dateString={classData.settings.reportDate}
             />

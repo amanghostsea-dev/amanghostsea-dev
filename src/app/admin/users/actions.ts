@@ -10,6 +10,7 @@ import {
   parseWaliKelasTargets,
   serializeWaliKelasTargets,
   hasJabatan,
+  serializeTeacherIdentity,
 } from '@/lib/teacher-positions'
 import {
   syncTeacherWaliKelasToClasses,
@@ -29,6 +30,7 @@ export async function createUser(data: {
   role: string;
   status: string;
   nisn?: string | null;
+  nipType?: string;
   nip?: string | null;
   jabatan?: string | null;
   jabatanList?: string[];
@@ -76,7 +78,9 @@ export async function createUser(data: {
       ? serializeWaliKelasTargets(parseWaliKelasTargets(data.waliKelasTarget))
       : null;
     const normalizedKaprogTarget = isKaprog ? (data.kaprogTarget?.trim() || null) : null;
-    const normalizedNip = isTeacher ? (data.nip?.trim() || null) : null;
+    const normalizedNip = isTeacher
+      ? (data.nipType ? serializeTeacherIdentity(data.nipType, data.nip) : (data.nip?.trim() || null))
+      : null;
 
     if (isWaliKelas && !normalizedWaliTarget) {
       return { error: 'Silakan pilih minimal 1 Kelas Binaan karena jabatan Wali Kelas dipilih.' };
@@ -169,6 +173,7 @@ export async function updateUser(id: string, data: {
   role: string;
   status: string;
   nisn?: string | null;
+  nipType?: string;
   nip?: string | null;
   jabatan?: string | null;
   jabatanList?: string[];
@@ -212,7 +217,9 @@ export async function updateUser(id: string, data: {
       ? serializeWaliKelasTargets(parseWaliKelasTargets(data.waliKelasTarget))
       : null;
     const normalizedKaprogTarget = isKaprog ? (data.kaprogTarget?.trim() || null) : null;
-    const normalizedNip = isTeacher ? (data.nip?.trim() || null) : null;
+    const normalizedNip = isTeacher
+      ? (data.nipType ? serializeTeacherIdentity(data.nipType, data.nip) : (data.nip?.trim() || null))
+      : null;
 
     if (isWaliKelas && !normalizedWaliTarget) {
       return { error: 'Silakan pilih minimal 1 Kelas Binaan karena jabatan Wali Kelas dipilih.' };

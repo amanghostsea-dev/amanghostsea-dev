@@ -189,3 +189,104 @@ export function getJabatanOptionMeta(jabatanName: string): TeacherPositionOption
 export function isKnownPosition(jabatanName: string): boolean {
   return KNOWN_POSITION_VALUES.has(jabatanName);
 }
+
+export type TeacherIdType = 'NIP' | 'NUPTK' | 'NIY';
+
+export interface TeacherIdTypeOption {
+  value: TeacherIdType;
+  label: string;
+  description: string;
+  placeholder: string;
+}
+
+export const TEACHER_ID_TYPE_OPTIONS: TeacherIdTypeOption[] = [
+  {
+    value: 'NIP',
+    label: 'NIP',
+    description: 'Nomor Induk Pegawai (PNS / PPPK)',
+    placeholder: 'Contoh: 198805122015031002',
+  },
+  {
+    value: 'NUPTK',
+    label: 'NUPTK',
+    description: 'Nomor Unik Pendidik & Tenaga Kependidikan',
+    placeholder: 'Contoh: 1234765666130122',
+  },
+  {
+    value: 'NIY',
+    label: 'NIY',
+    description: 'Nomor Induk Yayasan / Pegawai Tetap Yayasan',
+    placeholder: 'Contoh: 2024.01.0015',
+  },
+];
+
+function normalizeTeacherIdType(type?: string | null): TeacherIdType {
+  const upper = (type || '').trim().toUpperCase();
+  if (upper === 'NUPTK') return 'NUPTK';
+  if (upper === 'NIY') return 'NIY';
+  return 'NIP';
+}
+
+/**
+ * Mengurai string identitas kepegawaian (mendukung "NUPTK. xxx", "NIY. xxx", "NIP. xxx", maupun angka polos "1988...").
+ */
+export function parseTeacherIdentity(raw?: string | null): {
+  type: TeacherIdType;
+  number: string;
+} {
+  const trimmed = (raw || '').trim();
+  if (!trimmed || trimmed === '-') {
+    return { type: 'NIP', number: trimmed === '-' ? '-' : '' };
+  }
+
+  const match = trimmed.match(/^(NUPTK|NIY|NIP)(?:[\s.:/-]+(.*))?$/i);
+  if (match) {
+    return {
+      type: normalizeTeacherIdType(match[1]),
+      number: (match[2] || '').trim(),
+    };
+  }
+
+  return { type: 'NIP', number: trimmed };
+}
+
+/**
+ * Menyimpan tipe & nomor identitas kepegawaian secara rapi ke kolom User.nip.
+ */
+export function serializeTeacherIdentity(
+  type: TeacherIdType | string,
+  rawNumber?: string | null
+): string | null {
+  const stripped = (rawNumber || '')
+    .trim()
+    .replace(/^(NUPTK|NIY|NIP)[\s.:/-]+/i, '')
+    .trim();
+
+  if (!stripped) return null;
+  if (stripped === '-') return '-';
+
+  const validType = normalizeTeacherIdType(type);
+  return `${validType}. ${stripped}`;
+}
+
+/**
+ * Format standar untuk dokumen cetak resmi (misal: "NUPTK. 1234...", "NIY. ...", atau "NIP. ...").
+ * Tidak pernah menggandakan prefix.
+ */
+export function formatTeacherIdentityPrint(
+  raw?: string | null,
+  fallback: string = 'NIP/NUPTK. -'
+): string {
+  const parsed = parseTeacherIdentity(raw);
+  if (!parsed.number || parsed.number === '-') return fallback;
+  return `${parsed.type}. ${parsed.number}`;
+}
+
+/**
+ * Format ringkas untuk badge UI (misal: "NUPTK: 1234...", "NIP: 1988...", "NIY: ...").
+ */
+export function formatTeacherIdentityBadge(raw?: string | null): string | null {
+  const parsed = parseTeacherIdentity(raw);
+  if (!parsed.number || parsed.number === '-') return null;
+  return `${parsed.type}: ${parsed.number}`;
+}

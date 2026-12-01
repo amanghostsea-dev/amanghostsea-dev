@@ -37,6 +37,7 @@ import {
   Trophy
 } from 'lucide-react';
 import { formatExamScheduleRange, getExamScheduleDetails, getExamScheduleState } from '@/lib/cbt-schedule';
+import { formatTeacherIdentityPrint } from '@/lib/teacher-positions';
 import type {
   EReportSettingsConfig,
   EReportSignatoryInfo,
@@ -1218,7 +1219,7 @@ export default function SiswaDashboardClient({
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                       Wali Kelas Anda (<strong>{eReportData.signatories.waliKelasName}</strong>
-                      {eReportData.signatories.waliKelasNip ? ` • NIP ${eReportData.signatories.waliKelasNip}` : ''}) sedang melengkapi rekapitulasi nilai, presensi, dan catatan akhir semester. Halaman cetak resmi akan terbuka otomatis setelah status diubah menjadi <strong>Terbit</strong>.
+                      {eReportData.signatories.waliKelasNip ? ` • ${formatTeacherIdentityPrint(eReportData.signatories.waliKelasNip)}` : ''}) sedang melengkapi rekapitulasi nilai, presensi, dan catatan akhir semester. Halaman cetak resmi akan terbuka otomatis setelah status diubah menjadi <strong>Terbit</strong>.
                     </p>
                   </div>
                 </div>

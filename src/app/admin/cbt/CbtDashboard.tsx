@@ -57,6 +57,7 @@ import {
   CbtPrintModalWrapper 
 } from '@/components/cbt/CbtOfficialPrintComponents';
 import ConfirmModal from '@/components/ConfirmModal';
+import { formatTeacherIdentityBadge, formatTeacherIdentityPrint } from '@/lib/teacher-positions';
 import CbtParticipantCardModal from '@/components/cbt/CbtParticipantCardModal';
 import CbtDownloadBankSoalModal from '@/components/cbt/CbtDownloadBankSoalModal';
 import { 
@@ -5494,9 +5495,9 @@ export default function CbtDashboard({
               ) : (
                 <div className="px-3 py-1.5 rounded-xl bg-purple-100/80 border border-purple-200 text-purple-900 font-bold text-xs flex items-center gap-1.5">
                   <span>👨‍🏫 {effectiveCommitteeHead.name}</span>
-                  {effectiveCommitteeHead.nip && (
+                  {formatTeacherIdentityBadge(effectiveCommitteeHead.nip) && (
                     <span className="text-[10px] text-purple-700 font-normal">
-                      (NIP: {effectiveCommitteeHead.nip})
+                      ({formatTeacherIdentityBadge(effectiveCommitteeHead.nip)})
                     </span>
                   )}
                 </div>
@@ -5666,7 +5667,11 @@ export default function CbtDashboard({
               mode="two-column"
               teacherName={effectiveCommitteeHead.name}
               teacherNip={effectiveCommitteeHead.nip || undefined}
-              subTitle={effectiveCommitteeHead.nip ? `NIP. ${effectiveCommitteeHead.nip}` : (kopSuratConfig?.schoolName || 'SMK GARUDA MAHADHIKA')}
+              subTitle={
+                effectiveCommitteeHead.nip && effectiveCommitteeHead.nip.trim() !== '-'
+                  ? formatTeacherIdentityPrint(effectiveCommitteeHead.nip)
+                  : (kopSuratConfig?.schoolName || 'SMK GARUDA MAHADHIKA')
+              }
               roleTitle="Ketua Panitia Ujian CBT"
               dateString={new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}
             />

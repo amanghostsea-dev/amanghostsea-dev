@@ -27,6 +27,7 @@ import { assignExamProctorAction, AssignProctorInput } from './actions';
 import { formatExamScheduleRange } from '@/lib/cbt-schedule';
 import { KopSuratConfig } from '@/app/admin/settings/types';
 import ConfirmModal from '@/components/ConfirmModal';
+import { formatTeacherIdentityBadge } from '@/lib/teacher-positions';
 import { 
   CbtOfficialKopSurat, 
   CbtOfficialSignatures, 
@@ -678,7 +679,7 @@ export default function CbtProctorPlottingView({
                               <span>{exam.proctorName}</span>
                             </div>
                             <div className="text-[10px] text-slate-400 font-mono pl-3.5">
-                              NIP: {exam.proctorNip || '-'}
+                              {formatTeacherIdentityBadge(exam.proctorNip) || 'NIP/NUPTK: -'}
                             </div>
                           </div>
                         ) : (
@@ -950,7 +951,11 @@ export default function CbtProctorPlottingView({
                       <td className="py-2 px-2 border-r border-black text-[9.5px] text-center font-medium">{sched}</td>
                       <td className="py-2 px-3 border-r border-black text-left">
                         <div className="font-bold">{exam.proctorName || <span className="text-rose-700 italic">Belum Di-plot</span>}</div>
-                        {exam.proctorNip && <div className="text-[9px] text-slate-600 font-mono">NIP: {exam.proctorNip}</div>}
+                        {formatTeacherIdentityBadge(exam.proctorNip) && (
+                          <div className="text-[9px] text-slate-600 font-mono">
+                            {formatTeacherIdentityBadge(exam.proctorNip)}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2 px-3 text-left text-slate-700">
                         {exam.proctor2Name || '-'}

@@ -41,11 +41,16 @@ import ConfirmModal from '@/components/ConfirmModal';
 import { normalizeReligion, RELIGION_OPTIONS } from '@/lib/cbt-religion';
 import {
   TEACHER_POSITION_OPTIONS,
+  TEACHER_ID_TYPE_OPTIONS,
+  TeacherIdType,
   parseJabatanList,
   serializeJabatanList,
   parseWaliKelasTargets,
   serializeWaliKelasTargets,
   getJabatanOptionMeta,
+  parseTeacherIdentity,
+  serializeTeacherIdentity,
+  formatTeacherIdentityBadge,
 } from '@/lib/teacher-positions';
 
 // Helper: Generator password acak bersih & unik (menghindari karakter ambigu 0, O, 1, l, I)
@@ -203,6 +208,7 @@ export default function UsersCRUD({
     status: 'Aktif', 
     password: '',
     nisn: '',
+    nipType: 'NIP' as TeacherIdType,
     nip: '',
     jabatanList: [] as string[],
     waliKelasList: [] as string[],
@@ -359,6 +365,7 @@ export default function UsersCRUD({
       status: 'Aktif', 
       password: '', 
       nisn: '',
+      nipType: 'NIP' as TeacherIdType,
       nip: '',
       jabatanList: [],
       waliKelasList: [],
@@ -378,6 +385,7 @@ export default function UsersCRUD({
 
     const parsedJabatans = parseJabatanList((item as any).jabatan);
     const parsedWaliTargets = parseWaliKelasTargets((item as any).waliKelasTarget);
+    const parsedIdentity = parseTeacherIdentity((item as any).nip);
 
     setFormData({ 
       id: item.id,
@@ -387,7 +395,8 @@ export default function UsersCRUD({
       status: item.status,
       password: '',
       nisn: item.nisn || '',
-      nip: (item as any).nip || '',
+      nipType: parsedIdentity.type,
+      nip: parsedIdentity.number,
       jabatanList: parsedJabatans,
       waliKelasList: parsedWaliTargets,
       kaprogTarget: (item as any).kaprogTarget || jurusans[0]?.code || 'TJKT',
@@ -430,7 +439,8 @@ export default function UsersCRUD({
         status: formData.status,
         password: formData.password,
         nisn: formData.nisn,
-        nip: isGuru ? formData.nip : null,
+        nipType: isGuru ? formData.nipType : undefined,
+        nip: isGuru ? serializeTeacherIdentity(formData.nipType, formData.nip) : null,
         jabatan: isGuru ? serializeJabatanList(formData.jabatanList) : null,
         jabatanList: isGuru ? formData.jabatanList : [],
         waliKelasTarget: isGuru && formData.jabatanList.includes('Wali Kelas')
@@ -1825,17 +1835,20 @@ export default function UsersCRUD({
                                 <span className="text-[11px] text-amber-600 dark:text-amber-400 font-mono">NISN: Belum diisi</span>
                               )}
                             </div>
-                          ) : (item.role === 'Guru' || (item.role === 'Super Admin' && item.nip)) ? (
-                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                              {item.nip ? (
-                                <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                                  NIP: {item.nip}
-                                </div>
-                              ) : (
-                                <span className="text-[11px] text-gray-400 dark:text-gray-500 font-mono">NIP/NUPTK: Belum diisi</span>
-                              )}
-                            </div>
-                          ) : null}
+                          ) : (item.role === 'Guru' || (item.role === 'Super Admin' && item.nip)) ? (() => {
+                            const identityBadge = formatTeacherIdentityBadge(item.nip);
+                            return (
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                {identityBadge ? (
+                                  <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                    {identityBadge}
+                                  </div>
+                                ) : (
+                                  <span className="text-[11px] text-gray-400 dark:text-gray-500 font-mono">NIP/NUPTK/NIY: Belum diisi</span>
+                                )}
+                              </div>
+                            );
+                          })() : null}
                         </td>
                         <td className="p-4">
                           {item.role === 'Siswa' ? (() => {
@@ -2164,20 +2177,45 @@ export default function UsersCRUD({
                         </span>
                       </div>
 
-                      {/* NIP / NUPTK */}
+                      {/* NIP / NUPTK / NIY */}
                       <div>
-                        <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
-                          NIP / NUPTK Guru
-                        </label>
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                          <label className="block text-xs font-bold text-gray-700 dark:text-gray-300">
+                            Identitas Kepegawaian ({formData.nipType})
+                          </label>
+                          <div className="inline-flex rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-gray-900 p-0.5 gap-0.5">
+                            {TEACHER_ID_TYPE_OPTIONS.map((opt) => {
+                              const active = formData.nipType === opt.value;
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  onClick={() => setFormData((prev) => ({ ...prev, nipType: opt.value }))}
+                                  title={opt.description}
+                                  className={`px-2.5 py-1 rounded-md text-[11px] font-extrabold transition-all cursor-pointer ${
+                                    active
+                                      ? 'bg-amber-600 text-white shadow-xs'
+                                      : 'text-gray-600 dark:text-gray-300 hover:bg-amber-50 dark:hover:bg-amber-950/50'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                         <input
                           type="text"
                           value={formData.nip}
                           onChange={(e) => setFormData((prev) => ({ ...prev, nip: e.target.value }))}
-                          placeholder="Contoh: 198805122015031002 atau -"
+                          placeholder={
+                            TEACHER_ID_TYPE_OPTIONS.find((o) => o.value === formData.nipType)?.placeholder ||
+                            'Masukkan nomor NIP / NUPTK / NIY'
+                          }
                           className="w-full px-3.5 py-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white placeholder:text-gray-400 focus:ring-2 focus:ring-amber-500 outline-none transition-all font-mono text-xs font-semibold"
                         />
                         <p className="text-[10px] text-amber-800/80 dark:text-amber-300/80 mt-1">
-                          Dipakai otomatis untuk tanda tangan resmi E-Raport, SK, &amp; Berita Acara Pengawas CBT.
+                          Pilih <strong>NIP</strong> (ASN/PPPK), <strong>NUPTK</strong>, atau <strong>NIY</strong> (Yayasan). Label ini akan otomatis tercetak sesuai pilihan pada E-Raport, Leger, &amp; CBT.
                         </p>
                       </div>
 

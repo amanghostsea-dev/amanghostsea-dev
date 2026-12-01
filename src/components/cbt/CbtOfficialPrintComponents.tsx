@@ -3,6 +3,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { KopSuratConfig, DEFAULT_KOP_SURAT_CONFIG } from '@/app/admin/settings/types';
+import { formatTeacherIdentityPrint } from '@/lib/teacher-positions';
 
 /**
  * 🏛️ KOP SURAT RESMI KEDINASAN
@@ -198,9 +199,9 @@ export function CbtOfficialSignatures({
 
   const effectiveSubTitle = subTitle || (
     proctorNip
-      ? `NIP. ${proctorNip}`
+      ? formatTeacherIdentityPrint(proctorNip, 'NIP/NUPTK. -')
       : teacherNip
-        ? `NIP. ${teacherNip}`
+        ? formatTeacherIdentityPrint(teacherNip, 'NIP/NUPTK. -')
         : effectiveRoleTitle === 'Pengawas Ujian'
           ? (subjectName ? `Pengawas Ujian • Mapel: ${subjectName}` : 'Pengawas Ruang Ujian')
           : subjectName
@@ -237,7 +238,7 @@ export function CbtOfficialSignatures({
               </div>
             </div>
             <div className="font-bold underline text-xs">{hName}</div>
-            <div className="text-[10px] text-slate-600">NIP. {hNip}</div>
+            <div className="text-[10px] text-slate-600">{formatTeacherIdentityPrint(hNip, 'NIP. -')}</div>
           </div>
 
           <div className="flex flex-col items-center">
@@ -304,7 +305,7 @@ export function CbtOfficialSignatures({
             <HeadmasterSignatureStroke signatureUrl={null} />
           </div>
           <div className="font-bold underline text-xs">{pName}</div>
-          <div className="text-[10px] text-slate-600">NIP. {pNip}</div>
+          <div className="text-[10px] text-slate-600">{formatTeacherIdentityPrint(pNip, 'NIP. -')}</div>
         </div>
 
         {/* Kolom 3: Guru Mapel */}

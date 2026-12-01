@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { formatTeacherIdentityPrint } from '@/lib/teacher-positions';
 import { 
   Printer, 
   X, 
@@ -1536,9 +1537,7 @@ function SingleParticipantCard({
             {kopConfig.headmasterName || 'Muhammad Irham Habibie, S.Pd'}
           </div>
           <div className="text-[6px] text-slate-500 font-mono leading-tight mt-0.5">
-            {kopConfig.headmasterNip && kopConfig.headmasterNip !== '-'
-              ? `NIP. ${kopConfig.headmasterNip}`
-              : 'NIP. -'}
+            {formatTeacherIdentityPrint(kopConfig.headmasterNip, 'NIP. -')}
           </div>
         </div>
       </div>

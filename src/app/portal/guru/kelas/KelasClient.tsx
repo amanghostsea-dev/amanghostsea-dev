@@ -9,6 +9,7 @@ import {
   Filter
 } from 'lucide-react';
 import Link from 'next/link';
+import { formatTeacherIdentityBadge } from '@/lib/teacher-positions';
 
 export interface StudentItem {
   id: string;
@@ -148,9 +149,9 @@ export default function KelasClient({
             <span>
               Guru: <strong className="text-gray-900 dark:text-white">{teacherName}</strong>
             </span>
-            {teacherNip && (
+            {formatTeacherIdentityBadge(teacherNip) && (
               <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono text-xs border border-slate-200 dark:border-slate-700">
-                NIP: {teacherNip}
+                {formatTeacherIdentityBadge(teacherNip)}
               </span>
             )}
             {effectiveWaliClasses.length > 0 ? (

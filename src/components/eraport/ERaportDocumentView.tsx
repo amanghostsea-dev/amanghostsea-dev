@@ -14,6 +14,7 @@ import {
   formatPromotionStatusLabel,
   inferLevelFromClass,
 } from '@/lib/eraport-types';
+import { formatTeacherIdentityPrint } from '@/lib/teacher-positions';
 
 export interface ERaportDocumentViewProps {
   student: EReportStudentRow;
@@ -343,7 +344,7 @@ export default function ERaportDocumentView({
             <div className="pt-12">
               <div className="font-bold underline text-xs">{signatories.waliKelasName}</div>
               <div className="text-[10px] text-slate-700">
-                {signatories.waliKelasNip ? `NIP/NUPTK. ${signatories.waliKelasNip}` : 'NIP/NUPTK. -'}
+                {formatTeacherIdentityPrint(signatories.waliKelasNip, 'NIP/NUPTK. -')}
               </div>
             </div>
           </div>
@@ -374,7 +375,7 @@ export default function ERaportDocumentView({
           </div>
           <div className="font-bold underline text-xs">{signatories.headmasterName}</div>
           <div className="text-[10px] text-slate-700">
-            {signatories.headmasterNip ? `NIP. ${signatories.headmasterNip}` : 'NIP. -'}
+            {formatTeacherIdentityPrint(signatories.headmasterNip, 'NIP. -')}
           </div>
         </div>
       </div>
