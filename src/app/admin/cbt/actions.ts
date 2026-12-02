@@ -1,9 +1,10 @@
 'use server';
 
 import prisma from '@/lib/prisma';
+import { Prisma } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
-import { isClassOverlap, getEffectiveConflictWindow, CbtTimezone, DEFAULT_CBT_TIMEZONE, parseDateTimeInputToIso } from '@/lib/cbt-schedule';
+import { isClassOverlap, getEffectiveConflictWindow, CbtTimezone, parseDateTimeInputToIso } from '@/lib/cbt-schedule';
 import {
   classifyStudentAttempts,
   normalizeSusulanGradePolicy,
@@ -15,8 +16,7 @@ import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-se
 import { isReligiousVariantParallel, normalizeReligion } from '@/lib/cbt-religion';
 import { getKopSuratConfig, getWebSettings, getCbtTimezone } from '@/lib/settings';
 import { getDynamicClassTargets, ensureDefaultJurusans } from '@/lib/jurusan-service';
-import { clearDeviceSession } from '@/lib/device-session';
-import type { KopSuratConfig } from '@/app/admin/settings/types';
+import { clearDeviceSession, DeviceSessionData } from '@/lib/device-session';
 
 function toSafeDateInTimezone(val?: string | Date | null, tz: CbtTimezone = 'WITA'): Date | null {
   if (!val) return null;
@@ -34,6 +34,16 @@ function generateRandomCbtToken(): string {
     res += chars.charAt(Math.floor(Math.random() * chars.length));
   }
   return res;
+}
+
+function getActionErrorMessage(error: unknown, fallback = 'Terjadi kesalahan sistem.'): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  if (typeof error === 'string' && error.trim() !== '') {
+    return error;
+  }
+  return fallback;
 }
 
 // 🔄 Rotate token periodically (every 5 mins or manual refresh by teacher)
@@ -77,7 +87,7 @@ export async function rotateExamToken(id: string, customToken?: string) {
     // 🏢 SINKRONISASI LEVEL 3: Sesi Terpadu Ruangan (Multi-Jurusan / Multi-Agama / Multi-Paket Serentak)
     // Jika ujian ini berada di ruangan fisik & jadwal waktu yang sama (atau sharedSessionId),
     // sinkronkan token ke SELURUH ujian aktif di ruangan tersebut secara serentak (atomik)!
-    const partnerConditions: any[] = [];
+    const partnerConditions: Prisma.ExamWhereInput[] = [];
     if (current.startTime && current.endTime && current.roomName && current.roomName.trim() !== '') {
       partnerConditions.push({
         startTime: current.startTime,
@@ -85,9 +95,9 @@ export async function rotateExamToken(id: string, customToken?: string) {
         roomName: { equals: current.roomName.trim(), mode: 'insensitive' as const },
       });
     }
-    if ((current as any).sharedSessionId) {
+    if (current.sharedSessionId) {
       partnerConditions.push({
-        sharedSessionId: (current as any).sharedSessionId,
+        sharedSessionId: current.sharedSessionId,
       });
     }
 
@@ -119,8 +129,8 @@ export async function rotateExamToken(id: string, customToken?: string) {
       token: combinedToken,
       updatedAt: updated.updatedAt,
     };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -224,7 +234,7 @@ export async function toggleExamSession(
     });
 
     // 🏢 SINKRONISASI LEVEL 3: Sesi Terpadu Ruangan (Multi-Jurusan / Multi-Agama / Multi-Paket Serentak)
-    const partnerConditions: any[] = [];
+    const partnerConditions: Prisma.ExamWhereInput[] = [];
     if (current.startTime && current.endTime && current.roomName && current.roomName.trim() !== '') {
       partnerConditions.push({
         startTime: current.startTime,
@@ -232,9 +242,9 @@ export async function toggleExamSession(
         roomName: { equals: current.roomName.trim(), mode: 'insensitive' as const },
       });
     }
-    if ((current as any).sharedSessionId) {
+    if (current.sharedSessionId) {
       partnerConditions.push({
-        sharedSessionId: (current as any).sharedSessionId,
+        sharedSessionId: current.sharedSessionId,
       });
     }
 
@@ -263,8 +273,8 @@ export async function toggleExamSession(
         displayToken: token || (updated.token ? updated.token.split('|')[0].trim() : ''),
       }
     };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -318,7 +328,7 @@ export async function updateSusulanSettingsAction(params: {
       },
     });
 
-    const partnerConditions: any[] = [];
+    const partnerConditions: Prisma.ExamWhereInput[] = [];
     if (current.startTime && current.endTime && current.roomName && current.roomName.trim() !== '') {
       partnerConditions.push({
         startTime: current.startTime,
@@ -395,7 +405,7 @@ export async function extendExamRoomSessionAction(
     const combinedToken = currentPrimary ? `${newToken} | ${currentPrimary}` : newToken;
 
     // 1. Update paket ujian utama (jika pasca-jadwal, jangan geser endTime lintas hari)
-    const updated = await prisma.exam.update({
+    await prisma.exam.update({
       where: { id: examId },
       data: {
         status: 'ACTIVE',
@@ -408,7 +418,7 @@ export async function extendExamRoomSessionAction(
     });
 
     // 2. Sinkronkan ke paket ujian paralel di ruangan yang sama
-    const partnerConditions: any[] = [];
+    const partnerConditions: Prisma.ExamWhereInput[] = [];
     if (current.startTime && current.endTime && current.roomName && current.roomName.trim() !== '') {
       partnerConditions.push({
         roomName: { equals: current.roomName.trim(), mode: 'insensitive' as const },
@@ -416,8 +426,8 @@ export async function extendExamRoomSessionAction(
         endTime: current.endTime,
       });
     }
-    if ((current as any).sharedSessionId) {
-      partnerConditions.push({ sharedSessionId: (current as any).sharedSessionId });
+    if (current.sharedSessionId) {
+      partnerConditions.push({ sharedSessionId: current.sharedSessionId });
     }
 
     if (partnerConditions.length > 0) {
@@ -473,8 +483,8 @@ export async function extendExamRoomSessionAction(
       additionalMinutes,
       message: `Waktu ujian berhasil diperpanjang +${additionalMinutes} menit. TOKEN BARU DIRILIS: ${newToken}`,
     };
-  } catch (error: any) {
-    return { error: error.message || 'Gagal memperpanjang waktu ujian.' };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error, 'Gagal memperpanjang waktu ujian.') };
   }
 }
 
@@ -600,8 +610,8 @@ export async function checkExamScheduleConflict(params: {
     }
 
     return { hasConflict: false, conflicts: [] };
-  } catch (error: any) {
-    return { error: error.message, hasConflict: false, conflicts: [] };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error), hasConflict: false, conflicts: [] };
   }
 }
 
@@ -682,8 +692,8 @@ export async function createExam(data: {
     revalidatePath('/portal/siswa');
     revalidatePath('/portal/pengawas/cbt');
     return { success: true, data: exam };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -788,8 +798,8 @@ export async function updateExam(
     revalidatePath('/portal/siswa');
     revalidatePath('/portal/pengawas/cbt');
     return { success: true, data: updated };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -889,8 +899,8 @@ export async function batchUpdateExamSchedules(
     revalidatePath('/portal/siswa/cbt');
     revalidatePath('/portal/siswa');
     return { success: true, count: updatedExams.length, data: updatedExams };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -938,8 +948,8 @@ export async function batchCreateExamsWithSchedule(
     revalidatePath('/portal/siswa/cbt');
     revalidatePath('/portal/siswa');
     return { success: true, count: created.length, data: created };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -968,8 +978,8 @@ export async function deleteExam(id: string) {
     revalidatePath('/admin/cbt');
     revalidatePath('/portal/siswa/cbt');
     return { success: true };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -1041,8 +1051,8 @@ export async function createQuestion(data: {
 
     revalidatePath(`/admin/cbt/${data.examId}`);
     return { success: true, data: question };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -1098,8 +1108,8 @@ export async function createBatchQuestions(
     revalidatePath('/admin/cbt');
     revalidatePath(`/portal/siswa/cbt/${examId}`);
     return { success: true, count: created.length, data: created };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -1133,8 +1143,8 @@ export async function updateQuestion(
 
     revalidatePath(`/admin/cbt/${examId}`);
     return { success: true, data: updated };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -1148,8 +1158,8 @@ export async function deleteQuestion(questionId: string, examId: string) {
     await prisma.examQuestion.delete({ where: { id: questionId } });
     revalidatePath(`/admin/cbt/${examId}`);
     return { success: true };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -1176,8 +1186,8 @@ export async function deleteBulkQuestions(questionIds: string[], examId: string)
 
     revalidatePath(`/admin/cbt/${examId}`);
     return { success: true, count: res.count };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -1197,8 +1207,8 @@ export async function deleteAllQuestions(examId: string) {
 
     revalidatePath(`/admin/cbt/${examId}`);
     return { success: true, count: res.count };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -1260,9 +1270,9 @@ export async function autoDistributeExamPointsAction(
       totalQuestions: count,
       message: `Nilai berhasil dibagi rata! Setiap soal (${count} butir) kini bernilai ${pointsPerQuestion} poin (Total: ${Math.round(pointsPerQuestion * count * 100) / 100} poin).`,
     };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error auto-distributing exam points:', error);
-    return { success: false, error: error.message || 'Gagal membagikan nilai soal secara otomatis.' };
+    return { success: false, error: getActionErrorMessage(error, 'Gagal membagikan nilai soal secara otomatis.') };
   }
 }
 
@@ -1291,8 +1301,8 @@ export async function reorderExamQuestions(examId: string, orderedQuestionIds: s
 
     revalidatePath(`/admin/cbt/${examId}`);
     return { success: true };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -1348,8 +1358,8 @@ export async function moveQuestionOrder(
 
     revalidatePath(`/admin/cbt/${examId}`);
     return { success: true };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -1363,8 +1373,8 @@ export async function deleteAttempt(attemptId: string, examId: string) {
     await prisma.examAttempt.delete({ where: { id: attemptId } });
     revalidatePath(`/admin/cbt/${examId}`);
     return { success: true };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -1439,8 +1449,8 @@ export async function deleteBulkAttempts(attemptIds: string[], examId: string) {
       success: true,
       deletedCount: deletedRes.count,
     };
-  } catch (error: any) {
-    return { error: error.message || 'Gagal menghapus data nilai secara kolektif.' };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error, 'Gagal menghapus data nilai secara kolektif.') };
   }
 }
 
@@ -1912,8 +1922,8 @@ export async function resetStudentAttemptAction(attemptId: string) {
       success: true,
       message: `Pengerjaan ujian siswa "${attempt.studentName}" berhasil di-reset. Siswa kini dapat mengerjakan ulang ujian.`
     };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -2082,8 +2092,8 @@ export async function syncCbtScoresToStudentGradesAction(
       message: `Berhasil menyinkronkan nilai ${syncedCount} siswa dari ujian "${exam.title}" ke Buku Nilai Siswa / Raport Guru!`,
       syncedCount,
     };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -2136,9 +2146,9 @@ export async function assignExamProctorAction(examId: string, input: AssignProct
       message: `Pengawas untuk ujian "${updated.title}" berhasil di-plotting ke ${updated.roomName} (${updated.proctorName || 'Belum dipilih'})!`,
       exam: updated,
     };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error assigning proctor:', error);
-    return { error: error.message || 'Gagal menyimpan penugasan pengawas.' };
+    return { error: getActionErrorMessage(error, 'Gagal menyimpan penugasan pengawas.') };
   }
 }
 
@@ -2188,7 +2198,7 @@ export async function proctorResetStudentLoginAction(attemptId: string) {
     const elapsedMs = Date.now() - new Date(attempt.startedAt).getTime();
     const shouldRefreshStartedAt = elapsedMs >= totalDurationMs || attempt.status === 'SUBMITTED';
 
-    const updateData: any = {
+    const updateData: Prisma.ExamAttemptUpdateInput = {
       status: 'IN_PROGRESS',
       isBlocked: false,
       proctorNotes: updatedNotes,
@@ -2197,8 +2207,8 @@ export async function proctorResetStudentLoginAction(attemptId: string) {
     if (shouldRefreshStartedAt) {
       updateData.startedAt = new Date();
       updateData.submittedAt = null;
-      updateData.score = null;
-      updateData.totalCorrect = null;
+      updateData.score = 0;
+      updateData.totalCorrect = 0;
     }
 
     const updated = await prisma.examAttempt.update({
@@ -2236,8 +2246,8 @@ export async function proctorResetStudentLoginAction(attemptId: string) {
       message: `Siswa "${attempt.studentName}" berhasil di-reset. Kunci pelanggaran dibuka dan siswa dapat langsung melanjutkan ujian!`,
       attempt: updated,
     };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -2274,8 +2284,8 @@ export async function proctorAddExtraTimeAction(attemptId: string, additionalMin
       message: `Berhasil menambahkan waktu dispensasi +${additionalMinutes} menit untuk ${attempt.studentName}. Total tambahan: +${nextExtra} menit.`,
       attempt: updated,
     };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -2335,8 +2345,8 @@ export async function proctorToggleBlockAction(attemptId: string, shouldBlock: b
         : `Blokir untuk siswa "${attempt.studentName}" telah dicabut.`,
       attempt: updated,
     };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -2381,7 +2391,7 @@ export async function proctorUnlockStrike2Action(attemptId: string, proctorName?
     const elapsedMs = Date.now() - new Date(attempt.startedAt).getTime();
     const shouldRefreshStartedAt = elapsedMs >= totalDurationMs || attempt.status === 'SUBMITTED';
 
-    const updateData: any = {
+    const updateData: Prisma.ExamAttemptUpdateInput = {
       status: 'IN_PROGRESS',
       isBlocked: false,
       proctorNotes: updatedNotes,
@@ -2390,8 +2400,8 @@ export async function proctorUnlockStrike2Action(attemptId: string, proctorName?
     if (shouldRefreshStartedAt) {
       updateData.startedAt = new Date();
       updateData.submittedAt = null;
-      updateData.score = null;
-      updateData.totalCorrect = null;
+      updateData.score = 0;
+      updateData.totalCorrect = 0;
     }
 
     const updated = await prisma.examAttempt.update({
@@ -2428,8 +2438,8 @@ export async function proctorUnlockStrike2Action(attemptId: string, proctorName?
       message: `Izin melanjutkan ujian berhasil diberikan untuk "${attempt.studentName}". Layar siswa terbuka kembali dan tercatat di Berita Acara (BAP)!`,
       attempt: updated,
     };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -2472,7 +2482,7 @@ export async function proctorUnlockFatalStrike4Action(attemptId: string, proctor
     const elapsedMs = Date.now() - new Date(attempt.startedAt).getTime();
     const shouldRefreshStartedAt = elapsedMs >= totalDurationMs || attempt.status === 'SUBMITTED';
 
-    const updateData: any = {
+    const updateData: Prisma.ExamAttemptUpdateInput = {
       status: 'IN_PROGRESS',
       isBlocked: false,
       proctorNotes: updatedNotes,
@@ -2481,8 +2491,8 @@ export async function proctorUnlockFatalStrike4Action(attemptId: string, proctor
     if (shouldRefreshStartedAt) {
       updateData.startedAt = new Date();
       updateData.submittedAt = null;
-      updateData.score = null;
-      updateData.totalCorrect = null;
+      updateData.score = 0;
+      updateData.totalCorrect = 0;
     }
 
     const updated = await prisma.examAttempt.update({
@@ -2519,8 +2529,8 @@ export async function proctorUnlockFatalStrike4Action(attemptId: string, proctor
       message: `Izin darurat terakhir berhasil diberikan untuk "${attempt.studentName}". Layar siswa terbuka kembali dan tercatat di Berita Acara (BAP)!`,
       attempt: updated,
     };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -2544,7 +2554,7 @@ export async function adminUnblockStrike3Action(attemptId: string, adminName?: s
     const noteEntry = `[ADMIN_UNBLOCK] Suspend Pelanggaran ke-3 dicabut oleh Admin Utama (${aName}) pada ${timeStr}. Siswa diberi dispensasi resmi melanjutkan ujian.`;
 
     // 🧹 Bersihkan tag blokir lama agar tidak memicu deteksi blokir berulang
-    let cleanedNotes = (attempt.proctorNotes || '')
+    const cleanedNotes = (attempt.proctorNotes || '')
       .replace(/\[STRIKE_3_BLOKIR\][^|]*/g, '')
       .replace(/\[STRIKE_4_FATAL\][^|]*/g, '')
       .replace(/\[DISKUALIFIKASI_FINAL\][^|]*/g, '')
@@ -2563,7 +2573,7 @@ export async function adminUnblockStrike3Action(attemptId: string, adminName?: s
     const elapsedMs = Date.now() - new Date(attempt.startedAt).getTime();
     const shouldRefreshStartedAt = elapsedMs >= totalDurationMs || attempt.status === 'SUBMITTED';
 
-    const updateData: any = {
+    const updateData: Prisma.ExamAttemptUpdateInput = {
       status: 'IN_PROGRESS',
       isBlocked: false,
       tabSwitchCount: 3, // Tetap di angka 3 dengan tag dispensasi aktif [ADMIN_UNBLOCK_ACTIVE]
@@ -2573,8 +2583,8 @@ export async function adminUnblockStrike3Action(attemptId: string, adminName?: s
     if (shouldRefreshStartedAt) {
       updateData.startedAt = new Date();
       updateData.submittedAt = null;
-      updateData.score = null;
-      updateData.totalCorrect = null;
+      updateData.score = 0;
+      updateData.totalCorrect = 0;
     }
 
     const updated = await prisma.examAttempt.update({
@@ -2614,8 +2624,8 @@ export async function adminUnblockStrike3Action(attemptId: string, adminName?: s
       message: `Suspend akun siswa "${attempt.studentName}" berhasil dibuka oleh Admin Utama! Siswa dapat langsung melanjutkan ujian.`,
       attempt: updated,
     };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -2650,7 +2660,7 @@ export async function adminUnblockAllStrike3Action(examId: string, adminName?: s
 
     await prisma.$transaction(
       suspendedAttempts.map((att) => {
-        let cleanedNotes = (att.proctorNotes || '')
+        const cleanedNotes = (att.proctorNotes || '')
           .replace(/\[STRIKE_3_BLOKIR\][^|]*/g, '')
           .replace(/\[STRIKE_4_FATAL\][^|]*/g, '')
           .replace(/\[DISKUALIFIKASI_FINAL\][^|]*/g, '')
@@ -2705,8 +2715,8 @@ export async function adminUnblockAllStrike3Action(examId: string, adminName?: s
       count: suspendedAttempts.length,
       message: `Berhasil membuka suspend ${suspendedAttempts.length} siswa sekaligus! Seluruh siswa dapat langsung melanjutkan ujian.`,
     };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -2804,8 +2814,8 @@ export async function getGlobalSuspendedStudentsAction(): Promise<{
         status: att.status,
       })),
     };
-  } catch (error: any) {
-    return { success: false, error: error.message, data: [] };
+  } catch (error: unknown) {
+    return { success: false, error: getActionErrorMessage(error), data: [] };
   }
 }
 
@@ -2852,7 +2862,7 @@ export async function adminUnblockGlobalAllStrike3Action(adminName?: string) {
 
     await prisma.$transaction(
       suspendedAttempts.map((att) => {
-        let cleanedNotes = (att.proctorNotes || '')
+        const cleanedNotes = (att.proctorNotes || '')
           .replace(/\[STRIKE_3_BLOKIR\][^|]*/g, '')
           .replace(/\[STRIKE_4_FATAL\][^|]*/g, '')
           .replace(/\[DISKUALIFIKASI_FINAL\][^|]*/g, '')
@@ -2904,8 +2914,8 @@ export async function adminUnblockGlobalAllStrike3Action(adminName?: string) {
       count: suspendedAttempts.length,
       message: `Berhasil membuka suspend ${suspendedAttempts.length} siswa di seluruh sekolah sekaligus! Semua akun dapat langsung melanjutkan ujian.`,
     };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -2987,8 +2997,8 @@ export async function getGlobalStudentLoginsAction(options?: {
       }),
     ]);
 
-    const sessionMapByName = new Map<string, any>();
-    const sessionMapByUserId = new Map<string, any>();
+    const sessionMapByName = new Map<string, Partial<DeviceSessionData>>();
+    const sessionMapByUserId = new Map<string, Partial<DeviceSessionData>>();
     const activeUserIds: string[] = [];
 
     const SESSION_TIMEOUT_MS = 30 * 60 * 1000; // 30 menit toleransi inaktivitas sesi
@@ -3014,7 +3024,7 @@ export async function getGlobalStudentLoginsAction(options?: {
     }
 
     // Ambil identitas User siswa yang sedang memiliki sesi aktif untuk pemetaan via NISN
-    const sessionMapByNis = new Map<string, any>();
+    const sessionMapByNis = new Map<string, Partial<DeviceSessionData>>();
     if (activeUserIds.length > 0) {
       try {
         const users = await prisma.user.findMany({
@@ -3107,14 +3117,14 @@ export async function getGlobalStudentLoginsAction(options?: {
       submittedCount,
       totalCount: attempts.length,
     };
-  } catch (error: any) {
+  } catch (error: unknown) {
     return {
       success: false,
       data: [],
       activeCount: 0,
       submittedCount: 0,
       totalCount: 0,
-      error: error.message,
+      error: getActionErrorMessage(error),
     };
   }
 }
@@ -3176,8 +3186,8 @@ export async function adminResetStudentSessionAction(attemptId: string, adminNam
       success: true,
       message: `Sesi siswa "${attempt.studentName}" berhasil di-reset! Siswa dapat login kembali di perangkat baru dengan aman.`,
     };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -3244,8 +3254,8 @@ export async function proctorForceSubmitAction(attemptId: string) {
       message: `Lembar ujian siswa "${attempt.studentName}" berhasil dikumpulkan paksa oleh pengawas! Skor terhitung: ${Math.round(score)}.`,
       attempt: updated,
     };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -3463,8 +3473,8 @@ export async function getCbtStudentCardsDataAction(options?: GetCbtStudentCardsO
         endTime: e.endTime ? e.endTime.toISOString() : null,
       })),
     };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -3531,8 +3541,8 @@ export async function saveSchoolStampAndSignatureAction(data: {
       message: 'Stempel dan tanda tangan resmi sekolah berhasil disimpan permanen!',
       kopSuratConfig: updatedKopSurat,
     };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -3569,8 +3579,8 @@ export async function saveCbtTimezone(timezone: CbtTimezone) {
     revalidatePath('/ujian');
 
     return { success: true, timezone };
-  } catch (error: any) {
-    return { error: error.message };
+  } catch (error: unknown) {
+    return { error: getActionErrorMessage(error) };
   }
 }
 
@@ -3615,8 +3625,8 @@ export async function exportExamQuestionsAction(examId: string) {
         order: q.order,
       })),
     };
-  } catch (error: any) {
-    return { success: false, error: error.message || 'Gagal mengambil data bank soal.' };
+  } catch (error: unknown) {
+    return { success: false, error: getActionErrorMessage(error, 'Gagal mengambil data bank soal.') };
   }
 }
 

@@ -1,14 +1,12 @@
 import prisma from '@/lib/prisma';
+import { Prisma } from '@prisma/client';
 import Link from 'next/link';
-import { notFound, redirect } from 'next/navigation';
+import { notFound } from 'next/navigation';
 import { cookies } from 'next/headers';
-import ProctorLiveConsole from './ProctorLiveConsole';
+import ProctorLiveConsole, { ProctorAttemptItem } from './ProctorLiveConsole';
 import { getKopSuratConfig } from '@/lib/settings';
 import {
-  isAllLevelTarget,
-  parseClassTargets,
   isClassTargetMatch,
-  isClassOverlap,
   isExamTokenActive,
 } from '@/lib/cbt-schedule';
 import { normalizeReligion, ReligionCode } from '@/lib/cbt-religion';
@@ -44,8 +42,8 @@ export default async function ProctorLiveConsolePage({
 
   let authName = rawAuthName;
   let authUser = rawAuthUser;
-  try { authName = decodeURIComponent(rawAuthName).trim(); } catch {}
-  try { authUser = decodeURIComponent(rawAuthUser).trim(); } catch {}
+  try { authName = decodeURIComponent(rawAuthName).trim(); } catch { }
+  try { authUser = decodeURIComponent(rawAuthUser).trim(); } catch { }
 
   const [exam, kopSuratConfig, activeSubjects] = await Promise.all([
     prisma.exam.findUnique({
@@ -130,23 +128,20 @@ export default async function ProctorLiveConsolePage({
     return (
       <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6 font-sans">
         <div
-          className={`max-w-md w-full bg-slate-900 rounded-3xl p-8 text-center space-y-4 shadow-2xl border ${
-            isRegularScheduleLock ? 'border-amber-500/35' : 'border-rose-500/30'
-          }`}
+          className={`max-w-md w-full bg-slate-900 rounded-3xl p-8 text-center space-y-4 shadow-2xl border ${isRegularScheduleLock ? 'border-amber-500/35' : 'border-rose-500/30'
+            }`}
         >
           <div
-            className={`w-14 h-14 rounded-full flex items-center justify-center mx-auto text-2xl font-black ${
-              isRegularScheduleLock
-                ? 'bg-amber-500/20 text-amber-400'
-                : 'bg-rose-500/20 text-rose-400'
-            }`}
+            className={`w-14 h-14 rounded-full flex items-center justify-center mx-auto text-2xl font-black ${isRegularScheduleLock
+              ? 'bg-amber-500/20 text-amber-400'
+              : 'bg-rose-500/20 text-rose-400'
+              }`}
           >
             {isRegularScheduleLock ? '⏳' : '🔒'}
           </div>
           <h2
-            className={`text-xl font-black ${
-              isRegularScheduleLock ? 'text-amber-300' : 'text-rose-300'
-            }`}
+            className={`text-xl font-black ${isRegularScheduleLock ? 'text-amber-300' : 'text-rose-300'
+              }`}
           >
             {isRegularScheduleLock
               ? 'Ruang Pengawas Khusus Sesi Susulan'
@@ -195,7 +190,7 @@ export default async function ProctorLiveConsolePage({
   const effectiveTargetReligion = getExamEffectiveReligion(exam.targetReligion, exam.subject, exam.title);
 
   // 🏢 SESI TERPADU RUANGAN (LEVEL 3): Multi-Jurusan / Multi-Agama / Multi-Paket dalam 1 Ruangan & Jadwal yang Sama
-  let partnerExams: Array<{
+  const partnerExams: Array<{
     id: string;
     title: string;
     subject: string;
@@ -206,7 +201,7 @@ export default async function ProctorLiveConsolePage({
   }> = [];
 
   if (exam.startTime && exam.endTime) {
-    const roomConditions: any[] = [];
+    const roomConditions: Prisma.ExamWhereInput[] = [];
     if (exam.roomName && exam.roomName.trim() !== '') {
       roomConditions.push({
         roomName: { equals: exam.roomName.trim(), mode: 'insensitive' as const },
@@ -214,9 +209,9 @@ export default async function ProctorLiveConsolePage({
         endTime: exam.endTime,
       });
     }
-    if ((exam as any).sharedSessionId) {
+    if (exam.sharedSessionId) {
       roomConditions.push({
-        sharedSessionId: (exam as any).sharedSessionId,
+        sharedSessionId: exam.sharedSessionId,
       });
     }
 
@@ -269,6 +264,8 @@ export default async function ProctorLiveConsolePage({
       extraTimeMinutes: true,
       isBlocked: true,
       proctorNotes: true,
+      sessionType: true,
+      attemptRound: true,
       startedAt: true,
       submittedAt: true,
     },
@@ -466,7 +463,7 @@ export default async function ProctorLiveConsolePage({
         targetReligion: exam.targetReligion,
       }}
       scheduledStudents={scheduledStudents}
-      initialAttempts={initialAttempts as any}
+      initialAttempts={initialAttempts as unknown as ProctorAttemptItem[]}
       kopSuratConfig={kopSuratConfig}
       currentUser={currentUser}
       parallelExams={partnerExams}
