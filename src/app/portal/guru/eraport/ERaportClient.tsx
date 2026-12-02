@@ -61,6 +61,7 @@ import {
   formatShortSubjectName,
   formatShortTeacherName,
 } from '@/lib/subject-code';
+import { parseSusulanGradeNote } from '@/lib/cbt-susulan';
 import type { TeacherEReportAccess } from '@/lib/eraport-service';
 import type { KopSuratConfig } from '@/app/admin/settings/types';
 import {
@@ -1297,11 +1298,14 @@ export default function ERaportClient({
                               </td>
                             );
                           }
+                          const susulanInfo = parseSusulanGradeNote(item.notes);
                           return (
                             <td
                               key={subj.id}
-                              title={`${subj.shortName}: ${item.finalScore} (${item.isPassed ? 'Tuntas' : 'Di bawah KKM ' + subj.kkm})`}
-                              className={`py-2.5 px-2 text-center font-bold border-r border-slate-100 dark:border-slate-800/60 ${
+                              title={`${subj.shortName}: ${item.finalScore} (${
+                                item.isPassed ? 'Tuntas' : 'Di bawah KKM ' + subj.kkm
+                              })${susulanInfo ? `\n${susulanInfo.teacherNotice}` : ''}`}
+                              className={`py-2 px-2 text-center font-bold border-r border-slate-100 dark:border-slate-800/60 ${
                                 !item.isPassed
                                   ? 'text-rose-600 dark:text-rose-400 bg-rose-50/70 dark:bg-rose-950/30'
                                   : item.finalScore >= 88
@@ -1309,7 +1313,20 @@ export default function ERaportClient({
                                   : 'text-slate-800 dark:text-slate-100'
                               }`}
                             >
-                              {item.finalScore}
+                              <div>{item.finalScore}</div>
+                              {susulanInfo && (
+                                <div
+                                  className={`mt-0.5 inline-block px-1 py-0.5 rounded text-[8.5px] font-extrabold leading-none ${
+                                    susulanInfo.isImprovedBySusulan
+                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                                      : susulanInfo.isPureSusulan
+                                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200'
+                                      : 'bg-violet-100 text-violet-800 dark:bg-violet-900/60 dark:text-violet-200'
+                                  }`}
+                                >
+                                  {susulanInfo.badgeText}
+                                </div>
+                              )}
                             </td>
                           );
                         })}

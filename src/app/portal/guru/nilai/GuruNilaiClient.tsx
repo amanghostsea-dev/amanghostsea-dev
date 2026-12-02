@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Award,
-  BookOpen,
   GraduationCap,
   Users,
   Save,
@@ -11,10 +10,6 @@ import {
   AlertCircle,
   X,
   Printer,
-  Clock,
-  UserCheck,
-  Check,
-  ArrowRight,
   TrendingUp,
   Sparkles,
   Search,
@@ -35,6 +30,7 @@ import {
   saveSubjectCompetencyConfigAction,
 } from './actions';
 import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
+import { parseSusulanGradeNote } from '@/lib/cbt-susulan';
 import {
   EMPTY_COMPETENCY_CONFIG,
   SubjectCompetencyConfig,
@@ -111,19 +107,36 @@ export default function GuruNilaiClient({
   const dirtySubjectIdsRef = useRef<Set<string>>(new Set());
   const latestRequestRef = useRef<number>(0);
 
-  // Sinkronkan cache & state saat props server berubah
-  useEffect(() => {
+  // Sinkronkan state saat props server berubah (sesuai aturan React 19 tanpa cascading effect)
+  const [syncedServerKey, setSyncedServerKey] = useState(
+    () => `${activeSubject?.id || ''}::${initialGrades.length}`
+  );
+  const [syncedInitialGrades, setSyncedInitialGrades] = useState(initialGrades);
+  const [syncedInitialComp, setSyncedInitialComp] = useState(initialCompetencyConfig);
+
+  if (
+    initialGrades !== syncedInitialGrades ||
+    initialCompetencyConfig !== syncedInitialComp ||
+    syncedServerKey !== `${activeSubject?.id || ''}::${initialGrades.length}`
+  ) {
     const subId = activeSubject?.id || '';
-    if (subId) {
-      gradesCacheRef.current[subId] = initialGrades;
-      compCacheRef.current[subId] = initialCompetencyConfig;
-    }
+    setSyncedInitialGrades(initialGrades);
+    setSyncedInitialComp(initialCompetencyConfig);
+    setSyncedServerKey(`${subId}::${initialGrades.length}`);
     setGrades(initialGrades);
     setCompConfig(initialCompetencyConfig);
     setSelectedSubjectId(subId);
     setLoadedSubjectId(subId);
     setIsLoadingSubject(false);
     setIsRefreshingCached(false);
+  }
+
+  useEffect(() => {
+    const subId = activeSubject?.id || '';
+    if (subId) {
+      gradesCacheRef.current[subId] = initialGrades;
+      compCacheRef.current[subId] = initialCompetencyConfig;
+    }
   }, [initialGrades, initialCompetencyConfig, activeSubject?.id]);
 
   // Preload 1-2 mapel berikutnya di background agar pindah mapel terasa instan
@@ -433,6 +446,19 @@ export default function GuruNilaiClient({
   ).length;
 
   const passRate = evaluatedGrades.length > 0 ? Math.round((passedCount / evaluatedGrades.length) * 100) : 100;
+
+  const susulanGradesSummary = grades.reduce(
+    (acc, g) => {
+      const info = parseSusulanGradeNote(g.notes);
+      if (info) {
+        acc.total += 1;
+        if (info.isImprovedBySusulan) acc.improved += 1;
+        if (info.isPureSusulan) acc.pure += 1;
+      }
+      return acc;
+    },
+    { total: 0, improved: 0, pure: 0 }
+  );
 
   if (subjects.length === 0 || !currentSubject) {
     return (
@@ -756,6 +782,24 @@ export default function GuruNilaiClient({
         </div>
       )}
 
+      {/* Banner Notifikasi Siswa Ujian Susulan */}
+      {susulanGradesSummary.total > 0 && (
+        <div className="rounded-2xl border border-violet-200 dark:border-violet-800/60 bg-violet-50/90 dark:bg-violet-950/30 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-violet-900 dark:text-violet-200 font-semibold">
+            <Sparkles size={16} className="text-violet-600 dark:text-violet-400 shrink-0" />
+            <span>
+              Tercatat <strong>{susulanGradesSummary.total} siswa</strong> mengikuti <strong>Ujian Susulan</strong> pada mata pelajaran ini
+              {susulanGradesSummary.improved > 0 && (
+                <> • <strong className="text-emerald-700 dark:text-emerald-300">{susulanGradesSummary.improved} siswa</strong> meraih nilai tertinggi baru setelah susulan</>
+              )}
+              {susulanGradesSummary.pure > 0 && (
+                <> • <strong>{susulanGradesSummary.pure} siswa</strong> susulan murni</>
+              )}. Nilai otomatis tersinkron ke Leger E-Raport.
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Spreadsheet Matrix Table */}
       <div className="bg-white dark:bg-gray-900 rounded-3xl border border-gray-100 dark:border-gray-800 shadow-sm overflow-hidden">
         <div className="p-6 border-b border-gray-100 dark:border-gray-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -850,6 +894,7 @@ export default function GuruNilaiClient({
                 const displayPredicate = isEvaluated ? computeGradePredicate(finalScore) : '-';
                 const isPassed = isEvaluated && finalScore >= kkm;
                 const isRowSaving = rowSavingId === g.id;
+                const susulanInfo = parseSusulanGradeNote(g.notes);
                 const compOverride = resolveStudentCompetencyOverride(compConfig, g.studentId, g.studentName);
                 const isManualMode = compOverride?.mode === 'manual';
                 const compPreview = buildHybridCompetencyDescription({
@@ -870,13 +915,28 @@ export default function GuruNilaiClient({
 
                     {/* Student Info */}
                     <td className="py-3 px-4">
-                      <div>
+                      <div className="space-y-1">
                         <span className="font-bold text-gray-900 dark:text-white block text-sm">
                           {g.studentName}
                         </span>
-                        <span className="text-xs text-gray-400 font-mono">
+                        <span className="text-xs text-gray-400 font-mono block">
                           NIS: {g.studentNis || '10293847'}
                         </span>
+                        {susulanInfo && (
+                          <div
+                            title={susulanInfo.teacherNotice}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold border leading-tight ${
+                              susulanInfo.isImprovedBySusulan
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
+                                : susulanInfo.isPureSusulan
+                                ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800'
+                                : 'bg-violet-50 text-violet-800 border-violet-200 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800'
+                            }`}
+                          >
+                            <Sparkles size={10} className="shrink-0" />
+                            <span>{susulanInfo.teacherNotice}</span>
+                          </div>
+                        )}
                       </div>
                     </td>
 
@@ -921,6 +981,14 @@ export default function GuruNilaiClient({
                       <span className="font-black text-sm text-gray-900 dark:text-white block">
                         {isEvaluated ? finalScore : '-'}
                       </span>
+                      {susulanInfo?.isImprovedBySusulan && (
+                        <span
+                          title={susulanInfo.teacherNotice}
+                          className="block text-[9.5px] font-extrabold text-violet-600 dark:text-violet-300 mt-0.5"
+                        >
+                          Nilai Tertinggi Susulan
+                        </span>
+                      )}
                       {isPartial && (
                         <span
                           title="Dihitung proporsional dari komponen nilai yang sudah terisi (> 0)"

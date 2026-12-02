@@ -33,6 +33,7 @@ import {
 import { getExamScheduleDetails, getExamScheduleState } from '@/lib/cbt-schedule';
 import { formatTeacherIdentityPrint } from '@/lib/teacher-positions';
 import { computeSmartReportScore } from '@/lib/subject-seed';
+import { parseSusulanGradeNote } from '@/lib/cbt-susulan';
 import type {
   EReportSettingsConfig,
   EReportSignatoryInfo,
@@ -911,6 +912,32 @@ export default function SiswaDashboardClient({
               </div>
             </div>
 
+            {/* Banner Notifikasi Nilai Ujian Susulan untuk Siswa & Wali Siswa */}
+            {(() => {
+              const susulanEntries = fullGrades
+                .map((g) => ({ subject: g.subject, info: parseSusulanGradeNote(g.notes) }))
+                .filter((x): x is { subject: string; info: NonNullable<ReturnType<typeof parseSusulanGradeNote>> } => Boolean(x.info));
+
+              if (susulanEntries.length === 0) return null;
+              return (
+                <div className="rounded-2xl border border-violet-200 dark:border-violet-800/60 bg-violet-50/90 dark:bg-violet-950/30 p-4 space-y-2">
+                  <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-violet-900 dark:text-violet-200">
+                    <Sparkles size={16} className="text-violet-600 dark:text-violet-400 shrink-0" />
+                    <span>
+                      Informasi Nilai Ujian Susulan ({susulanEntries.length} Mata Pelajaran)
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    {susulanEntries.map((entry, i) => (
+                      <p key={i} className="text-xs text-violet-800 dark:text-violet-300 leading-snug">
+                        • <strong>{entry.subject}:</strong> {entry.info.studentNotice}
+                      </p>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* GPA Summary Cards */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm">
@@ -1023,6 +1050,7 @@ export default function SiswaDashboardClient({
                         const finalScore = isEvaluated ? computeItemFinalScore(g) : 0;
                         const kkm = g.kkm || 75;
                         const isPassed = isEvaluated ? finalScore >= kkm : false;
+                        const susulanInfo = parseSusulanGradeNote(g.notes);
 
                         return (
                           <tr key={g.id || idx} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors">
@@ -1083,9 +1111,28 @@ export default function SiswaDashboardClient({
                             {/* Nilai UAS / CBT */}
                             <td className="py-4 px-4 text-center font-semibold text-slate-700 dark:text-slate-300">
                               {g.finalExam > 0 ? (
-                                <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded-lg border border-emerald-200/60 dark:border-emerald-800/40" title="Skor murni ujian CBT">
-                                  {g.finalExam}
-                                </span>
+                                <div className="inline-flex flex-col items-center gap-1">
+                                  <span
+                                    className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded-lg border border-emerald-200/60 dark:border-emerald-800/40"
+                                    title={susulanInfo ? susulanInfo.studentNotice : 'Skor murni ujian CBT'}
+                                  >
+                                    {g.finalExam}
+                                  </span>
+                                  {susulanInfo && (
+                                    <span
+                                      title={susulanInfo.studentNotice}
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border max-w-[210px] leading-tight text-left ${
+                                        susulanInfo.isImprovedBySusulan
+                                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                                          : susulanInfo.isPureSusulan
+                                          ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+                                          : 'bg-violet-50 text-violet-800 border-violet-200 dark:bg-violet-950/40 dark:text-violet-300 dark:border-violet-800'
+                                      }`}
+                                    >
+                                      {susulanInfo.studentNotice}
+                                    </span>
+                                  )}
+                                </div>
                               ) : (
                                 <span className="text-slate-400">-</span>
                               )}

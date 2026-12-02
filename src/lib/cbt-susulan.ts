@@ -316,3 +316,104 @@ export function evaluateProctorRoomAccess(params: {
     reason: 'UNAUTHORIZED',
   };
 }
+
+export interface ParsedSusulanGradeNote {
+  isSusulan: boolean;
+  isPureSusulan: boolean;
+  regulerScore: number | null;
+  susulanScore: number | null;
+  finalScore: number | null;
+  policy: SusulanGradePolicy;
+  isImprovedBySusulan: boolean;
+  badgeText: string;
+  teacherNotice: string;
+  studentNotice: string;
+}
+
+/**
+ * Parse structured CBT dual-session audit text from `StudentGrade.notes`
+ * to surface clear susulan & highest-score notifications for teachers, Leger, and students/parents.
+ */
+export function parseSusulanGradeNote(notes?: string | null): ParsedSusulanGradeNote | null {
+  const raw = (notes || '').trim();
+  if (!raw) return null;
+
+  const dualMatch = raw.match(
+    /Terjadwal:\s*(\d+)\s*\|\s*Susulan:\s*(\d+)\s*(?:→|->)\s*Final\s*\(([A-Z_]+)\):\s*(\d+)/i
+  );
+  if (dualMatch) {
+    const regulerScore = Number(dualMatch[1]);
+    const susulanScore = Number(dualMatch[2]);
+    const policy = normalizeSusulanGradePolicy(dualMatch[3]);
+    const finalScore = Number(dualMatch[4]);
+    const isImprovedBySusulan = susulanScore > regulerScore;
+
+    if (isImprovedBySusulan) {
+      return {
+        isSusulan: true,
+        isPureSusulan: false,
+        regulerScore,
+        susulanScore,
+        finalScore,
+        policy,
+        isImprovedBySusulan: true,
+        badgeText: `Susulan ${regulerScore}→${susulanScore}`,
+        teacherNotice: `Ujian Susulan • Nilai Tertinggi Baru (${regulerScore} → ${susulanScore}, Final ${policy}: ${finalScore})`,
+        studentNotice: `Meraih Nilai Tertinggi Setelah Ujian Susulan: ${finalScore} (Awal: ${regulerScore} → Susulan: ${susulanScore})`,
+      };
+    }
+
+    if (susulanScore === regulerScore) {
+      return {
+        isSusulan: true,
+        isPureSusulan: false,
+        regulerScore,
+        susulanScore,
+        finalScore,
+        policy,
+        isImprovedBySusulan: false,
+        badgeText: `Susulan = ${finalScore}`,
+        teacherNotice: `Ujian Susulan • Skor Sama (${regulerScore} → ${susulanScore}, Final: ${finalScore})`,
+        studentNotice: `Mengikuti Ujian Susulan • Nilai Final (${policy}): ${finalScore}`,
+      };
+    }
+
+    return {
+      isSusulan: true,
+      isPureSusulan: false,
+      regulerScore,
+      susulanScore,
+      finalScore,
+      policy,
+      isImprovedBySusulan: false,
+      badgeText: `Susulan ${susulanScore}/${regulerScore}`,
+      teacherNotice:
+        policy === 'MAX'
+          ? `Ujian Susulan • Diambil Nilai Awal Tertinggi (${regulerScore} vs Susulan ${susulanScore})`
+          : `Ujian Susulan • Awal ${regulerScore}, Susulan ${susulanScore} → Final (${policy}): ${finalScore}`,
+      studentNotice:
+        policy === 'MAX'
+          ? `Mengikuti Ujian Susulan • Diambil Nilai Tertinggi: ${finalScore} (Awal: ${regulerScore}, Susulan: ${susulanScore})`
+          : `Mengikuti Ujian Susulan • Nilai Final (${policy}): ${finalScore} (Awal: ${regulerScore}, Susulan: ${susulanScore})`,
+    };
+  }
+
+  const pureMatch = raw.match(/Susulan Murni:\s*(\d+)/i);
+  if (pureMatch) {
+    const susulanScore = Number(pureMatch[1]);
+    return {
+      isSusulan: true,
+      isPureSusulan: true,
+      regulerScore: null,
+      susulanScore,
+      finalScore: susulanScore,
+      policy: 'MAX',
+      isImprovedBySusulan: false,
+      badgeText: `Susulan Murni (${susulanScore})`,
+      teacherNotice: `Ujian Susulan Murni • Skor Diperoleh: ${susulanScore}`,
+      studentNotice: `Mengikuti Ujian Susulan Murni • Nilai Diperoleh: ${susulanScore}`,
+    };
+  }
+
+  return null;
+}
