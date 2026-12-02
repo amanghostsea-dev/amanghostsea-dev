@@ -321,10 +321,10 @@ model StudentGrade {
   studentName  String
   studentNis   String?
   studentClass String   @default("XI TJKT 1")
-  assignment   Float    @default(85) // Tugas & Kuis
-  midExam      Float    @default(80) // UTS (PTS)
-  finalExam    Float    @default(85) // UAS (PAS)
-  finalGrade   String   @default("A") // A, A-, B+, B, C, D
+  assignment   Float    @default(0) // Tugas & Kuis
+  midExam      Float    @default(0) // UTS (PTS)
+  finalExam    Float    @default(0) // UAS (PAS)
+  finalGrade   String   @default("-") // A, A-, B+, B, C, D
   notes        String?  @db.Text
   updatedBy    String?  // Nama penginput nilai (Guru Pengampu / Admin)
   createdAt    DateTime @default(now())

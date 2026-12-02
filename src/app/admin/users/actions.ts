@@ -139,10 +139,11 @@ export async function createUser(data: {
                 studentName: data.name.trim(),
                 studentNis: nisn || username,
                 studentClass: data.studentClass,
-                assignment: 85,
-                midExam: 80,
-                finalExam: 85,
-                finalGrade: 'A',
+                assignment: 0,
+                midExam: 0,
+                finalExam: 0,
+                finalGrade: '-',
+                notes: '',
                 updatedBy: 'Admin Utama',
               },
             });
@@ -455,10 +456,11 @@ export async function updateStudentClass(userId: string, studentClass: string) {
                 studentName: user.name,
                 studentNis: user.nisn || user.username,
                 studentClass: trimmedClass,
-                assignment: 85,
-                midExam: 80,
-                finalExam: 85,
-                finalGrade: 'A',
+                assignment: 0,
+                midExam: 0,
+                finalExam: 0,
+                finalGrade: '-',
+                notes: '',
                 updatedBy: 'Admin Utama',
               },
             });
@@ -568,10 +570,11 @@ export async function updateBulkStudentsClass(userIds: string[], studentClass: s
                 studentName: u.name,
                 studentNis: u.nisn || u.username,
                 studentClass: trimmedClass,
-                assignment: 85,
-                midExam: 80,
-                finalExam: 85,
-                finalGrade: 'A',
+                assignment: 0,
+                midExam: 0,
+                finalExam: 0,
+                finalGrade: '-',
+                notes: '',
                 updatedBy: 'Admin Utama',
               },
             });
@@ -645,7 +648,11 @@ export async function createBulkStudents(
     const takenUsernames = new Set(existingUsers.map(u => u.username.toLowerCase()));
     const takenNisns = new Set(existingUsers.filter(u => u.nisn).map(u => u.nisn!.toLowerCase()));
 
-    const createdUsers: any[] = [];
+    type CreatedStudentRow = Awaited<ReturnType<typeof prisma.user.create>> & {
+      studentClass: string;
+      religion: string;
+    };
+    const createdUsers: CreatedStudentRow[] = [];
     const skipped: { name: string; nisn: string; reason: string }[] = [];
     const errors: string[] = [];
 
@@ -738,7 +745,18 @@ export async function createBulkStudents(
         });
 
         if (activeSubjects.length > 0) {
-          const gradesData: any[] = [];
+          const gradesData: Array<{
+            subjectId: string;
+            studentName: string;
+            studentNis: string;
+            studentClass: string;
+            assignment: number;
+            midExam: number;
+            finalExam: number;
+            finalGrade: string;
+            notes: string;
+            updatedBy: string;
+          }> = [];
           for (const u of createdUsers) {
             for (const subj of activeSubjects) {
               gradesData.push({
@@ -746,10 +764,11 @@ export async function createBulkStudents(
                 studentName: u.name,
                 studentNis: u.nisn || u.username,
                 studentClass: u.studentClass,
-                assignment: 85,
-                midExam: 80,
-                finalExam: 85,
-                finalGrade: 'A',
+                assignment: 0,
+                midExam: 0,
+                finalExam: 0,
+                finalGrade: '-',
+                notes: '',
                 updatedBy: 'Admin Utama',
               });
             }

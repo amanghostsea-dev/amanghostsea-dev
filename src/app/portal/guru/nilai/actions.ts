@@ -3,7 +3,7 @@
 import prisma from '@/lib/prisma';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
-import { computeSmartReportScore, computeGradePredicate, ensureDefaultSubjectsAndGrades } from '@/lib/subject-seed';
+import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 import { isClassTargetMatch } from '@/lib/cbt-schedule';
 import {
   EMPTY_COMPETENCY_CONFIG,
@@ -126,7 +126,7 @@ export async function getTeacherGradingData(selectedSubjectId?: string) {
   const teacherName = dbUser?.name || authName || 'Guru Pengampu';
 
   // 1. Ambil HANYA mata pelajaran yang di-plotting ke guru ini (Kecuali SuperAdmin)
-  let teacherSubjects: any[] = [];
+  let teacherSubjects: Awaited<ReturnType<typeof prisma.subject.findMany>> = [];
 
   if (isSuperAdmin) {
     teacherSubjects = await prisma.subject.findMany({
@@ -297,6 +297,102 @@ export async function saveSubjectCompetencyConfigAction(
   }
 }
 
+const LEGACY_DUMMY_NOTE_SET = new Set([
+  '',
+  'kemajuan belajar sangat baik, aktif dalam praktikum dan diskusi kelas.',
+  'kemajuan belajar sangat baik.',
+  'menunggu penilaian guru pengampu.',
+  'mata pelajaran baru ditambahkan.',
+  'mata pelajaran ditambahkan secara kolektif oleh super admin.',
+]);
+
+function clampScore(val: unknown): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return 0;
+  return Math.min(100, Math.max(0, num));
+}
+
+function isLegacyDummyGradeRow(row: {
+  assignment: number;
+  midExam: number;
+  finalExam: number;
+  finalGrade: string;
+  notes: string | null;
+}): boolean {
+  if (
+    row.assignment !== 85 ||
+    row.midExam !== 80 ||
+    row.finalExam !== 85 ||
+    row.finalGrade !== 'A'
+  ) {
+    return false;
+  }
+  const normalizedNote = (row.notes || '').trim().toLowerCase();
+  if (
+    normalizedNote.includes('cbt') ||
+    normalizedNote.includes('susulan') ||
+    normalizedNote.includes('terjadwal:')
+  ) {
+    return false;
+  }
+  return LEGACY_DUMMY_NOTE_SET.has(normalizedNote);
+}
+
+async function verifySubjectGradingAuth(subjectId: string) {
+  const cookieStore = await cookies();
+  const authRole = cookieStore.get('auth_token')?.value;
+  const authUser = cookieStore.get('auth_user')?.value;
+  const authName = cookieStore.get('auth_name')?.value;
+  if (!authRole) {
+    return { ok: false as const, error: 'Sesi login tidak valid.' };
+  }
+
+  const adminRoles = new Set(['Super Admin', 'Admin Utama', 'ADMIN', 'Admin']);
+  const isAdmin = adminRoles.has(authRole);
+
+  const [subject, dbUser] = await Promise.all([
+    prisma.subject.findUnique({ where: { id: subjectId } }),
+    authUser || authName
+      ? prisma.user.findFirst({
+          where: {
+            OR: [
+              ...(authUser ? [{ username: authUser }] : []),
+              ...(authName ? [{ name: authName }] : []),
+            ],
+          },
+          select: { id: true, name: true },
+        })
+      : Promise.resolve(null),
+  ]);
+
+  if (!subject || subject.status !== 'ACTIVE') {
+    return { ok: false as const, error: 'Mata pelajaran tidak ditemukan.' };
+  }
+
+  const updaterName = dbUser?.name || authName || 'Guru Pengampu';
+  if (!isAdmin) {
+    const isAuthorized =
+      (dbUser?.id && subject.teacherId === dbUser.id) ||
+      Boolean(
+        updaterName &&
+          subject.teacherName &&
+          subject.teacherName.toLowerCase().includes(updaterName.toLowerCase())
+      );
+    if (!isAuthorized) {
+      return { ok: false as const, error: 'Anda tidak memiliki akses ke mata pelajaran ini.' };
+    }
+  }
+
+  return { ok: true as const, updaterName, subject };
+}
+
+function revalidateGradePaths() {
+  revalidatePath('/portal/guru/nilai');
+  revalidatePath('/portal/guru/eraport');
+  revalidatePath('/portal/siswa');
+  revalidatePath('/admin/mapel');
+}
+
 export async function updateSingleGrade(
   gradeId: string,
   data: {
@@ -317,15 +413,18 @@ export async function updateSingleGrade(
   const updaterName = cookieStore.get('auth_name')?.value || 'Guru Pengampu';
 
   try {
-    const finalScore = computeSmartReportScore(data.assignment, data.midExam, data.finalExam);
+    const assignment = clampScore(data.assignment);
+    const midExam = clampScore(data.midExam);
+    const finalExam = clampScore(data.finalExam);
+    const finalScore = computeSmartReportScore(assignment, midExam, finalExam);
     const finalGrade = computeGradePredicate(finalScore);
 
     const updated = await prisma.studentGrade.update({
       where: { id: gradeId },
       data: {
-        assignment: Number(data.assignment),
-        midExam: Number(data.midExam),
-        finalExam: Number(data.finalExam),
+        assignment,
+        midExam,
+        finalExam,
         finalGrade,
         notes: data.notes || '',
         updatedBy: updaterName,
@@ -362,10 +461,7 @@ export async function updateSingleGrade(
       });
     }
 
-    revalidatePath('/portal/guru/nilai');
-    revalidatePath('/portal/guru/eraport');
-    revalidatePath('/portal/siswa');
-    revalidatePath('/admin/mapel');
+    revalidateGradePaths();
 
     return { success: true, updated };
   } catch (error) {
@@ -385,50 +481,158 @@ export async function batchSaveGrades(
   }[],
   competencyConfig?: SubjectCompetencyConfig
 ) {
-  const cookieStore = await cookies();
-  const updaterName = cookieStore.get('auth_name')?.value || 'Guru Pengampu';
-
   try {
-    await Promise.all(
-      gradeRows.map((row) => {
-        const finalScore = computeSmartReportScore(row.assignment, row.midExam, row.finalExam);
-        const finalGrade = computeGradePredicate(finalScore);
-        return prisma.studentGrade.update({
-          where: { id: row.id },
-          data: {
-            assignment: Number(row.assignment),
-            midExam: Number(row.midExam),
-            finalExam: Number(row.finalExam),
-            finalGrade,
-            notes: row.notes || '',
-            updatedBy: updaterName,
-          },
-        });
-      })
-    );
+    const auth = await verifySubjectGradingAuth(subjectId);
+    if (!auth.ok) {
+      return { error: auth.error };
+    }
 
+    const CHUNK_SIZE = 15;
+    for (let i = 0; i < gradeRows.length; i += CHUNK_SIZE) {
+      const chunk = gradeRows.slice(i, i + CHUNK_SIZE);
+      await Promise.all(
+        chunk.map((row) => {
+          const assignment = clampScore(row.assignment);
+          const midExam = clampScore(row.midExam);
+          const finalExam = clampScore(row.finalExam);
+          const finalScore = computeSmartReportScore(assignment, midExam, finalExam);
+          const finalGrade = computeGradePredicate(finalScore);
+          return prisma.studentGrade.update({
+            where: { id: row.id },
+            data: {
+              assignment,
+              midExam,
+              finalExam,
+              finalGrade,
+              notes: row.notes || '',
+              updatedBy: auth.updaterName,
+            },
+          });
+        })
+      );
+    }
+
+    let cleanComp: SubjectCompetencyConfig | undefined;
     if (competencyConfig) {
-      const clean = sanitizeCompetencyConfig(competencyConfig);
+      cleanComp = sanitizeCompetencyConfig(competencyConfig);
       const key = getCompetencySettingKey(subjectId);
       await prisma.setting.upsert({
         where: { key },
-        update: { value: JSON.stringify(clean) },
+        update: { value: JSON.stringify(cleanComp) },
         create: {
           key,
-          value: JSON.stringify(clean),
+          value: JSON.stringify(cleanComp),
           description: `Konfigurasi Tujuan Pembelajaran & Capaian Kompetensi untuk Subject ${subjectId}`,
         },
       });
     }
 
-    revalidatePath('/portal/guru/nilai');
-    revalidatePath('/portal/guru/eraport');
-    revalidatePath('/portal/siswa');
-    revalidatePath('/admin/mapel');
+    revalidateGradePaths();
 
-    return { success: true, count: gradeRows.length };
+    return { success: true, count: gradeRows.length, competencyConfig: cleanComp };
   } catch (error) {
     console.error('Error batch saving grades:', error);
     return { error: 'Gagal menyimpan nilai secara massal' };
+  }
+}
+
+export async function resetDummyGradesAction(subjectId: string) {
+  try {
+    const auth = await verifySubjectGradingAuth(subjectId);
+    if (!auth.ok) {
+      return { error: auth.error };
+    }
+
+    const currentRows = await prisma.studentGrade.findMany({
+      where: { subjectId },
+      orderBy: { studentName: 'asc' },
+    });
+
+    const dummyIds = currentRows
+      .filter((r) => isLegacyDummyGradeRow(r))
+      .map((r) => r.id);
+
+    if (dummyIds.length > 0) {
+      await prisma.studentGrade.updateMany({
+        where: { id: { in: dummyIds } },
+        data: {
+          assignment: 0,
+          midExam: 0,
+          finalExam: 0,
+          finalGrade: '-',
+          notes: '',
+          updatedBy: auth.updaterName,
+        },
+      });
+      revalidateGradePaths();
+    }
+
+    const { grades } = await resolveFastGradesForSubject(auth.subject, auth.updaterName);
+
+    return {
+      success: true,
+      resetCount: dummyIds.length,
+      grades,
+    };
+  } catch (error) {
+    console.error('Error resetting dummy grades:', error);
+    return { error: 'Gagal membersihkan nilai dummy bawaan.' };
+  }
+}
+
+export async function resetTaskAndMidGradesAction(subjectId: string, targetGradeIds?: string[]) {
+  try {
+    const auth = await verifySubjectGradingAuth(subjectId);
+    if (!auth.ok) {
+      return { error: auth.error };
+    }
+
+    const targetIdSet =
+      targetGradeIds && targetGradeIds.length > 0 ? new Set(targetGradeIds) : null;
+
+    const currentRows = await prisma.studentGrade.findMany({
+      where: { subjectId },
+      orderBy: { studentName: 'asc' },
+    });
+
+    const rowsToReset = currentRows.filter((row) => {
+      if (targetIdSet && !targetIdSet.has(row.id)) return false;
+      return row.assignment > 0 || row.midExam > 0;
+    });
+
+    const CHUNK_SIZE = 15;
+    for (let i = 0; i < rowsToReset.length; i += CHUNK_SIZE) {
+      const chunk = rowsToReset.slice(i, i + CHUNK_SIZE);
+      await Promise.all(
+        chunk.map((row) => {
+          const finalScore = computeSmartReportScore(0, 0, row.finalExam);
+          const finalGrade = computeGradePredicate(finalScore);
+          return prisma.studentGrade.update({
+            where: { id: row.id },
+            data: {
+              assignment: 0,
+              midExam: 0,
+              finalGrade,
+              updatedBy: auth.updaterName,
+            },
+          });
+        })
+      );
+    }
+
+    if (rowsToReset.length > 0) {
+      revalidateGradePaths();
+    }
+
+    const { grades } = await resolveFastGradesForSubject(auth.subject, auth.updaterName);
+
+    return {
+      success: true,
+      resetCount: rowsToReset.length,
+      grades,
+    };
+  } catch (error) {
+    console.error('Error resetting Tugas & UTS grades:', error);
+    return { error: 'Gagal mereset nilai Tugas & UTS.' };
   }
 }

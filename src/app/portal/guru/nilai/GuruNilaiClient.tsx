@@ -28,6 +28,8 @@ import {
   batchSaveGrades,
   getSubjectGradesFast,
   saveSubjectCompetencyConfigAction,
+  resetDummyGradesAction,
+  resetTaskAndMidGradesAction,
 } from './actions';
 import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 import { parseSusulanGradeNote } from '@/lib/cbt-susulan';
@@ -78,6 +80,30 @@ interface GuruNilaiClientProps {
   teacherName: string;
 }
 
+const LEGACY_DUMMY_NOTE_SET = new Set([
+  '',
+  'kemajuan belajar sangat baik, aktif dalam praktikum dan diskusi kelas.',
+  'kemajuan belajar sangat baik.',
+  'menunggu penilaian guru pengampu.',
+  'mata pelajaran baru ditambahkan.',
+  'mata pelajaran ditambahkan secara kolektif oleh super admin.',
+]);
+
+function isLegacyDummyRow(g: GradeRecord): boolean {
+  if (g.assignment !== 85 || g.midExam !== 80 || g.finalExam !== 85 || g.finalGrade !== 'A') {
+    return false;
+  }
+  const normalizedNote = (g.notes || '').trim().toLowerCase();
+  if (
+    normalizedNote.includes('cbt') ||
+    normalizedNote.includes('susulan') ||
+    normalizedNote.includes('terjadwal:')
+  ) {
+    return false;
+  }
+  return LEGACY_DUMMY_NOTE_SET.has(normalizedNote);
+}
+
 export default function GuruNilaiClient({
   subjects,
   activeSubject,
@@ -86,7 +112,10 @@ export default function GuruNilaiClient({
   teacherName,
 }: GuruNilaiClientProps) {
   const [grades, setGrades] = useState<GradeRecord[]>(initialGrades);
+  const [baselineGrades, setBaselineGrades] = useState<GradeRecord[]>(initialGrades);
   const [compConfig, setCompConfig] = useState<SubjectCompetencyConfig>(initialCompetencyConfig);
+  const [baselineCompConfig, setBaselineCompConfig] =
+    useState<SubjectCompetencyConfig>(initialCompetencyConfig);
   const [showTpPanel, setShowTpPanel] = useState(false);
   const [isSavingTp, setIsSavingTp] = useState(false);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>(activeSubject?.id || '');
@@ -95,13 +124,26 @@ export default function GuruNilaiClient({
   const [isRefreshingCached, setIsRefreshingCached] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
   const [rowSavingId, setRowSavingId] = useState<string | null>(null);
+  const [confirmResetModal, setConfirmResetModal] = useState<
+    | null
+    | { kind: 'dummy' }
+    | { kind: 'reset-all-task-mid' }
+    | { kind: 'reset-row-task-mid'; row: GradeRecord }
+  >(null);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const gradesCacheRef = useRef<Record<string, GradeRecord[]>>(
     activeSubject?.id ? { [activeSubject.id]: initialGrades } : {}
   );
+  const baselineGradesCacheRef = useRef<Record<string, GradeRecord[]>>(
+    activeSubject?.id ? { [activeSubject.id]: initialGrades } : {}
+  );
   const compCacheRef = useRef<Record<string, SubjectCompetencyConfig>>(
+    activeSubject?.id ? { [activeSubject.id]: initialCompetencyConfig } : {}
+  );
+  const baselineCompCacheRef = useRef<Record<string, SubjectCompetencyConfig>>(
     activeSubject?.id ? { [activeSubject.id]: initialCompetencyConfig } : {}
   );
   const dirtySubjectIdsRef = useRef<Set<string>>(new Set());
@@ -124,7 +166,9 @@ export default function GuruNilaiClient({
     setSyncedInitialComp(initialCompetencyConfig);
     setSyncedServerKey(`${subId}::${initialGrades.length}`);
     setGrades(initialGrades);
+    setBaselineGrades(initialGrades);
     setCompConfig(initialCompetencyConfig);
+    setBaselineCompConfig(initialCompetencyConfig);
     setSelectedSubjectId(subId);
     setLoadedSubjectId(subId);
     setIsLoadingSubject(false);
@@ -135,7 +179,9 @@ export default function GuruNilaiClient({
     const subId = activeSubject?.id || '';
     if (subId) {
       gradesCacheRef.current[subId] = initialGrades;
+      baselineGradesCacheRef.current[subId] = initialGrades;
       compCacheRef.current[subId] = initialCompetencyConfig;
+      baselineCompCacheRef.current[subId] = initialCompetencyConfig;
     }
   }, [initialGrades, initialCompetencyConfig, activeSubject?.id]);
 
@@ -149,9 +195,12 @@ export default function GuruNilaiClient({
         if (!cand || gradesCacheRef.current[cand.id]) return;
         const res = await getSubjectGradesFast(cand.id);
         if (res?.success && res.grades && !gradesCacheRef.current[cand.id]) {
-          gradesCacheRef.current[cand.id] = res.grades as GradeRecord[];
+          const loaded = res.grades as GradeRecord[];
+          gradesCacheRef.current[cand.id] = loaded;
+          baselineGradesCacheRef.current[cand.id] = loaded;
           if (res.competencyConfig) {
             compCacheRef.current[cand.id] = res.competencyConfig;
+            baselineCompCacheRef.current[cand.id] = res.competencyConfig;
           }
         }
       });
@@ -171,6 +220,14 @@ export default function GuruNilaiClient({
   const handleSubjectChange = async (newSubjectId: string) => {
     if (!newSubjectId || newSubjectId === selectedSubjectId) return;
 
+    // Simpan draft & baseline mapel sebelumnya ke cache sesi sebelum pindah
+    if (loadedSubjectId) {
+      gradesCacheRef.current[loadedSubjectId] = grades;
+      baselineGradesCacheRef.current[loadedSubjectId] = baselineGrades;
+      compCacheRef.current[loadedSubjectId] = compConfig;
+      baselineCompCacheRef.current[loadedSubjectId] = baselineCompConfig;
+    }
+
     const reqId = ++latestRequestRef.current;
     setSelectedSubjectId(newSubjectId);
 
@@ -179,18 +236,24 @@ export default function GuruNilaiClient({
     }
 
     const cached = gradesCacheRef.current[newSubjectId];
+    const cachedBase = baselineGradesCacheRef.current[newSubjectId] || cached;
     const cachedComp = compCacheRef.current[newSubjectId];
+    const cachedBaseComp = baselineCompCacheRef.current[newSubjectId] || cachedComp;
     if (cached) {
       // Instan 0ms dari cache sesi + segarkan di background tanpa delay
       setGrades(cached);
+      setBaselineGrades(cachedBase || cached);
       if (cachedComp) setCompConfig(cachedComp);
+      if (cachedBaseComp) setBaselineCompConfig(cachedBaseComp);
       setLoadedSubjectId(newSubjectId);
       setIsLoadingSubject(false);
       setIsRefreshingCached(true);
     } else {
       // Kosongkan segera agar angka mapel lama MUSTAHIL tampil di bawah judul mapel baru
       setGrades([]);
+      setBaselineGrades([]);
       setCompConfig(EMPTY_COMPETENCY_CONFIG);
+      setBaselineCompConfig(EMPTY_COMPETENCY_CONFIG);
       setIsLoadingSubject(true);
       setIsRefreshingCached(false);
     }
@@ -209,11 +272,15 @@ export default function GuruNilaiClient({
       if (res.grades) {
         const freshGrades = res.grades as GradeRecord[];
         const freshComp = res.competencyConfig || EMPTY_COMPETENCY_CONFIG;
-        gradesCacheRef.current[newSubjectId] = freshGrades;
-        compCacheRef.current[newSubjectId] = freshComp;
+        baselineGradesCacheRef.current[newSubjectId] = freshGrades;
+        baselineCompCacheRef.current[newSubjectId] = freshComp;
         if (!cached || !dirtySubjectIdsRef.current.has(newSubjectId)) {
+          gradesCacheRef.current[newSubjectId] = freshGrades;
+          compCacheRef.current[newSubjectId] = freshComp;
           setGrades(freshGrades);
+          setBaselineGrades(freshGrades);
           setCompConfig(freshComp);
+          setBaselineCompConfig(freshComp);
           setLoadedSubjectId(newSubjectId);
         }
       }
@@ -267,8 +334,12 @@ export default function GuruNilaiClient({
         showNotify('error', res.error);
       } else if (res.competencyConfig) {
         setCompConfig(res.competencyConfig);
+        setBaselineCompConfig(res.competencyConfig);
         compCacheRef.current[currentSubject.id] = res.competencyConfig;
-        dirtySubjectIdsRef.current.delete(currentSubject.id);
+        baselineCompCacheRef.current[currentSubject.id] = res.competencyConfig;
+        if (dirtyRows.length === 0) {
+          dirtySubjectIdsRef.current.delete(currentSubject.id);
+        }
         showNotify('success', 'Bank TP & pengaturan Capaian Kompetensi tersimpan dan tersinkron ke E-Raport!');
       }
     } catch {
@@ -286,8 +357,13 @@ export default function GuruNilaiClient({
     try {
       const res = await saveSubjectCompetencyConfigAction(currentSubject.id, nextConfig);
       if (res.competencyConfig) {
+        setCompConfig(res.competencyConfig);
+        setBaselineCompConfig(res.competencyConfig);
         compCacheRef.current[currentSubject.id] = res.competencyConfig;
-        dirtySubjectIdsRef.current.delete(currentSubject.id);
+        baselineCompCacheRef.current[currentSubject.id] = res.competencyConfig;
+        if (dirtyRows.length === 0) {
+          dirtySubjectIdsRef.current.delete(currentSubject.id);
+        }
         showNotify('success', 'Semua siswa dikembalikan ke mode Capaian Kompetensi Otomatis.');
       }
     } finally {
@@ -347,6 +423,45 @@ export default function GuruNilaiClient({
     );
   };
 
+  const baselineById = new Map(baselineGrades.map((b) => [b.id, b]));
+
+  const isGradeRowDirty = (g: GradeRecord): boolean => {
+    const base = baselineById.get(g.id);
+    if (!base) return true;
+    if (
+      g.assignment !== base.assignment ||
+      g.midExam !== base.midExam ||
+      g.finalExam !== base.finalExam ||
+      (g.notes || '') !== (base.notes || '')
+    ) {
+      return true;
+    }
+    const currOv = resolveStudentCompetencyOverride(compConfig, g.studentId, g.studentName);
+    const baseOv = resolveStudentCompetencyOverride(baselineCompConfig, g.studentId, g.studentName);
+    const currMode = currOv?.mode || 'auto';
+    const baseMode = baseOv?.mode || 'auto';
+    const currText = (currOv?.manualText || '').trim();
+    const baseText = (baseOv?.manualText || '').trim();
+    return currMode !== baseMode || currText !== baseText;
+  };
+
+  const dirtyRows = grades.filter((g) => isGradeRowDirty(g));
+  const isTpListDirty =
+    JSON.stringify(compConfig.tpList) !== JSON.stringify(baselineCompConfig.tpList);
+  const hasUnsavedChanges = dirtyRows.length > 0 || isTpListDirty;
+  const legacyDummyCount = grades.filter((g) => isLegacyDummyRow(g)).length;
+  const taskMidFilledCount = grades.filter((g) => g.assignment > 0 || g.midExam > 0).length;
+
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasUnsavedChanges]);
+
   const handleSaveRow = async (g: GradeRecord) => {
     setRowSavingId(g.id);
     try {
@@ -375,10 +490,36 @@ export default function GuruNilaiClient({
       if (res.error) {
         showNotify('error', res.error);
       } else {
+        const nextBaselineGrades = baselineGrades.some((b) => b.id === g.id)
+          ? baselineGrades.map((b) => (b.id === g.id ? { ...g } : b))
+          : [...baselineGrades, { ...g }];
+        const nextBaseOverrides = { ...baselineCompConfig.overrides };
+        if (primaryKey !== nameKey) delete nextBaseOverrides[nameKey];
+        if ((existingOv?.mode || 'auto') === 'manual' || existingOv?.manualText?.trim()) {
+          nextBaseOverrides[primaryKey] = {
+            mode: existingOv?.mode || 'auto',
+            manualText: existingOv?.manualText?.trim() || '',
+          };
+        } else {
+          delete nextBaseOverrides[primaryKey];
+        }
+        const nextBaseComp: SubjectCompetencyConfig = {
+          ...baselineCompConfig,
+          overrides: nextBaseOverrides,
+        };
+
+        setBaselineGrades(nextBaselineGrades);
+        setBaselineCompConfig(nextBaseComp);
+
         if (selectedSubjectId) {
           gradesCacheRef.current[selectedSubjectId] = grades;
+          baselineGradesCacheRef.current[selectedSubjectId] = nextBaselineGrades;
           compCacheRef.current[selectedSubjectId] = compConfig;
-          dirtySubjectIdsRef.current.delete(selectedSubjectId);
+          baselineCompCacheRef.current[selectedSubjectId] = nextBaseComp;
+          const remainingDirty = grades.some((row) => row.id !== g.id && isGradeRowDirty(row));
+          if (!remainingDirty && !isTpListDirty) {
+            dirtySubjectIdsRef.current.delete(selectedSubjectId);
+          }
         }
         showNotify('success', `Nilai & capaian ${g.studentName} berhasil disimpan!`);
       }
@@ -391,29 +532,128 @@ export default function GuruNilaiClient({
 
   const handleSaveAll = async () => {
     if (!currentSubject || isSubjectTransitioning) return;
+    if (!hasUnsavedChanges) {
+      showNotify('success', 'Semua nilai & capaian kompetensi sudah tersimpan.');
+      return;
+    }
+
     setIsSaving(true);
     try {
-      const payload = grades.map((g) => ({
+      const targetRows = dirtyRows.map((g) => ({
         id: g.id,
         assignment: g.assignment,
         midExam: g.midExam,
         finalExam: g.finalExam,
         notes: g.notes || '',
       }));
+      const compChanged = JSON.stringify(compConfig) !== JSON.stringify(baselineCompConfig);
 
-      const res = await batchSaveGrades(currentSubject.id, payload, compConfig);
+      const res = await batchSaveGrades(
+        currentSubject.id,
+        targetRows,
+        compChanged ? compConfig : undefined
+      );
       if (res.error) {
         showNotify('error', res.error);
       } else {
+        const syncedComp = res.competencyConfig || compConfig;
+        setBaselineGrades(grades);
+        setCompConfig(syncedComp);
+        setBaselineCompConfig(syncedComp);
         gradesCacheRef.current[currentSubject.id] = grades;
-        compCacheRef.current[currentSubject.id] = compConfig;
+        baselineGradesCacheRef.current[currentSubject.id] = grades;
+        compCacheRef.current[currentSubject.id] = syncedComp;
+        baselineCompCacheRef.current[currentSubject.id] = syncedComp;
         dirtySubjectIdsRef.current.delete(currentSubject.id);
-        showNotify('success', `Semua nilai & capaian kompetensi (${res.count} siswa) berhasil disimpan dan disinkronkan!`);
+        showNotify(
+          'success',
+          targetRows.length > 0
+            ? `${targetRows.length} perubahan siswa & capaian kompetensi berhasil disimpan dan disinkronkan!`
+            : 'Pengaturan TP & Capaian Kompetensi berhasil disimpan!'
+        );
       }
     } catch {
-      showNotify('error', 'Gagal menyimpan semua nilai');
+      showNotify('error', 'Gagal menyimpan semua perubahan nilai');
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleDiscardChanges = () => {
+    if (!currentSubject) return;
+    setGrades(baselineGrades);
+    setCompConfig(baselineCompConfig);
+    gradesCacheRef.current[currentSubject.id] = baselineGrades;
+    compCacheRef.current[currentSubject.id] = baselineCompConfig;
+    dirtySubjectIdsRef.current.delete(currentSubject.id);
+    showNotify('success', 'Perubahan yang belum disimpan dikembalikan ke data tersimpan.');
+  };
+
+  const handleConfirmReset = async () => {
+    if (!currentSubject || !confirmResetModal) return;
+    setIsResetting(true);
+    try {
+      if (confirmResetModal.kind === 'dummy') {
+        const res = await resetDummyGradesAction(currentSubject.id);
+        if (res.error) {
+          showNotify('error', res.error);
+        } else if (res.grades) {
+          const fresh = res.grades as GradeRecord[];
+          setGrades(fresh);
+          setBaselineGrades(fresh);
+          gradesCacheRef.current[currentSubject.id] = fresh;
+          baselineGradesCacheRef.current[currentSubject.id] = fresh;
+          dirtySubjectIdsRef.current.delete(currentSubject.id);
+          showNotify(
+            'success',
+            res.resetCount && res.resetCount > 0
+              ? `${res.resetCount} baris nilai dummy bawaan (85/80/85) berhasil direset menjadi 0!`
+              : 'Tidak ditemukan nilai dummy bawaan yang perlu dibersihkan.'
+          );
+        }
+      } else if (confirmResetModal.kind === 'reset-all-task-mid') {
+        const res = await resetTaskAndMidGradesAction(currentSubject.id);
+        if (res.error) {
+          showNotify('error', res.error);
+        } else if (res.grades) {
+          const fresh = res.grades as GradeRecord[];
+          setGrades(fresh);
+          setBaselineGrades(fresh);
+          gradesCacheRef.current[currentSubject.id] = fresh;
+          baselineGradesCacheRef.current[currentSubject.id] = fresh;
+          dirtySubjectIdsRef.current.delete(currentSubject.id);
+          showNotify(
+            'success',
+            res.resetCount && res.resetCount > 0
+              ? `Nilai Tugas & UTS untuk ${res.resetCount} siswa direset ke 0 (Nilai UAS & susulan tetap aman).`
+              : 'Semua nilai Tugas & UTS pada mapel ini sudah bernilai 0.'
+          );
+        }
+      } else if (confirmResetModal.kind === 'reset-row-task-mid') {
+        const targetRow = confirmResetModal.row;
+        const res = await resetTaskAndMidGradesAction(currentSubject.id, [targetRow.id]);
+        if (res.error) {
+          showNotify('error', res.error);
+        } else if (res.grades) {
+          const fresh = res.grades as GradeRecord[];
+          const updatedRow = fresh.find((f) => f.id === targetRow.id);
+          if (updatedRow) {
+            setGrades((prev) => prev.map((r) => (r.id === targetRow.id ? updatedRow : r)));
+            setBaselineGrades((prev) =>
+              prev.map((r) => (r.id === targetRow.id ? updatedRow : r))
+            );
+          }
+          showNotify(
+            'success',
+            `Tugas & UTS ${targetRow.studentName} berhasil direset ke 0 (UAS tetap utuh).`
+          );
+        }
+      }
+    } catch {
+      showNotify('error', 'Terjadi kesalahan saat mereset nilai.');
+    } finally {
+      setIsResetting(false);
+      setConfirmResetModal(null);
     }
   };
 
@@ -490,7 +730,7 @@ export default function GuruNilaiClient({
   }
 
   return (
-    <div className="space-y-8 font-sans">
+    <div className="space-y-8 pb-24 font-sans">
       {/* Top Banner Alert / Notification */}
       {notification && (
         <div
@@ -525,7 +765,18 @@ export default function GuruNilaiClient({
           </p>
         </div>
 
-        <div className="flex items-center gap-3 print:hidden">
+        <div className="flex flex-wrap items-center gap-2.5 print:hidden">
+          {hasUnsavedChanges && (
+            <button
+              type="button"
+              onClick={handleDiscardChanges}
+              disabled={isSaving || isResetting}
+              className="px-3.5 py-2.5 bg-white dark:bg-gray-800 border border-rose-200 dark:border-rose-800/60 hover:bg-rose-50 text-rose-700 dark:text-rose-300 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <X size={15} /> Batalkan ({dirtyRows.length})
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handlePrint}
@@ -537,11 +788,19 @@ export default function GuruNilaiClient({
           <button
             type="button"
             onClick={handleSaveAll}
-            disabled={isSaving || isSubjectTransitioning}
-            className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs sm:text-sm font-bold shadow-lg shadow-emerald-500/25 transition-all flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+            disabled={isSaving || isSubjectTransitioning || isResetting}
+            className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-lg transition-all flex items-center gap-2 disabled:opacity-50 cursor-pointer ${
+              hasUnsavedChanges
+                ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-500/30 ring-2 ring-emerald-400/50'
+                : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-500/20'
+            }`}
           >
             <Save size={16} />
-            {isSaving ? 'Menyimpan Semua...' : 'Simpan Semua Nilai'}
+            {isSaving
+              ? 'Menyimpan...'
+              : dirtyRows.length > 0
+              ? `Simpan Perubahan (${dirtyRows.length})`
+              : 'Simpan Semua Nilai'}
           </button>
         </div>
       </div>
@@ -812,7 +1071,31 @@ export default function GuruNilaiClient({
               Bobot otomatis: <strong>30% Tugas &amp; Kuis</strong> + <strong>30% UTS</strong> + <strong>40% UAS</strong> (proporsional untuk komponen &gt; 0, tersinkron 100% dengan E-Raport)
             </p>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap print:hidden">
+            {legacyDummyCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setConfirmResetModal({ kind: 'dummy' })}
+                disabled={isResetting || isSaving || isSubjectTransitioning}
+                title="Bersihkan hanya nilai dummy bawaan sistem (85 / 80 / 85) menjadi 0 tanpa mengganggu nilai inputan guru atau sinkron CBT"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800/60 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              >
+                <Sparkles size={13} />
+                <span>Bersihkan Nilai Dummy ({legacyDummyCount})</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setConfirmResetModal({ kind: 'reset-all-task-mid' })}
+              disabled={isResetting || isSaving || isSubjectTransitioning || taskMidFilledCount === 0}
+              title="Reset semua kolom Tugas & UTS menjadi 0 (Nilai UAS CBT / Susulan tetap dipertahankan)"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60 text-xs font-bold transition cursor-pointer disabled:opacity-40"
+            >
+              <RotateCcw size={13} />
+              <span>Reset Tugas &amp; UTS → 0</span>
+            </button>
+
             {isSubjectTransitioning ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
                 <Loader2 size={13} className="animate-spin" />
@@ -894,6 +1177,8 @@ export default function GuruNilaiClient({
                 const displayPredicate = isEvaluated ? computeGradePredicate(finalScore) : '-';
                 const isPassed = isEvaluated && finalScore >= kkm;
                 const isRowSaving = rowSavingId === g.id;
+                const isDirty = isGradeRowDirty(g);
+                const isDummy = isLegacyDummyRow(g);
                 const susulanInfo = parseSusulanGradeNote(g.notes);
                 const compOverride = resolveStudentCompetencyOverride(compConfig, g.studentId, g.studentName);
                 const isManualMode = compOverride?.mode === 'manual';
@@ -908,7 +1193,14 @@ export default function GuruNilaiClient({
                 });
 
                 return (
-                  <tr key={g.id} className="hover:bg-gray-50/70 dark:hover:bg-gray-800/40 transition-colors">
+                  <tr
+                    key={g.id}
+                    className={`transition-colors ${
+                      isDirty
+                        ? 'bg-amber-50/45 dark:bg-amber-950/20 hover:bg-amber-50/70'
+                        : 'hover:bg-gray-50/70 dark:hover:bg-gray-800/40'
+                    }`}
+                  >
                     <td className="py-3 px-4 text-center font-bold text-xs text-gray-400">
                       {index + 1}
                     </td>
@@ -916,9 +1208,24 @@ export default function GuruNilaiClient({
                     {/* Student Info */}
                     <td className="py-3 px-4">
                       <div className="space-y-1">
-                        <span className="font-bold text-gray-900 dark:text-white block text-sm">
-                          {g.studentName}
-                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-gray-900 dark:text-white text-sm">
+                            {g.studentName}
+                          </span>
+                          {isDirty && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-[9.5px] font-extrabold">
+                              Belum Disimpan
+                            </span>
+                          )}
+                          {!isDirty && isDummy && (
+                            <span
+                              title="Terdeteksi nilai dummy bawaan sistem (85/80/85)"
+                              className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[9.5px] font-bold"
+                            >
+                              Dummy Bawaan
+                            </span>
+                          )}
+                        </div>
                         <span className="text-xs text-gray-400 font-mono block">
                           NIS: {g.studentNis || '10293847'}
                         </span>
@@ -1108,16 +1415,35 @@ export default function GuruNilaiClient({
                       />
                     </td>
 
-                    {/* Action: Save Row */}
+                    {/* Action: Save Row & Reset Tugas/UTS */}
                     <td className="py-3 px-4 text-right print:hidden">
-                      <button
-                        type="button"
-                        onClick={() => handleSaveRow(g)}
-                        disabled={isRowSaving}
-                        className="px-3 py-1.5 bg-gray-100 hover:bg-emerald-600 hover:text-white dark:bg-gray-800 dark:hover:bg-emerald-600 text-gray-700 dark:text-gray-300 rounded-xl text-xs font-bold transition-all disabled:opacity-50 cursor-pointer"
-                      >
-                        {isRowSaving ? 'Menyimpan...' : 'Simpan'}
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {(g.assignment > 0 || g.midExam > 0) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmResetModal({ kind: 'reset-row-task-mid', row: g })
+                            }
+                            disabled={isRowSaving || isResetting || isSaving}
+                            title="Reset Tugas & UTS siswa ini menjadi 0 (UAS CBT/Susulan tetap aman)"
+                            className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-600 border border-rose-200 dark:border-rose-800/60 transition-all disabled:opacity-40 cursor-pointer"
+                          >
+                            <RotateCcw size={13} />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleSaveRow(g)}
+                          disabled={isRowSaving || isSaving || isResetting}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all disabled:opacity-50 cursor-pointer ${
+                            isDirty
+                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm shadow-emerald-500/25'
+                              : 'bg-gray-100 hover:bg-emerald-600 hover:text-white dark:bg-gray-800 dark:hover:bg-emerald-600 text-gray-700 dark:text-gray-300'
+                          }`}
+                        >
+                          {isRowSaving ? 'Menyimpan...' : isDirty ? 'Simpan*' : 'Simpan'}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -1127,6 +1453,116 @@ export default function GuruNilaiClient({
           </table>
         </div>
       </div>
+
+      {/* Modal Konfirmasi Reset Nilai */}
+      {confirmResetModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 print:hidden">
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 shadow-2xl p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div
+                className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                  confirmResetModal.kind === 'dummy'
+                    ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                    : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                }`}
+              >
+                {confirmResetModal.kind === 'dummy' ? (
+                  <Sparkles size={20} />
+                ) : (
+                  <RotateCcw size={20} />
+                )}
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-base font-extrabold text-gray-900 dark:text-white">
+                  {confirmResetModal.kind === 'dummy'
+                    ? `Bersihkan ${legacyDummyCount} Nilai Dummy Bawaan → 0?`
+                    : confirmResetModal.kind === 'reset-all-task-mid'
+                    ? 'Reset Semua Tugas & UTS Menjadi 0?'
+                    : `Reset Tugas & UTS ${confirmResetModal.row.studentName}?`}
+                </h3>
+                <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
+                  {confirmResetModal.kind === 'dummy'
+                    ? 'Hanya baris dengan nilai bawaan sistem (Tugas 85 / UTS 80 / UAS 85, bukan hasil input guru atau CBT) yang akan direset ke 0.'
+                    : confirmResetModal.kind === 'reset-all-task-mid'
+                    ? 'Semua kolom Tugas (30%) dan UTS (30%) pada mata pelajaran ini akan direset ke 0. Nilai UAS (40%) hasil sinkron CBT maupun info susulan TIDAK akan diubah.'
+                    : `Kolom Tugas (30%) dan UTS (30%) milik ${confirmResetModal.row.studentName} akan direset ke 0, sedangkan nilai UAS (${confirmResetModal.row.finalExam}) tetap aman.`}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmResetModal(null)}
+                disabled={isResetting}
+                className="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmReset}
+                disabled={isResetting}
+                className={`px-4 py-2 rounded-xl text-white text-xs font-bold shadow-sm transition cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5 ${
+                  confirmResetModal.kind === 'dummy'
+                    ? 'bg-amber-600 hover:bg-amber-700'
+                    : 'bg-rose-600 hover:bg-rose-700'
+                }`}
+              >
+                {isResetting && <Loader2 size={14} className="animate-spin" />}
+                <span>{isResetting ? 'Mereset...' : 'Ya, Reset Sekarang'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Sticky Save Bar saat ada perubahan belum tersimpan */}
+      {hasUnsavedChanges && !isSubjectTransitioning && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl print:hidden animate-in fade-in slide-in-from-bottom-4 duration-200">
+          <div className="rounded-2xl bg-slate-900/95 dark:bg-slate-950/95 backdrop-blur-md text-white px-4 py-3 shadow-2xl border border-emerald-500/40 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs font-semibold">
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
+              <span>
+                {dirtyRows.length > 0 ? (
+                  <>
+                    <strong className="text-amber-300">{dirtyRows.length} siswa</strong> belum disimpan
+                    {isTpListDirty ? ' • Daftar TP diubah' : ''}
+                  </>
+                ) : (
+                  <>Pengaturan Tujuan Pembelajaran (TP) diubah &amp; belum disimpan</>
+                )}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 ml-auto">
+              <button
+                type="button"
+                onClick={handleDiscardChanges}
+                disabled={isSaving || isResetting}
+                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              >
+                Batalkan
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveAll}
+                disabled={isSaving || isResetting}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold shadow-md shadow-emerald-500/25 transition cursor-pointer disabled:opacity-50"
+              >
+                {isSaving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                <span>
+                  {isSaving
+                    ? 'Menyimpan...'
+                    : dirtyRows.length > 0
+                    ? `Simpan Semua (${dirtyRows.length})`
+                    : 'Simpan TP'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
