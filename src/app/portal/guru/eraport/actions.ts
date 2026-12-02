@@ -22,6 +22,7 @@ import {
   inferFaseFromClass,
   serializePklItems,
   normalizeKokurikulerLevel,
+  normalizeExternalPhotoUrl,
   createEmptyStudentBiodata,
 } from '@/lib/eraport-types';
 import { isClassTargetMatch } from '@/lib/cbt-schedule';
@@ -471,15 +472,7 @@ function resolveBiodataStorageKey(params: {
 }
 
 function sanitizeBiodataPhotoUrl(raw?: string | null): string {
-  const clean = (raw || '').trim();
-  if (!clean) return '';
-  if (clean.startsWith('data:image/')) {
-    return clean.length <= 450_000 ? clean : '';
-  }
-  if (/^https?:\/\//i.test(clean) || clean.startsWith('/')) {
-    return clean.slice(0, 1000);
-  }
-  return '';
+  return normalizeExternalPhotoUrl(raw);
 }
 
 async function verifyStrictWaliKelasForBiodata(className: string) {

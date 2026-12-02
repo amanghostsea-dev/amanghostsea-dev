@@ -671,6 +671,28 @@ export function formatBiodataReligion(raw?: string | null): string {
   return (raw || '').trim();
 }
 
+export function normalizeExternalPhotoUrl(raw?: string | null): string {
+  const clean = (raw || '').trim();
+  if (!clean || clean.toLowerCase().startsWith('data:')) {
+    return '';
+  }
+
+  // Konversi link share Google Drive agar lebih kompatibel untuk preview & cetak
+  const gdriveFileMatch = clean.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  if (gdriveFileMatch?.[1]) {
+    return `https://drive.google.com/thumbnail?id=${gdriveFileMatch[1]}&sz=w400`;
+  }
+  const gdriveIdMatch = clean.match(/drive\.google\.com\/(?:open|uc|thumbnail)\?[^#]*\bid=([a-zA-Z0-9_-]+)/i);
+  if (gdriveIdMatch?.[1]) {
+    return `https://drive.google.com/thumbnail?id=${gdriveIdMatch[1]}&sz=w400`;
+  }
+
+  if (/^https?:\/\//i.test(clean)) {
+    return clean.slice(0, 500);
+  }
+  return '';
+}
+
 export function createEmptyStudentBiodata(defaults?: Partial<StudentBiodata>): StudentBiodata {
   return {
     nis: (defaults?.nis || '').trim(),
@@ -697,7 +719,7 @@ export function createEmptyStudentBiodata(defaults?: Partial<StudentBiodata>): S
     guardianAddress: (defaults?.guardianAddress || '').trim(),
     guardianPhone: (defaults?.guardianPhone || '').trim(),
     guardianOccupation: (defaults?.guardianOccupation || '').trim(),
-    photoUrl: (defaults?.photoUrl || '').trim(),
+    photoUrl: normalizeExternalPhotoUrl(defaults?.photoUrl),
     updatedBy: defaults?.updatedBy ?? null,
     updatedAt: defaults?.updatedAt ?? null,
   };

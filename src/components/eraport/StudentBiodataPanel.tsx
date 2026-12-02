@@ -22,6 +22,7 @@ import {
   StudentBiodata,
   buildBiodataCsvTemplate,
   computeBiodataCompletion,
+  normalizeExternalPhotoUrl,
   parseBiodataCsvContent,
 } from '@/lib/eraport-types';
 
@@ -40,53 +41,6 @@ interface StudentBiodataPanelProps {
   onSaveAllBiodata: () => void;
   onShowFeedback: (type: 'success' | 'error', text: string) => void;
   isPending: boolean;
-}
-
-/**
- * Resize and compress a portrait file into a crisp 3x4 JPEG Data URL (~270x360)
- * so it embeds reliably in database settings and A4 PDF printing.
- */
-async function compressPortraitToDataUrl(file: File): Promise<string> {
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Gagal membaca berkas gambar.'));
-      el.src = objectUrl;
-    });
-
-    const targetW = 270;
-    const targetH = 360;
-    const canvas = document.createElement('canvas');
-    canvas.width = targetW;
-    canvas.height = targetH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas tidak didukung browser.');
-
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, targetW, targetH);
-
-    // Center-crop cover ke rasio 3:4
-    const srcRatio = img.width / img.height;
-    const dstRatio = targetW / targetH;
-    let sx = 0;
-    let sy = 0;
-    let sw = img.width;
-    let sh = img.height;
-    if (srcRatio > dstRatio) {
-      sw = img.height * dstRatio;
-      sx = (img.width - sw) / 2;
-    } else if (srcRatio < dstRatio) {
-      sh = img.width / dstRatio;
-      sy = (img.height - sh) / 2;
-    }
-
-    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
-    return canvas.toDataURL('image/jpeg', 0.82);
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
 }
 
 export default function StudentBiodataPanel({
@@ -110,7 +64,6 @@ export default function StudentBiodataPanel({
   );
   const [batchAcceptedDate, setBatchAcceptedDate] = useState('');
   const csvInputRef = useRef<HTMLInputElement | null>(null);
-  const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -312,26 +265,6 @@ export default function StudentBiodataPanel({
       );
     } catch {
       onShowFeedback('error', 'Gagal membaca file CSV biodata.');
-    }
-  };
-
-  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !activeStudent || !canEditBiodata) return;
-    if (!file.type.startsWith('image/')) {
-      onShowFeedback('error', 'Harap pilih file gambar JPG/PNG/WebP untuk Pas Foto 3x4.');
-      return;
-    }
-    try {
-      const dataUrl = await compressPortraitToDataUrl(file);
-      patchBiodataField('photoUrl', dataUrl);
-      onShowFeedback(
-        'success',
-        `Pas Foto 3x4 untuk ${activeStudent.studentName} berhasil dipasang. Klik "Simpan Biodata Siswa Ini" untuk menyimpan.`
-      );
-    } catch {
-      onShowFeedback('error', 'Gagal memproses pas foto siswa.');
     }
   };
 
@@ -820,7 +753,7 @@ export default function StudentBiodataPanel({
                   </div>
                 </div>
 
-                {/* Pas Foto 3x4 */}
+                {/* Pas Foto 3x4 (Mode Hemat 0 Byte DB) */}
                 <div className="md:col-span-3 flex flex-col items-center justify-start p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-2.5">
                   <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 text-center">
                     Pas Foto Resmi (3 x 4)
@@ -836,40 +769,40 @@ export default function StudentBiodataPanel({
                     ) : (
                       <div className="text-center px-2 text-[10px] text-slate-400">
                         <Camera size={22} className="mx-auto mb-1 opacity-70" />
-                        Kotak Foto 3x4 (Opsional)
+                        Kotak Tempel 3x4 (Otomatis di PDF)
                       </div>
                     )}
                   </div>
-                  {canEditBiodata && (
-                    <div className="flex flex-col gap-1.5 w-full">
+                  <div className="w-full space-y-1.5">
+                    <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300">
+                      Link URL Foto Eksternal (Opsional)
+                    </label>
+                    <input
+                      type="url"
+                      disabled={!canEditBiodata}
+                      value={activeStudent.biodata.photoUrl}
+                      onChange={(e) => patchBiodataField('photoUrl', e.target.value)}
+                      onBlur={(e) => {
+                        const normalized = normalizeExternalPhotoUrl(e.target.value);
+                        if (normalized !== e.target.value.trim()) {
+                          patchBiodataField('photoUrl', normalized);
+                        }
+                      }}
+                      placeholder="https://drive.google.com/..."
+                      className="w-full px-2.5 py-1.5 text-[10.5px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                    />
+                    {canEditBiodata && activeStudent.biodata.photoUrl && (
                       <button
                         type="button"
-                        onClick={() => photoInputRef.current?.click()}
-                        className="w-full inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-bold"
+                        onClick={() => patchBiodataField('photoUrl', '')}
+                        className="w-full inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-[10.5px] font-bold"
                       >
-                        <Camera size={12} />{' '}
-                        {activeStudent.biodata.photoUrl ? 'Ganti Foto' : 'Upload Foto 3x4'}
+                        <Trash2 size={11} /> Kosongkan Link Foto
                       </button>
-                      {activeStudent.biodata.photoUrl && (
-                        <button
-                          type="button"
-                          onClick={() => patchBiodataField('photoUrl', '')}
-                          className="w-full inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-[10.5px] font-bold"
-                        >
-                          <Trash2 size={11} /> Hapus Foto
-                        </button>
-                      )}
-                      <input
-                        ref={photoInputRef}
-                        type="file"
-                        accept="image/*"
-                        onChange={handlePhotoUpload}
-                        className="hidden"
-                      />
-                    </div>
-                  )}
+                    )}
+                  </div>
                   <p className="text-[10px] text-slate-400 text-center leading-tight">
-                    Jika kosong, PDF tetap menyediakan kotak tempel Pas Foto 3x4 resmi.
+                    Mode Hemat 0 Byte: Kosongkan agar tercetak kotak tempel fisik 3x4, atau tempel URL foto / link share GDrive publik.
                   </p>
                 </div>
               </div>

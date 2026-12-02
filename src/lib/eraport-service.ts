@@ -403,6 +403,11 @@ export async function buildClassEReportData(params: {
   className: string;
   academicYear?: string;
   semester?: 'Ganjil' | 'Genap';
+  onlyBiodataFor?: {
+    studentId?: string;
+    studentName?: string;
+    studentNis?: string;
+  };
 }) {
   const settings = await getEReportSettings();
   const academicYear = params.academicYear || settings.academicYear;
@@ -421,8 +426,6 @@ export async function buildClassEReportData(params: {
     kopSuratConfig,
     jurusans,
     competencySettings,
-    biodataSettings,
-    ppdbApplicants,
   ] = await Promise.all([
     prisma.user.findMany({
       where: { role: 'Siswa', status: 'Aktif' },
@@ -460,21 +463,6 @@ export async function buildClassEReportData(params: {
       where: { key: { startsWith: 'subject_competency_' } },
       select: { key: true, value: true },
     }),
-    prisma.setting.findMany({
-      where: { key: { startsWith: 'student_biodata_' } },
-      select: { key: true, value: true },
-    }),
-    prisma.ppdbApplicant.findMany({
-      select: {
-        nisn: true,
-        fullName: true,
-        birthInfo: true,
-        gender: true,
-        address: true,
-        phone: true,
-        previousSchool: true,
-      },
-    }),
   ]);
 
   const competencyBySubjectId = new Map<string, SubjectCompetencyConfig>();
@@ -483,18 +471,6 @@ export async function buildClassEReportData(params: {
     if (subjId) {
       competencyBySubjectId.set(subjId, parseCompetencyConfig(row.value));
     }
-  }
-
-  const biodataRawByKey = new Map<string, string>();
-  for (const row of biodataSettings) {
-    biodataRawByKey.set(row.key, row.value);
-  }
-
-  const ppdbByNisn = new Map<string, (typeof ppdbApplicants)[number]>();
-  const ppdbByName = new Map<string, (typeof ppdbApplicants)[number]>();
-  for (const p of ppdbApplicants) {
-    if (p.nisn) ppdbByNisn.set(p.nisn.trim().toLowerCase(), p);
-    if (p.fullName) ppdbByName.set(p.fullName.trim().toLowerCase(), p);
   }
 
   // Resolusi kelas aktual siswa (konsisten dengan KelasClient)
@@ -521,6 +497,92 @@ export async function buildClassEReportData(params: {
       '';
     return resolvedClass.trim().toUpperCase() === targetUpper;
   });
+
+  // Optimasi Hemat Kuota DB: tarik biodata & PPDB HANYA untuk siswa kelas ini (atau 1 siswa di Portal Siswa)
+  const biodataScopeStudents = params.onlyBiodataFor
+    ? classStudents.filter((st) => {
+        const fId = (params.onlyBiodataFor?.studentId || '').trim();
+        const fNis = (params.onlyBiodataFor?.studentNis || '').trim().toLowerCase();
+        const fName = (params.onlyBiodataFor?.studentName || '').trim().toLowerCase();
+        return (
+          (fId && st.id === fId) ||
+          (fNis && ((st.nisn || '').trim().toLowerCase() === fNis || st.username.trim().toLowerCase() === fNis)) ||
+          (fName && st.name.trim().toLowerCase() === fName)
+        );
+      })
+    : classStudents;
+
+  const candidateBiodataKeys = Array.from(
+    new Set(
+      biodataScopeStudents.flatMap((st) => {
+        const keys = [
+          `student_biodata_uid_${st.id}`,
+          `student_biodata_name_${st.name.trim().toLowerCase().replace(/\s+/g, '_')}`,
+        ];
+        if (st.nisn && st.nisn.trim()) {
+          keys.push(`student_biodata_nisn_${st.nisn.trim().toLowerCase()}`);
+        }
+        return keys;
+      })
+    )
+  );
+
+  const candidatePpdbNisns = Array.from(
+    new Set(
+      biodataScopeStudents
+        .map((st) => (st.nisn || '').trim())
+        .filter(Boolean)
+    )
+  );
+  const candidatePpdbNames = Array.from(
+    new Set(
+      biodataScopeStudents
+        .map((st) => st.name.trim())
+        .filter(Boolean)
+    )
+  );
+
+  const [biodataSettings, ppdbApplicants] = await Promise.all([
+    candidateBiodataKeys.length > 0
+      ? prisma.setting.findMany({
+          where: { key: { in: candidateBiodataKeys } },
+          select: { key: true, value: true },
+        })
+      : Promise.resolve([]),
+    candidatePpdbNisns.length > 0 || candidatePpdbNames.length > 0
+      ? prisma.ppdbApplicant.findMany({
+          where: {
+            OR: [
+              ...(candidatePpdbNisns.length > 0 ? [{ nisn: { in: candidatePpdbNisns } }] : []),
+              ...candidatePpdbNames.map((n) => ({
+                fullName: { equals: n, mode: 'insensitive' as const },
+              })),
+            ],
+          },
+          select: {
+            nisn: true,
+            fullName: true,
+            birthInfo: true,
+            gender: true,
+            address: true,
+            phone: true,
+            previousSchool: true,
+          },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const biodataRawByKey = new Map<string, string>();
+  for (const row of biodataSettings) {
+    biodataRawByKey.set(row.key, row.value);
+  }
+
+  const ppdbByNisn = new Map<string, (typeof ppdbApplicants)[number]>();
+  const ppdbByName = new Map<string, (typeof ppdbApplicants)[number]>();
+  for (const p of ppdbApplicants) {
+    if (p.nisn) ppdbByNisn.set(p.nisn.trim().toLowerCase(), p);
+    if (p.fullName) ppdbByName.set(p.fullName.trim().toLowerCase(), p);
+  }
 
   // Saring mata pelajaran yang relevan untuk kelas ini & urutkan sesuai struktur Kurikulum Merdeka SMK
   const classSubjects = allActiveSubjects
@@ -750,6 +812,11 @@ export async function buildSingleStudentEReport(params: {
     className: params.studentClass,
     academicYear: params.academicYear,
     semester: params.semester,
+    onlyBiodataFor: {
+      studentId: params.studentId,
+      studentName: params.studentName,
+      studentNis: params.studentNis,
+    },
   });
 
   const targetId = (params.studentId || '').trim();
