@@ -105,7 +105,7 @@ export default function ERaportDocumentView({
           <CbtOfficialKopSurat
             config={cfg}
             documentTitle="IDENTITAS SATUAN PENDIDIKAN & KETERANGAN TENTANG DIRI PESERTA DIDIK"
-            documentNumber={`NPSN: ${cfg.npsn || '-'} • NSS: ${cfg.nss || '-'}`}
+            documentNumber={`NPSN: ${cfg.npsn || '-'}`}
           />
 
           {/* Bagian 1: Identitas Sekolah */}
@@ -123,10 +123,10 @@ export default function ERaportDocumentView({
                     {cfg.schoolName}
                   </td>
                   <td className="border border-black py-1 px-2.5 font-semibold w-28 bg-slate-50/70 print:bg-white">
-                    NPSN / NSS
+                    NPSN
                   </td>
                   <td className="border border-black py-1 px-2.5 font-mono font-bold">
-                    {cfg.npsn || '-'} / {cfg.nss || '-'}
+                    {cfg.npsn || '-'}
                   </td>
                 </tr>
                 <tr>

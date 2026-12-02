@@ -345,7 +345,7 @@ export default function SettingsClient(props: { initialData: any }) {
                     Kop Surat & Identitas Dokumen Resmi (CBT & Rapor)
                   </h2>
                   <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                    Sesuaikan logo, teks nama yayasan, legalitas (NSS/NPSN), akreditasi, alamat, dan pejabat penandatangan resmi untuk seluruh cetak CBT dan laporan sekolah.
+                    Sesuaikan logo, teks nama yayasan, legalitas (NPSN), akreditasi, alamat, dan pejabat penandatangan resmi untuk seluruh cetak CBT dan laporan sekolah.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -520,20 +520,7 @@ export default function SettingsClient(props: { initialData: any }) {
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
-                    Nomor NSS
-                  </label>
-                  <input
-                    type="text"
-                    value={kopSurat.nss}
-                    onChange={(e) => setKopSurat({ ...kopSurat, nss: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-xs font-semibold focus:ring-2 focus:ring-blue-500 outline-none"
-                    placeholder="322026501001"
-                  />
-                </div>
-
-                <div>
+                <div className="md:col-span-2">
                   <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
                     Nomor NPSN
                   </label>

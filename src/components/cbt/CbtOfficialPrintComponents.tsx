@@ -76,7 +76,7 @@ export function CbtOfficialKopSurat({
             </div>
           )}
           <div className="text-[9px] sm:text-[10px] text-slate-700 font-semibold">
-            NSS: {cfg.nss} • NPSN: {cfg.npsn} • STATUS AKREDITASI: {cfg.akreditasi}
+            NPSN: {cfg.npsn} • STATUS AKREDITASI: {cfg.akreditasi}
           </div>
           <div className="text-[8.5px] sm:text-[9.5px] text-slate-600 leading-snug">
             {cfg.address}
