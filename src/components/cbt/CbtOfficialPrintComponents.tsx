@@ -26,19 +26,20 @@ export function CbtOfficialKopSurat({
   };
 
   return (
-    <div className="w-full min-w-[700px] print:min-w-0 text-black font-serif print:font-serif">
+    <div className="w-full text-black font-serif print:font-serif">
       {/* Kop Surat Header */}
-      <div className="flex items-center justify-between gap-4 sm:gap-5 pb-2.5 pt-0.5">
+      <div className="flex items-center justify-between gap-2.5 sm:gap-4 px-1 sm:px-2 pb-2.5 pt-0.5">
         {/* Logo Lambang Sekolah Kiri */}
-        <div className="w-[112px] h-[112px] sm:w-[122px] sm:h-[122px] flex-shrink-0 flex items-center justify-center">
+        <div className="w-[126px] h-[126px] sm:w-[150px] sm:h-[150px] print:w-[138px] print:h-[138px] flex-shrink-0 flex items-center justify-center overflow-visible">
           {cfg.logoLeftUrl ? (
-            <img 
-              src={cfg.logoLeftUrl} 
-              alt={cfg.schoolName} 
-              className="w-[110px] h-[110px] sm:w-[120px] sm:h-[120px] object-contain" 
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={cfg.logoLeftUrl}
+              alt={cfg.schoolName}
+              className="w-full h-full object-contain scale-105"
             />
           ) : (
-            <svg viewBox="0 0 100 100" className="w-[104px] h-[104px] sm:w-[110px] sm:h-[110px] text-blue-900" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <svg viewBox="0 0 100 100" className="w-[116px] h-[116px] sm:w-[136px] sm:h-[136px] text-blue-900" fill="none" xmlns="http://www.w3.org/2000/svg">
               {/* Shield Outer */}
               <path d="M50 5 L88 20 C88 55 50 92 50 95 C50 92 12 55 12 20 Z" fill="#1e3a8a" stroke="#d97706" strokeWidth="3" />
               {/* Shield Inner */}
@@ -63,35 +64,36 @@ export function CbtOfficialKopSurat({
 
         {/* Teks Lembaga & Sekolah */}
         <div className="flex-1 text-center space-y-0.5 px-1">
-          <div className="text-[11px] sm:text-xs font-bold tracking-widest text-slate-800 uppercase">
+          <div className="text-[11px] sm:text-[13px] font-bold tracking-widest text-slate-800 uppercase">
             {cfg.yayasanName}
           </div>
-          <div className="text-base sm:text-lg md:text-xl font-black tracking-tight text-black uppercase leading-tight">
+          <div className="text-lg sm:text-xl md:text-[22px] font-black tracking-tight text-black uppercase leading-tight">
             {cfg.schoolName}
           </div>
           {cfg.competencies && (
-            <div className="text-[9px] sm:text-[10px] font-bold text-slate-700 leading-tight">
+            <div className="text-[9.5px] sm:text-[10.5px] font-bold text-slate-700 leading-tight">
               {cfg.competencies}
             </div>
           )}
-          <div className="text-[8.5px] sm:text-[9.5px] text-slate-700 font-semibold">
+          <div className="text-[9px] sm:text-[10px] text-slate-700 font-semibold">
             NSS: {cfg.nss} • NPSN: {cfg.npsn} • STATUS AKREDITASI: {cfg.akreditasi}
           </div>
-          <div className="text-[8px] sm:text-[9px] text-slate-600 leading-snug">
+          <div className="text-[8.5px] sm:text-[9.5px] text-slate-600 leading-snug">
             {cfg.address}
           </div>
-          <div className="text-[8px] sm:text-[9px] text-slate-600">
+          <div className="text-[8.5px] sm:text-[9.5px] text-slate-600">
             Telp: {cfg.phone} • Website: <span className="font-semibold text-blue-900">{cfg.website}</span> • Email: <span className="font-semibold text-blue-900">{cfg.email}</span>
           </div>
         </div>
 
         {/* Logo Lambang Akreditasi Kanan */}
-        <div className="w-[100px] h-[100px] sm:w-[108px] sm:h-[108px] flex-shrink-0 flex flex-col items-center justify-center p-1.5 border-[1.5px] border-slate-700 rounded-lg bg-slate-50 text-center">
+        <div className="w-[106px] h-[106px] sm:w-[122px] sm:h-[122px] print:w-[114px] print:h-[114px] flex-shrink-0 flex flex-col items-center justify-center p-1.5 border-[1.5px] border-slate-700 rounded-lg bg-slate-50 text-center">
           {cfg.logoRightUrl ? (
-            <img 
-              src={cfg.logoRightUrl} 
-              alt="Akreditasi" 
-              className="w-[92px] h-[92px] sm:w-[98px] sm:h-[98px] object-contain" 
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={cfg.logoRightUrl}
+              alt="Akreditasi"
+              className="w-full h-full object-contain scale-105"
             />
           ) : (
             <>
