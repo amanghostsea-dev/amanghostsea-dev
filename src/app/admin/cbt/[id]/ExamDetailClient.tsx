@@ -1993,23 +1993,44 @@ Poin: 10
                     <Key size={13} className="text-amber-500" />
                     Pengaturan Sesi & Token Susulan
                   </span>
-                  <button
-                    type="button"
-                    disabled={togglingSession}
-                    onClick={handleActivateSusulanSession}
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-black transition-all cursor-pointer inline-flex items-center gap-1.5 shadow-xs ${
-                      examStatus === 'ACTIVE' && susulanActive
-                        ? 'bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-400/50 hover:bg-amber-500/30'
-                        : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-                    }`}
-                  >
-                    <RefreshCw size={12} className={togglingSession ? 'animate-spin' : ''} />
-                    <span>
-                      {examStatus === 'ACTIVE' && susulanActive
-                        ? 'Putar Token Susulan Baru'
-                        : 'Aktifkan Token Susulan'}
-                    </span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={togglingSession}
+                      onClick={handleActivateSusulanSession}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-black transition-all cursor-pointer inline-flex items-center gap-1.5 shadow-xs ${
+                        examStatus === 'ACTIVE' && susulanActive
+                          ? 'bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-400/50 hover:bg-amber-500/30'
+                          : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                      }`}
+                    >
+                      <RefreshCw size={12} className={togglingSession ? 'animate-spin' : ''} />
+                      <span>
+                        {examStatus === 'ACTIVE' && susulanActive
+                          ? 'Putar Token Susulan Baru'
+                          : 'Aktifkan Token Susulan'}
+                      </span>
+                    </button>
+
+                    {examStatus === 'ACTIVE' && (susulanActive || Boolean(schedState.isSusulan)) ? (
+                      <Link
+                        href={`/portal/pengawas/cbt/${exam.id}`}
+                        className="px-3 py-1.5 rounded-xl text-[11px] font-black bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm shadow-indigo-600/25 inline-flex items-center gap-1.5 transition-all"
+                        title="Masuk ke Ruang Live Pengawas khusus memantau peserta Ujian Susulan mapel Anda"
+                      >
+                        <MonitorPlay size={13} />
+                        <span>Masuk Ruang Pengawas (Susulan)</span>
+                      </Link>
+                    ) : (
+                      <span
+                        className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1.5 cursor-not-allowed select-none"
+                        title="Fitur masuk Ruang Pengawas untuk Guru Mapel hanya aktif saat melaksanakan Sesi Susulan (nonaktif pada jadwal reguler)"
+                      >
+                        <Lock size={12} />
+                        <span>Ruang Pengawas (Khusus Susulan)</span>
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">

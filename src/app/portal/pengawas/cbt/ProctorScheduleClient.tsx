@@ -51,6 +51,9 @@ export interface AssignedExamItem {
   proctor2Id?: string | null;
   proctor2Name?: string | null;
   roomName?: string | null;
+  updatedAt?: Date | string | null;
+  susulanActive?: boolean;
+  proctorAccessRole?: 'ADMIN' | 'ASSIGNED_PROCTOR' | 'SUSULAN_SUBJECT_TEACHER' | 'NONE';
   _count?: {
     questions?: number;
     attempts?: number;
@@ -123,8 +126,9 @@ export default function ProctorScheduleClient({
         ex.endTime,
         ex.status,
         nowDate,
-        undefined,
-        ex.duration
+        ex.updatedAt,
+        ex.duration,
+        Boolean(ex.susulanActive)
       );
       return {
         ...ex,
@@ -423,9 +427,15 @@ export default function ProctorScheduleClient({
           {/* Title & Subject */}
           <div>
             <div className="flex items-center gap-2 mb-1 flex-wrap">
-              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/80">
-                Plotting Resmi Admin
-              </span>
+              {exam.proctorAccessRole === 'SUSULAN_SUBJECT_TEACHER' ? (
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800/80">
+                  Akses Susulan Guru Mapel
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/80">
+                  Plotting Resmi Admin
+                </span>
+              )}
               {card.isUnifiedReligion ? (
                 <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-gradient-to-r from-emerald-600 via-teal-600 to-sky-600 text-white shadow-xs flex items-center gap-1">
                   <span>🕌 Sesi Paralel Agama Terpadu</span>

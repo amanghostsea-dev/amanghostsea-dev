@@ -1,10 +1,19 @@
 import prisma from '@/lib/prisma';
+import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 import ProctorLiveConsole from './ProctorLiveConsole';
 import { getKopSuratConfig } from '@/lib/settings';
-import { isAllLevelTarget, parseClassTargets, isClassTargetMatch, isClassOverlap } from '@/lib/cbt-schedule';
+import {
+  isAllLevelTarget,
+  parseClassTargets,
+  isClassTargetMatch,
+  isClassOverlap,
+  isExamTokenActive,
+} from '@/lib/cbt-schedule';
 import { normalizeReligion, ReligionCode } from '@/lib/cbt-religion';
+import { evaluateProctorRoomAccess, isSameTeacherIdentity } from '@/lib/cbt-susulan';
+import { findBestSubjectMatch } from '@/lib/subject-code';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,16 +29,6 @@ function getExamEffectiveReligion(targetReligion?: string | null, subject?: stri
   if (sub.includes('BUDDHA') || sub.includes('BUDHA')) return 'BUDDHA';
   if (sub.includes('KHONGHUCU') || sub.includes('KONGHUCU')) return 'KHONGHUCU';
   return 'ALL';
-}
-
-function cleanTeacherBaseName(name: string): string {
-  if (!name) return '';
-  return name
-    .toLowerCase()
-    .replace(/[’']/g, "'")
-    .replace(/(,\s*(s\.pd|s\.kom|s\.sos|s\.ap|s\.th|s\.pd\.i|s\.sos\.i|m\.pd|m\.kom|m\.m|m\.si)\.?[a-z]*)/gi, '')
-    .replace(/^(drs\.|dra\.|dr\.|h\.|hj\.)\s*/gi, '')
-    .trim();
 }
 
 export default async function ProctorLiveConsolePage({
@@ -48,7 +47,7 @@ export default async function ProctorLiveConsolePage({
   try { authName = decodeURIComponent(rawAuthName).trim(); } catch {}
   try { authUser = decodeURIComponent(rawAuthUser).trim(); } catch {}
 
-  const [exam, kopSuratConfig] = await Promise.all([
+  const [exam, kopSuratConfig, activeSubjects] = await Promise.all([
     prisma.exam.findUnique({
       where: { id },
       include: {
@@ -60,6 +59,10 @@ export default async function ProctorLiveConsolePage({
       },
     }),
     getKopSuratConfig(),
+    prisma.subject.findMany({
+      where: { status: 'ACTIVE' },
+      select: { id: true, code: true, name: true, classTarget: true, status: true, teacherName: true },
+    }),
   ]);
 
   if (!exam) {
@@ -99,80 +102,89 @@ export default async function ProctorLiveConsolePage({
   const adminRoles = ['Super Admin', 'Admin Utama', 'ADMIN', 'Admin'];
   const isSuperAdmin = adminRoles.includes(currentUser.role) || adminRoles.includes(authToken);
 
-  const cleanCurrentName = (currentUser.name || '').toLowerCase().trim();
-  const baseCurrentName = cleanTeacherBaseName(currentUser.name);
-  const cleanAuthorName = (exam.authorName || '').toLowerCase().trim();
-  const baseAuthorName = cleanTeacherBaseName(exam.authorName || '');
-  const cleanP1Name = (exam.proctorName || '').toLowerCase().trim();
-  const baseP1Name = cleanTeacherBaseName(exam.proctorName || '');
-  const cleanP2Name = (exam.proctor2Name || '').toLowerCase().trim();
-  const baseP2Name = cleanTeacherBaseName(exam.proctor2Name || '');
-
-  const isAuthor = Boolean(
-    (cleanCurrentName && cleanAuthorName && (
-      cleanAuthorName === cleanCurrentName ||
-      cleanAuthorName.includes(cleanCurrentName) ||
-      cleanCurrentName.includes(cleanAuthorName)
-    )) ||
-    (baseCurrentName && baseAuthorName && (
-      baseAuthorName === baseCurrentName ||
-      baseAuthorName.includes(baseCurrentName) ||
-      baseCurrentName.includes(baseAuthorName)
-    ))
+  const isAuthor = isSameTeacherIdentity(currentUser, exam.authorName);
+  const matchedSubject = findBestSubjectMatch(activeSubjects, exam.subject, exam.classTarget);
+  const matchedSubjectRow = matchedSubject
+    ? activeSubjects.find((s) => s.id === matchedSubject.id)
+    : null;
+  const isSubjectTeacher = Boolean(
+    matchedSubjectRow && isSameTeacherIdentity(currentUser, matchedSubjectRow.teacherName)
   );
-
   const isAssignedProctor =
-    Boolean(exam.proctorId && currentUser.id && exam.proctorId === currentUser.id) ||
-    Boolean(exam.proctor2Id && currentUser.id && exam.proctor2Id === currentUser.id) ||
-    Boolean(cleanCurrentName && cleanP1Name && (
-      cleanP1Name === cleanCurrentName ||
-      cleanP1Name.includes(cleanCurrentName) ||
-      cleanCurrentName.includes(cleanP1Name)
-    )) ||
-    Boolean(cleanCurrentName && cleanP2Name && (
-      cleanP2Name === cleanCurrentName ||
-      cleanP2Name.includes(cleanCurrentName) ||
-      cleanCurrentName.includes(cleanP2Name)
-    )) ||
-    Boolean(baseCurrentName && baseP1Name && (
-      baseP1Name === baseCurrentName ||
-      baseP1Name.includes(baseCurrentName) ||
-      baseCurrentName.includes(baseP1Name)
-    )) ||
-    Boolean(baseCurrentName && baseP2Name && (
-      baseP2Name === baseCurrentName ||
-      baseP2Name.includes(baseCurrentName) ||
-      baseCurrentName.includes(baseP2Name)
-    ));
+    isSameTeacherIdentity(currentUser, exam.proctorName, exam.proctorId) ||
+    isSameTeacherIdentity(currentUser, exam.proctor2Name, exam.proctor2Id);
 
-  // Strict check: Only Admin Utama, the specifically plotted proctor, or the author can access this room!
-  if (!isSuperAdmin && !isAssignedProctor && !isAuthor) {
+  const isSusulanSessionActive = isExamTokenActive(exam).isSusulan;
+  const proctorAccess = evaluateProctorRoomAccess({
+    isSuperAdmin,
+    isAssignedProctor,
+    isSubjectTeacherOrAuthor: isAuthor || isSubjectTeacher,
+    isSusulanSessionActive,
+  });
+
+  // Strict check:
+  // - Admin Utama & Pengawas yang di-plotting Admin: akses penuh
+  // - Guru Mapel pengampu mapelnya sendiri: HANYA aktif saat sesi Susulan berjalan (terkunci pada jadwal reguler)
+  if (!proctorAccess.allowed) {
+    const isRegularScheduleLock = proctorAccess.reason === 'REGULAR_SCHEDULE_LOCKED';
     return (
       <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6 font-sans">
-        <div className="max-w-md w-full bg-slate-900 border border-rose-500/30 rounded-3xl p-8 text-center space-y-4 shadow-2xl">
-          <div className="w-14 h-14 rounded-full bg-rose-500/20 text-rose-400 flex items-center justify-center mx-auto text-2xl font-black">
-            🔒
+        <div
+          className={`max-w-md w-full bg-slate-900 rounded-3xl p-8 text-center space-y-4 shadow-2xl border ${
+            isRegularScheduleLock ? 'border-amber-500/35' : 'border-rose-500/30'
+          }`}
+        >
+          <div
+            className={`w-14 h-14 rounded-full flex items-center justify-center mx-auto text-2xl font-black ${
+              isRegularScheduleLock
+                ? 'bg-amber-500/20 text-amber-400'
+                : 'bg-rose-500/20 text-rose-400'
+            }`}
+          >
+            {isRegularScheduleLock ? '⏳' : '🔒'}
           </div>
-          <h2 className="text-xl font-black text-rose-300">Akses Pengawas Terbatas</h2>
+          <h2
+            className={`text-xl font-black ${
+              isRegularScheduleLock ? 'text-amber-300' : 'text-rose-300'
+            }`}
+          >
+            {isRegularScheduleLock
+              ? 'Ruang Pengawas Khusus Sesi Susulan'
+              : 'Akses Pengawas Terbatas'}
+          </h2>
           <p className="text-xs text-slate-300 leading-relaxed">
-            {exam.proctorName ? (
+            {isRegularScheduleLock ? (
               <>
-                Sesi ujian <strong>"{exam.title}"</strong> ({exam.classTarget}) telah di-plotting oleh Admin Utama kepada <strong>{exam.proctorName}</strong>{exam.proctor2Name ? ` dan ${exam.proctor2Name}` : ''}.<br /><br />
+                Untuk paket ujian <strong>&quot;{exam.title}&quot;</strong> ({exam.classTarget}), Anda tercatat sebagai <strong>Guru Mapel Pengampu</strong> dan bukan pengawas ruangan yang di-plotting Admin Utama.<br /><br />
+                Akses Guru Mapel ke Ruang Pengawas <strong>hanya aktif saat Sesi Ujian Susulan dijalankan</strong>. Pada jadwal reguler, pengawasan dilakukan oleh Pengawas Ruangan resmi
+                {exam.proctorName ? ` (${exam.proctorName})` : ''}.
+              </>
+            ) : exam.proctorName ? (
+              <>
+                Sesi ujian <strong>&quot;{exam.title}&quot;</strong> ({exam.classTarget}) telah di-plotting oleh Admin Utama kepada <strong>{exam.proctorName}</strong>{exam.proctor2Name ? ` dan ${exam.proctor2Name}` : ''}.<br /><br />
                 Akun Anda (<strong>{currentUser.name}</strong>) tidak tercantum sebagai pengawas resmi untuk ruangan ini.
               </>
             ) : (
               <>
-                Sesi ujian <strong>"{exam.title}"</strong> ({exam.classTarget}) belum di-plotting oleh Admin Utama. Hanya Admin Utama yang berwenang menetapkan pengawas ruangan.
+                Sesi ujian <strong>&quot;{exam.title}&quot;</strong> ({exam.classTarget}) belum di-plotting oleh Admin Utama. Hanya Admin Utama yang berwenang menetapkan pengawas ruangan.
               </>
             )}
           </p>
-          <div className="pt-2">
-            <a
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+            {isRegularScheduleLock && (
+              <Link
+                href={`/admin/cbt/${exam.id}`}
+                className="inline-block px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs transition"
+              >
+                Kelola / Aktifkan Susulan
+              </Link>
+            )}
+            <Link
               href="/portal/pengawas/cbt"
               className="inline-block px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs transition"
             >
               Lihat Jadwal Tugas Saya
-            </a>
+            </Link>
           </div>
         </div>
       </div>
