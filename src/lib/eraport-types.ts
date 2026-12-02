@@ -21,9 +21,11 @@ export interface PklItem {
   notes: string;
 }
 
-export type P5DimensionLevel = 'BB' | 'MB' | 'BSH' | 'SB';
+export type KokurikulerLevel = 'BERKEMBANG' | 'CAKAP' | 'MAHIR';
+export type P5DimensionLevel = KokurikulerLevel | 'BB' | 'MB' | 'BSH' | 'SB';
 
-export interface P5ProjectItem {
+export interface KokurikulerItem {
+  activityType?: string;
   theme: string;
   title: string;
   dimension: string;
@@ -31,44 +33,74 @@ export interface P5ProjectItem {
   description: string;
 }
 
-export const P5_DIMENSION_OPTIONS = [
-  'Beriman, Bertakwa Kepada Tuhan YME, dan Berakhlak Mulia',
-  'Berkebinekaan Global',
-  'Bergotong Royong',
-  'Mandiri',
-  'Bernalar Kritis',
-  'Kreatif',
+export type P5ProjectItem = KokurikulerItem;
+
+export const KOKURIKULER_ACTIVITY_TYPES = [
+  'Pembelajaran Kolaboratif Lintas Disiplin Ilmu',
+  'Gerakan 7 Kebiasaan Anak Indonesia Hebat (7 KAIH)',
+  'Penguatan Budaya Kerja & Kewirausahaan SMK',
+  'Pembiasaan Karakter & Lingkungan Sekolah',
 ] as const;
 
-export const P5_LEVEL_OPTIONS: Array<{
-  value: P5DimensionLevel;
+export const KOKURIKULER_DIMENSION_OPTIONS = [
+  'Keimanan dan Ketakwaan terhadap Tuhan YME',
+  'Kewargaan',
+  'Penalaran Kritis',
+  'Kreativitas',
+  'Kolaborasi',
+  'Kemandirian',
+  'Kesehatan',
+  'Komunikasi',
+] as const;
+
+export const P5_DIMENSION_OPTIONS = KOKURIKULER_DIMENSION_OPTIONS;
+
+export const KOKURIKULER_LEVEL_OPTIONS: Array<{
+  value: KokurikulerLevel;
   shortLabel: string;
   label: string;
 }> = [
-  { value: 'BB', shortLabel: 'BB', label: 'Belum Berkembang (BB)' },
-  { value: 'MB', shortLabel: 'MB', label: 'Mulai Berkembang (MB)' },
-  { value: 'BSH', shortLabel: 'BSH', label: 'Berkembang Sesuai Harapan (BSH)' },
-  { value: 'SB', shortLabel: 'SB', label: 'Sangat Berkembang (SB)' },
+  {
+    value: 'BERKEMBANG',
+    shortLabel: 'Berkembang',
+    label: 'Berkembang (Dalam proses menuju standar kompetensi)',
+  },
+  {
+    value: 'CAKAP',
+    shortLabel: 'Cakap',
+    label: 'Cakap (Memenuhi standar kompetensi lulusan)',
+  },
+  {
+    value: 'MAHIR',
+    shortLabel: 'Mahir',
+    label: 'Mahir (Melampaui standar kompetensi lulusan)',
+  },
 ];
 
-export const DEFAULT_P5_TEMPLATES: P5ProjectItem[] = [
+export const P5_LEVEL_OPTIONS = KOKURIKULER_LEVEL_OPTIONS;
+
+export const DEFAULT_KOKURIKULER_TEMPLATES: KokurikulerItem[] = [
   {
-    theme: 'Kebekerjaan',
-    title: 'Membangun Budaya Kerja & Etika Profesional Industri',
-    dimension: 'Mandiri & Bergotong Royong',
-    predicate: 'BSH',
+    activityType: 'Penguatan Budaya Kerja & Kewirausahaan SMK',
+    theme: 'Budaya Kerja Industri 5R & Etika Profesi',
+    title: 'Simulasi Tim Kerja & Portofolio Kesiapan Karier',
+    dimension: 'Kolaborasi, Kemandirian, Komunikasi',
+    predicate: 'CAKAP',
     description:
-      'Peserta didik mampu merancang portofolio kesiapan kerja, menerapkan budaya kerja 5R, serta berkolaborasi efektif dalam simulasi tim industri.',
+      'Menunjukkan capaian Cakap pada dimensi Kolaborasi, Kemandirian, dan Komunikasi melalui penerapan budaya kerja 5R, kedisiplinan penyelesaian tugas tim, serta penyampaian gagasan secara santun dan efektif.',
   },
   {
-    theme: 'Gaya Hidup Berkelanjutan',
-    title: 'Inovasi Produk & Lingkungan Sekolah Hijau',
-    dimension: 'Kreatif & Bernalar Kritis',
-    predicate: 'BSH',
+    activityType: 'Gerakan 7 Kebiasaan Anak Indonesia Hebat (7 KAIH)',
+    theme: 'Generasi Sehat, Disiplin & Peduli Lingkungan',
+    title: 'Pembiasaan Pola Hidup Sehat & Aksi Sekolah Hijau',
+    dimension: 'Kesehatan, Penalaran Kritis, Kreativitas',
+    predicate: 'CAKAP',
     description:
-      'Peserta didik menunjukkan inisiatif dalam mengidentifikasi persoalan lingkungan sekitar dan menghasilkan gagasan solusi berkelanjutan.',
+      'Menunjukkan perkembangan yang Cakap dalam membiasakan pola hidup sehat serta bernalar kritis dan kreatif dalam merancang solusi nyata kebersihan dan kepedulian lingkungan sekolah.',
   },
 ];
+
+export const DEFAULT_P5_TEMPLATES = DEFAULT_KOKURIKULER_TEMPLATES;
 
 export interface EReportSettingsConfig {
   academicYear: string;
@@ -441,17 +473,45 @@ export function serializePklItems(items?: PklItem[] | null): string {
   return clean.length > 0 ? JSON.stringify(clean) : '';
 }
 
-export function parseP5Projects(raw?: string | null): P5ProjectItem[] {
+export function normalizeKokurikulerLevel(level?: string | null): KokurikulerLevel {
+  const up = (level || '').trim().toUpperCase();
+  if (up === 'MAHIR' || up === 'SB') return 'MAHIR';
+  if (up === 'BERKEMBANG' || up === 'BB' || up === 'MB') return 'BERKEMBANG';
+  return 'CAKAP';
+}
+
+function mapLegacyP5Dimension(rawDim?: string | null): string {
+  const raw = (rawDim || '').trim();
+  if (!raw) return 'Kolaborasi, Kemandirian';
+  const legacyReplacements: Array<[RegExp, string]> = [
+    [/Beriman,?\s*Bertakwa Kepada Tuhan YME,?\s*dan Berakhlak Mulia/gi, 'Keimanan dan Ketakwaan terhadap Tuhan YME'],
+    [/Berkebinekaan Global/gi, 'Kewargaan'],
+    [/Bergotong Royong/gi, 'Kolaborasi'],
+    [/Bernalar Kritis/gi, 'Penalaran Kritis'],
+    [/\bMandiri\b/gi, 'Kemandirian'],
+    [/\bKreatif\b/gi, 'Kreativitas'],
+  ];
+  let mapped = raw;
+  for (const [pattern, replacement] of legacyReplacements) {
+    mapped = mapped.replace(pattern, replacement);
+  }
+  return mapped.replace(/\s*&\s*/g, ', ');
+}
+
+export function parseKokurikulerItems(raw?: string | null): KokurikulerItem[] {
   if (!raw || !raw.trim()) return [];
   try {
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
       return parsed
         .map((item) => ({
+          activityType: String(
+            item?.activityType || 'Pembelajaran Kolaboratif Lintas Disiplin Ilmu'
+          ).trim(),
           theme: String(item?.theme || '').trim(),
           title: String(item?.title || '').trim(),
-          dimension: String(item?.dimension || 'Mandiri').trim(),
-          predicate: String(item?.predicate || 'BSH').trim(),
+          dimension: mapLegacyP5Dimension(String(item?.dimension || '')),
+          predicate: normalizeKokurikulerLevel(String(item?.predicate || 'CAKAP')),
           description: String(item?.description || '').trim(),
         }))
         .filter((i) => i.title.length > 0 || i.theme.length > 0);
@@ -460,12 +520,33 @@ export function parseP5Projects(raw?: string | null): P5ProjectItem[] {
   return [];
 }
 
-export function formatP5LevelLabel(level?: string | null): string {
-  const up = (level || '').trim().toUpperCase();
-  if (up === 'BB') return 'Belum Berkembang (BB)';
-  if (up === 'MB') return 'Mulai Berkembang (MB)';
-  if (up === 'SB') return 'Sangat Berkembang (SB)';
-  return 'Berkembang Sesuai Harapan (BSH)';
+export const parseP5Projects = parseKokurikulerItems;
+
+export function formatKokurikulerLevelLabel(level?: string | null): string {
+  const norm = normalizeKokurikulerLevel(level);
+  if (norm === 'MAHIR') return 'Mahir';
+  if (norm === 'BERKEMBANG') return 'Berkembang';
+  return 'Cakap';
+}
+
+export const formatP5LevelLabel = formatKokurikulerLevelLabel;
+
+export function generateKokurikulerDescription(
+  item: Partial<KokurikulerItem>,
+  studentName?: string
+): string {
+  const subjectCall = studentName && studentName.trim() ? `Ananda ${studentName.trim()}` : 'Peserta didik';
+  const levelText = formatKokurikulerLevelLabel(item.predicate);
+  const dimText = (item.dimension || '').trim() || 'Kolaborasi dan Kemandirian';
+  const activityName = (item.title || item.theme || 'kegiatan kokurikuler').trim();
+
+  if (levelText === 'Mahir') {
+    return `${subjectCall} menunjukkan capaian Mahir (melampaui standar) pada dimensi ${dimText} melalui kegiatan "${activityName}". Aktif berinisiatif, konsisten memberi teladan positif, serta mampu memecahkan masalah dan bekerja sama dengan sangat baik.`;
+  }
+  if (levelText === 'Berkembang') {
+    return `${subjectCall} berada pada tahap Berkembang dalam menguatkan dimensi ${dimText} pada kegiatan "${activityName}". Telah berpartisipasi aktif dan ke depan perlu terus didampingi agar semakin konsisten dan mandiri dalam pelaksanaan kegiatan.`;
+  }
+  return `${subjectCall} menunjukkan capaian Cakap pada dimensi ${dimText} melalui kegiatan "${activityName}". Mampu mengikuti seluruh rangkaian kegiatan dengan tanggung jawab, bekerja sama secara efektif, dan mencapai standar kompetensi lulusan dengan baik.`;
 }
 
 export function detectSubjectReligionTag(subjectName: string, subjectCode?: string): string {

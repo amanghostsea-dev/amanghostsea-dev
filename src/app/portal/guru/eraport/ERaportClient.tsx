@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState, useTransition } from 'react';
+import React, { useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -34,10 +34,11 @@ import {
 import {
   AchievementItem,
   PklItem,
-  P5ProjectItem,
-  P5_DIMENSION_OPTIONS,
-  P5_LEVEL_OPTIONS,
-  DEFAULT_P5_TEMPLATES,
+  KokurikulerItem,
+  KOKURIKULER_ACTIVITY_TYPES,
+  KOKURIKULER_DIMENSION_OPTIONS,
+  KOKURIKULER_LEVEL_OPTIONS,
+  DEFAULT_KOKURIKULER_TEMPLATES,
   EReportSettingsConfig,
   EReportSignatoryInfo,
   EReportStudentRow,
@@ -45,6 +46,8 @@ import {
   HOMEROOM_NOTE_TEMPLATES,
   PROMOTION_STATUS_OPTIONS,
   formatPromotionStatusLabel,
+  generateKokurikulerDescription,
+  normalizeKokurikulerLevel,
   resolveJurusanNameForClass,
   serializePklItems,
 } from '@/lib/eraport-types';
@@ -136,8 +139,19 @@ export default function ERaportClient({
     classData?.students[0]?.studentKey || ''
   );
 
+  // Pengaturan Semester Form State
+  const [settingsForm, setSettingsForm] = useState<EReportSettingsConfig>({
+    academicYear: defaultSettings.academicYear,
+    semester: defaultSettings.semester,
+    reportCity: defaultSettings.reportCity,
+    reportDate: defaultSettings.reportDate,
+    reportMode: defaultSettings.reportMode === 'hybrid' ? 'hybrid' : 'kurmer',
+  });
+
   // Sinkronkan draft map & pengaturan saat server mengirim classData/defaultSettings terbaru
-  useEffect(() => {
+  const [syncedClassData, setSyncedClassData] = useState(classData);
+  if (classData !== syncedClassData) {
+    setSyncedClassData(classData);
     const fresh: Record<string, EReportStudentRow> = {};
     (classData?.students || []).forEach((st) => {
       fresh[st.studentKey] = st;
@@ -147,9 +161,11 @@ export default function ERaportClient({
       if (prev && fresh[prev]) return prev;
       return classData?.students[0]?.studentKey || '';
     });
-  }, [classData]);
+  }
 
-  useEffect(() => {
+  const [syncedDefaultSettings, setSyncedDefaultSettings] = useState(defaultSettings);
+  if (defaultSettings !== syncedDefaultSettings) {
+    setSyncedDefaultSettings(defaultSettings);
     setSettingsForm({
       academicYear: defaultSettings.academicYear,
       semester: defaultSettings.semester,
@@ -157,7 +173,7 @@ export default function ERaportClient({
       reportDate: defaultSettings.reportDate,
       reportMode: defaultSettings.reportMode === 'hybrid' ? 'hybrid' : 'kurmer',
     });
-  }, [defaultSettings]);
+  }
 
   // Pastikan selectedStudentKey valid ketika berpindah kelas
   const mergedStudents = useMemo(() => {
@@ -252,15 +268,6 @@ export default function ERaportClient({
   const [printMode, setPrintMode] = useState<'single' | 'batch'>('single');
   const [showRankingOnRaport, setShowRankingOnRaport] = useState(false);
 
-  // Pengaturan Semester Form State
-  const [settingsForm, setSettingsForm] = useState<EReportSettingsConfig>({
-    academicYear: defaultSettings.academicYear,
-    semester: defaultSettings.semester,
-    reportCity: defaultSettings.reportCity,
-    reportDate: defaultSettings.reportDate,
-    reportMode: defaultSettings.reportMode === 'hybrid' ? 'hybrid' : 'kurmer',
-  });
-
   const jurusanName = useMemo(() => {
     if (!classData) return 'Program Keahlian Terpadu';
     return resolveJurusanNameForClass(classData.className, classData.jurusans);
@@ -327,7 +334,7 @@ export default function ERaportClient({
     isPublishedToStudent: Boolean(st.isPublishedToStudent),
   });
 
-  const handleApplyP5TemplateToClass = () => {
+  const handleApplyKokurikulerTemplateToClass = () => {
     if (!mergedStudents.length) return;
     setStudentEdits((prev) => {
       const next = { ...prev };
@@ -338,14 +345,14 @@ export default function ERaportClient({
           p5Projects:
             existing.p5Projects && existing.p5Projects.length > 0
               ? existing.p5Projects
-              : DEFAULT_P5_TEMPLATES.map((t) => ({ ...t })),
+              : DEFAULT_KOKURIKULER_TEMPLATES.map((t) => ({ ...t })),
         };
       });
       return next;
     });
     showFeedback(
       'success',
-      `Template Projek P5 diterapkan ke siswa kelas ${selectedClass}. Jangan lupa klik "Simpan Semua Perubahan Kelas".`
+      `Template Kokurikuler diterapkan ke siswa kelas ${selectedClass}. Jangan lupa klik "Simpan Semua Perubahan Kelas".`
     );
   };
 
@@ -1421,7 +1428,7 @@ export default function ERaportClient({
                           </span>
                         </div>
                         <p className="text-[11px] text-emerald-800/90 dark:text-emerald-300/90 leading-relaxed">
-                          Sikap &amp; karakter dilaporkan melalui <strong>Rapor Projek P5</strong> dan <strong>Catatan Wali Kelas</strong> (tanpa kolom KKM, Predikat huruf, atau Peringkat pada lembar cetak siswa).
+                          Penguatan karakter &amp; kompetensi lulusan dilaporkan melalui bagian <strong>Kokurikuler (8 Dimensi Profil Lulusan)</strong> yang terintegrasi di Rapor Utama dan <strong>Catatan Wali Kelas</strong> (tanpa kolom KKM, Predikat huruf, atau Peringkat pada lembar cetak siswa).
                         </p>
                       </div>
                     )}
@@ -1782,38 +1789,38 @@ export default function ERaportClient({
                     </div>
                   </div>
 
-                  {/* E. Rapor Projek P5 (Kurikulum Merdeka) */}
+                  {/* E. Kokurikuler (Kurikulum 2025/2026 - 8 Dimensi Profil Lulusan) */}
                   <div className="space-y-3 p-4 rounded-xl border border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/40 dark:bg-emerald-950/15">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h3 className="text-xs font-extrabold uppercase tracking-wider text-emerald-900 dark:text-emerald-200">
-                          Rapor Projek Penguatan Profil Pelajar Pancasila (P5)
+                          Kokurikuler (8 Dimensi Profil Lulusan)
                         </h3>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Jika diisi, lembar Rapor P5 otomatis tercetak sebagai halaman ke-2 pada PDF E-Raport resmi.
+                          Mengacu Kurikulum 2025/2026. Jika diisi, bagian Kokurikuler otomatis tampil terintegrasi pada Rapor Utama PDF siswa.
                         </p>
                       </div>
                       {access.canEditWaliFields && (
                         <div className="flex flex-wrap gap-2">
                           <button
                             type="button"
-                            onClick={handleApplyP5TemplateToClass}
+                            onClick={handleApplyKokurikulerTemplateToClass}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-bold"
                           >
-                            <Sparkles size={12} /> Template P5 Satu Kelas
+                            <Sparkles size={12} /> Template Kokurikuler Satu Kelas
                           </button>
                           <button
                             type="button"
                             onClick={() => {
-                              const next: P5ProjectItem[] = [
+                              const next: KokurikulerItem[] = [
                                 ...(activeStudent.p5Projects || []),
-                                { ...DEFAULT_P5_TEMPLATES[0] },
+                                { ...DEFAULT_KOKURIKULER_TEMPLATES[0] },
                               ];
                               updateStudentField(activeStudent.studentKey, 'p5Projects', next);
                             }}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
                           >
-                            <Plus size={12} /> Tambah Projek P5
+                            <Plus size={12} /> Tambah Kegiatan
                           </button>
                         </div>
                       )}
@@ -1821,105 +1828,218 @@ export default function ERaportClient({
 
                     {(activeStudent.p5Projects || []).length === 0 ? (
                       <p className="text-xs text-slate-500 italic">
-                        Belum ada projek P5 diisi untuk siswa ini. Klik &quot;+ Tambah Projek P5&quot; atau &quot;Template P5 Satu Kelas&quot;.
+                        Belum ada kegiatan kokurikuler diisi untuk siswa ini. Klik &quot;+ Tambah Kegiatan&quot; atau &quot;Template Kokurikuler Satu Kelas&quot;.
                       </p>
                     ) : (
                       <div className="space-y-3">
-                        {(activeStudent.p5Projects || []).map((proj, i) => (
-                          <div
-                            key={i}
-                            className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200/70 dark:border-emerald-800/50 space-y-2"
-                          >
-                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                              <input
-                                type="text"
-                                disabled={!access.canEditWaliFields}
-                                value={proj.theme}
-                                onChange={(e) => {
-                                  const next = [...(activeStudent.p5Projects || [])];
-                                  next[i] = { ...next[i], theme: e.target.value };
-                                  updateStudentField(activeStudent.studentKey, 'p5Projects', next);
-                                }}
-                                placeholder="Tema (misal: Kebekerjaan)"
-                                className="sm:col-span-3 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
-                              />
-                              <input
-                                type="text"
-                                disabled={!access.canEditWaliFields}
-                                value={proj.title}
-                                onChange={(e) => {
-                                  const next = [...(activeStudent.p5Projects || [])];
-                                  next[i] = { ...next[i], title: e.target.value };
-                                  updateStudentField(activeStudent.studentKey, 'p5Projects', next);
-                                }}
-                                placeholder="Judul Projek P5"
-                                className="sm:col-span-4 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
-                              />
-                              <select
-                                disabled={!access.canEditWaliFields}
-                                value={proj.dimension}
-                                onChange={(e) => {
-                                  const next = [...(activeStudent.p5Projects || [])];
-                                  next[i] = { ...next[i], dimension: e.target.value };
-                                  updateStudentField(activeStudent.studentKey, 'p5Projects', next);
-                                }}
-                                className="sm:col-span-3 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                              >
-                                <option value="Mandiri & Bergotong Royong">Mandiri &amp; Bergotong Royong</option>
-                                <option value="Kreatif & Bernalar Kritis">Kreatif &amp; Bernalar Kritis</option>
-                                {P5_DIMENSION_OPTIONS.map((dim) => (
-                                  <option key={dim} value={dim}>
-                                    {dim}
-                                  </option>
-                                ))}
-                              </select>
-                              <div className="sm:col-span-2 flex items-center gap-1">
+                        {(activeStudent.p5Projects || []).map((proj, i) => {
+                          const selectedDimensions = (proj.dimension || '')
+                            .split(/[,&]/)
+                            .map((d) => d.trim())
+                            .filter(Boolean);
+                          const normalizedPred = normalizeKokurikulerLevel(proj.predicate);
+
+                          const toggleDimension = (dim: string) => {
+                            const exists = selectedDimensions.some(
+                              (d) => d.toLowerCase() === dim.toLowerCase()
+                            );
+                            const updatedDims = exists
+                              ? selectedDimensions.filter(
+                                  (d) => d.toLowerCase() !== dim.toLowerCase()
+                                )
+                              : [...selectedDimensions, dim];
+                            const next = [...(activeStudent.p5Projects || [])];
+                            next[i] = {
+                              ...next[i],
+                              dimension:
+                                updatedDims.length > 0 ? updatedDims.join(', ') : dim,
+                            };
+                            updateStudentField(activeStudent.studentKey, 'p5Projects', next);
+                          };
+
+                          return (
+                            <div
+                              key={i}
+                              className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200/70 dark:border-emerald-800/50 space-y-2.5"
+                            >
+                              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
                                 <select
                                   disabled={!access.canEditWaliFields}
-                                  value={proj.predicate}
+                                  value={
+                                    proj.activityType || KOKURIKULER_ACTIVITY_TYPES[0]
+                                  }
                                   onChange={(e) => {
                                     const next = [...(activeStudent.p5Projects || [])];
-                                    next[i] = { ...next[i], predicate: e.target.value };
-                                    updateStudentField(activeStudent.studentKey, 'p5Projects', next);
+                                    next[i] = { ...next[i], activityType: e.target.value };
+                                    updateStudentField(
+                                      activeStudent.studentKey,
+                                      'p5Projects',
+                                      next
+                                    );
                                   }}
-                                  className="w-full px-2 py-1.5 text-xs font-extrabold rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200"
+                                  className="sm:col-span-4 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
                                 >
-                                  {P5_LEVEL_OPTIONS.map((lvl) => (
-                                    <option key={lvl.value} value={lvl.value}>
-                                      {lvl.shortLabel}
+                                  {KOKURIKULER_ACTIVITY_TYPES.map((actType) => (
+                                    <option key={actType} value={actType}>
+                                      {actType}
                                     </option>
                                   ))}
                                 </select>
-                                {access.canEditWaliFields && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const next = (activeStudent.p5Projects || []).filter(
-                                        (_, idx) => idx !== i
+                                <input
+                                  type="text"
+                                  disabled={!access.canEditWaliFields}
+                                  value={proj.theme}
+                                  onChange={(e) => {
+                                    const next = [...(activeStudent.p5Projects || [])];
+                                    next[i] = { ...next[i], theme: e.target.value };
+                                    updateStudentField(
+                                      activeStudent.studentKey,
+                                      'p5Projects',
+                                      next
+                                    );
+                                  }}
+                                  placeholder="Tema (misal: Budaya Kerja 5R)"
+                                  className="sm:col-span-3 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                                />
+                                <input
+                                  type="text"
+                                  disabled={!access.canEditWaliFields}
+                                  value={proj.title}
+                                  onChange={(e) => {
+                                    const next = [...(activeStudent.p5Projects || [])];
+                                    next[i] = { ...next[i], title: e.target.value };
+                                    updateStudentField(
+                                      activeStudent.studentKey,
+                                      'p5Projects',
+                                      next
+                                    );
+                                  }}
+                                  placeholder="Judul / Nama Kegiatan Kokurikuler"
+                                  className="sm:col-span-3 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                                />
+                                <div className="sm:col-span-2 flex items-center gap-1">
+                                  <select
+                                    disabled={!access.canEditWaliFields}
+                                    value={normalizedPred}
+                                    onChange={(e) => {
+                                      const next = [...(activeStudent.p5Projects || [])];
+                                      next[i] = { ...next[i], predicate: e.target.value };
+                                      updateStudentField(
+                                        activeStudent.studentKey,
+                                        'p5Projects',
+                                        next
                                       );
-                                      updateStudentField(activeStudent.studentKey, 'p5Projects', next);
                                     }}
-                                    className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
+                                    className="w-full px-2 py-1.5 text-xs font-extrabold rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200"
                                   >
-                                    <Trash2 size={14} />
-                                  </button>
-                                )}
+                                    {KOKURIKULER_LEVEL_OPTIONS.map((lvl) => (
+                                      <option key={lvl.value} value={lvl.value}>
+                                        {lvl.shortLabel}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  {access.canEditWaliFields && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const next = (activeStudent.p5Projects || []).filter(
+                                          (_, idx) => idx !== i
+                                        );
+                                        updateStudentField(
+                                          activeStudent.studentKey,
+                                          'p5Projects',
+                                          next
+                                        );
+                                      }}
+                                      className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
+                                    >
+                                      <Trash2 size={14} />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="space-y-1.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                                    Dimensi Profil Lulusan yang Dikembangkan:
+                                  </span>
+                                  <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                    Terpilih: {proj.dimension || '-'}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {KOKURIKULER_DIMENSION_OPTIONS.map((dim) => {
+                                    const active = selectedDimensions.some(
+                                      (d) => d.toLowerCase() === dim.toLowerCase()
+                                    );
+                                    return (
+                                      <button
+                                        key={dim}
+                                        type="button"
+                                        disabled={!access.canEditWaliFields}
+                                        onClick={() => toggleDimension(dim)}
+                                        className={`px-2 py-1 rounded-full text-[10.5px] font-bold border transition ${
+                                          active
+                                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                                            : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-emerald-400'
+                                        }`}
+                                      >
+                                        {active ? '✓ ' : '+ '}
+                                        {dim}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                    Deskripsi Capaian Kokurikuler
+                                  </span>
+                                  {access.canEditWaliFields && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const generated = generateKokurikulerDescription(
+                                          { ...proj, predicate: normalizedPred },
+                                          activeStudent.studentName
+                                        );
+                                        const next = [...(activeStudent.p5Projects || [])];
+                                        next[i] = { ...next[i], description: generated };
+                                        updateStudentField(
+                                          activeStudent.studentKey,
+                                          'p5Projects',
+                                          next
+                                        );
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-900/40 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold"
+                                    >
+                                      <Sparkles size={10} /> Auto-Susun Deskripsi
+                                    </button>
+                                  )}
+                                </div>
+                                <textarea
+                                  rows={2}
+                                  disabled={!access.canEditWaliFields}
+                                  value={proj.description}
+                                  onChange={(e) => {
+                                    const next = [...(activeStudent.p5Projects || [])];
+                                    next[i] = { ...next[i], description: e.target.value };
+                                    updateStudentField(
+                                      activeStudent.studentKey,
+                                      'p5Projects',
+                                      next
+                                    );
+                                  }}
+                                  placeholder="Narasi capaian perkembangan karakter & kompetensi kokurikuler siswa..."
+                                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                />
                               </div>
                             </div>
-                            <textarea
-                              rows={2}
-                              disabled={!access.canEditWaliFields}
-                              value={proj.description}
-                              onChange={(e) => {
-                                const next = [...(activeStudent.p5Projects || [])];
-                                next[i] = { ...next[i], description: e.target.value };
-                                updateStudentField(activeStudent.studentKey, 'p5Projects', next);
-                              }}
-                              placeholder="Deskripsi capaian proses P5 peserta didik..."
-                              className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                            />
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -2149,7 +2269,7 @@ export default function ERaportClient({
                     Kurikulum Merdeka Resmi (Disarankan)
                   </div>
                   <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Tabel 4 kolom (tanpa KKM, predikat huruf, &amp; ranking), Mapel Umum vs Kejuruan, PKL, Prestasi &amp; Lembar P5.
+                    Tabel 4 kolom (tanpa KKM, predikat huruf, &amp; ranking), Mapel Umum vs Kejuruan, Kokurikuler, PKL &amp; Prestasi terintegrasi.
                   </div>
                 </button>
                 <button

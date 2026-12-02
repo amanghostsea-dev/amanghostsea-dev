@@ -1,6 +1,7 @@
 'use server';
 
 import prisma from '@/lib/prisma';
+import { Prisma } from '@prisma/client';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import {
@@ -18,10 +19,16 @@ import {
   EReportSettingsConfig,
   inferFaseFromClass,
   serializePklItems,
+  normalizeKokurikulerLevel,
 } from '@/lib/eraport-types';
 import { isClassTargetMatch } from '@/lib/cbt-schedule';
 import { findBestSubjectMatch, isUasExamTitle, isUtsExamTitle } from '@/lib/subject-code';
 import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
+
+function getEReportActionErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
+}
 
 async function getCurrentAuthParams() {
   const cookieStore = await cookies();
@@ -110,10 +117,19 @@ export async function saveStudentEReportAction(input: SaveEReportInput) {
         ? serializePklItems(input.pklItems)
         : input.pklNotes?.trim() || '';
     const cleanP5Json = JSON.stringify(
-      (input.p5Projects || []).filter((p) => (p.title && p.title.trim() !== '') || (p.theme && p.theme.trim() !== ''))
+      (input.p5Projects || [])
+        .filter((p) => (p.title && p.title.trim() !== '') || (p.theme && p.theme.trim() !== ''))
+        .map((p) => ({
+          activityType: (p.activityType || 'Pembelajaran Kolaboratif Lintas Disiplin Ilmu').trim(),
+          theme: (p.theme || '').trim(),
+          title: (p.title || '').trim(),
+          dimension: (p.dimension || 'Kolaborasi, Kemandirian').trim(),
+          predicate: normalizeKokurikulerLevel(p.predicate),
+          description: (p.description || '').trim(),
+        }))
     );
 
-    const updatePayload: any = {
+    const updatePayload: Prisma.StudentEReportUncheckedUpdateInput = {
       studentId: input.studentId || existing?.studentId || null,
       studentNis: input.studentNis || existing?.studentNis || null,
       studentClass: input.studentClass.trim(),
@@ -192,8 +208,8 @@ export async function saveStudentEReportAction(input: SaveEReportInput) {
     revalidatePath('/portal/guru/eraport');
     revalidatePath('/portal/siswa');
     return { success: true, data: saved };
-  } catch (error: any) {
-    return { error: error?.message || 'Gagal menyimpan data E-Raport siswa.' };
+  } catch (error: unknown) {
+    return { error: getEReportActionErrorMessage(error, 'Gagal menyimpan data E-Raport siswa.') };
   }
 }
 
@@ -236,8 +252,8 @@ export async function batchSaveClassEReportsAction(
       count: savedCount,
       message: `Berhasil menyimpan data E-Raport untuk ${savedCount} siswa kelas ${className}.`,
     };
-  } catch (error: any) {
-    return { error: error?.message || 'Gagal menyimpan massal E-Raport.' };
+  } catch (error: unknown) {
+    return { error: getEReportActionErrorMessage(error, 'Gagal menyimpan massal E-Raport.') };
   }
 }
 
@@ -280,8 +296,8 @@ export async function togglePublishClassEReportsAction(params: {
         ? `E-Raport resmi untuk ${count} siswa kelas ${params.className} telah DITERBITKAN ke Portal Siswa!`
         : `Penerbitan E-Raport kelas ${params.className} (${count} siswa) ditarik kembali ke mode Draft.`,
     };
-  } catch (error: any) {
-    return { error: error?.message || 'Gagal mengubah status publikasi E-Raport.' };
+  } catch (error: unknown) {
+    return { error: getEReportActionErrorMessage(error, 'Gagal mengubah status publikasi E-Raport.') };
   }
 }
 
@@ -296,8 +312,8 @@ export async function saveEReportSettingsAction(input: Partial<EReportSettingsCo
     revalidatePath('/portal/guru/eraport');
     revalidatePath('/portal/siswa');
     return { success: true, data: updated };
-  } catch (error: any) {
-    return { error: error?.message || 'Gagal menyimpan pengaturan E-Raport.' };
+  } catch (error: unknown) {
+    return { error: getEReportActionErrorMessage(error, 'Gagal menyimpan pengaturan E-Raport.') };
   }
 }
 
@@ -426,7 +442,7 @@ export async function syncClassCbtGradesToEReportAction(className: string) {
           ? `Berhasil menyinkronkan ${syncedCount} nilai ujian CBT ke Buku Nilai & E-Raport kelas ${className}!`
           : `Semua data CBT kelas ${className} sudah sinkron atau belum ada paket ujian yang terhubung ke Mata Pelajaran aktif.`,
     };
-  } catch (error: any) {
-    return { error: error?.message || 'Gagal menyinkronkan nilai CBT.' };
+  } catch (error: unknown) {
+    return { error: getEReportActionErrorMessage(error, 'Gagal menyinkronkan nilai CBT.') };
   }
 }

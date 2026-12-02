@@ -12,7 +12,7 @@ import {
   EReportSignatoryInfo,
   EReportSettingsConfig,
   formatPromotionStatusLabel,
-  formatP5LevelLabel,
+  formatKokurikulerLevelLabel,
   inferLevelFromClass,
 } from '@/lib/eraport-types';
 import { formatTeacherIdentityPrint } from '@/lib/teacher-positions';
@@ -53,16 +53,17 @@ export default function ERaportDocumentView({
     });
 
   // Kelompokkan mata pelajaran per kelompok Kurikulum Merdeka SMK
+  const subjectList = student.subjects;
   const groupedSubjects = React.useMemo(() => {
-    const groups = new Map<string, typeof student.subjects>();
-    student.subjects.forEach((s) => {
+    const groups = new Map<string, typeof subjectList>();
+    subjectList.forEach((s) => {
       const cat = s.category || 'B. Kelompok Mata Pelajaran Kejuruan';
       const arr = groups.get(cat) || [];
       arr.push(s);
       groups.set(cat, arr);
     });
     return Array.from(groups.entries());
-  }, [student.subjects]);
+  }, [subjectList]);
 
   const pklRows = React.useMemo(() => {
     if (student.pklItems && student.pklItems.length > 0) return student.pklItems;
@@ -80,7 +81,7 @@ export default function ERaportDocumentView({
   }, [student.pklItems, student.pklNotes]);
 
   const showPklSection = level === 'XII' || pklRows.length > 0;
-  const p5Rows = student.p5Projects || [];
+  const kokurikulerRows = student.p5Projects || [];
 
   let runningRowNo = 0;
 
@@ -245,6 +246,69 @@ export default function ERaportDocumentView({
             </tbody>
           </table>
         </div>
+
+        {/* 3B. KOKURIKULER TERINTEGRASI (KURIKULUM 2025/2026 - 8 DIMENSI PROFIL LULUSAN) */}
+        {kokurikulerRows.length > 0 && (
+          <div className="space-y-1.5 print:break-inside-avoid">
+            <h3 className="text-xs font-black uppercase tracking-wide text-black">
+              Kokurikuler (Penguatan 8 Dimensi Profil Lulusan)
+            </h3>
+            <table className="w-full border-collapse border border-black text-[11px]">
+              <thead>
+                <tr className="bg-slate-100 font-bold text-center">
+                  <th className="border border-black py-1.5 px-2 w-8">No</th>
+                  <th className="border border-black py-1.5 px-2.5 text-left w-[27%]">
+                    Kegiatan &amp; Tema Kokurikuler
+                  </th>
+                  <th className="border border-black py-1.5 px-2 text-left w-[22%]">
+                    Dimensi Profil Lulusan
+                  </th>
+                  <th className="border border-black py-1.5 px-2 w-24">Capaian</th>
+                  <th className="border border-black py-1.5 px-2.5 text-left">
+                    Deskripsi Capaian Kokurikuler
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {kokurikulerRows.map((item, idx) => (
+                  <tr key={idx} className="align-top">
+                    <td className="border border-black py-1.5 px-2 text-center font-mono">
+                      {idx + 1}
+                    </td>
+                    <td className="border border-black py-1.5 px-2.5">
+                      {item.activityType && (
+                        <div className="text-[9.5px] font-semibold uppercase text-slate-600">
+                          {item.activityType}
+                        </div>
+                      )}
+                      {item.theme && (
+                        <div className="text-[10px] font-bold text-slate-700 mt-0.5">
+                          Tema: {item.theme}
+                        </div>
+                      )}
+                      <div className="font-bold text-black mt-0.5">{item.title || '-'}</div>
+                    </td>
+                    <td className="border border-black py-1.5 px-2 font-semibold text-[10.5px]">
+                      {item.dimension || '-'}
+                    </td>
+                    <td className="border border-black py-1.5 px-2 text-center font-bold">
+                      {formatKokurikulerLevelLabel(item.predicate)}
+                    </td>
+                    <td className="border border-black py-1.5 px-2.5 text-[10.5px] leading-snug text-slate-800">
+                      {item.description || '-'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="px-2.5 py-1.5 border border-slate-400 text-[9.5px] text-slate-700 bg-slate-50/70 print:bg-white">
+              <strong>Keterangan Capaian Kokurikuler:</strong>{' '}
+              <strong>Berkembang</strong> = Dalam proses menuju standar kompetensi •{' '}
+              <strong>Cakap</strong> = Memenuhi standar kompetensi lulusan •{' '}
+              <strong>Mahir</strong> = Melampaui standar kompetensi lulusan
+            </div>
+          </div>
+        )}
 
         {/* 4. PRAKTIK KERJA LAPANGAN (KHUSUS SMK KELAS XII / JIKA TERISI) */}
         {showPklSection && (
@@ -489,140 +553,6 @@ export default function ERaportDocumentView({
           </div>
         </div>
       </div>
-
-      {/* ================================================================== */}
-      {/* HALAMAN 2 (OPSIONAL): RAPOR PROJEK PENGUATAN PROFIL PELAJAR PANCASILA (P5) */}
-      {/* ================================================================== */}
-      {p5Rows.length > 0 && (
-        <div className="mt-6 print:mt-0 print:break-before-page print-page-break bg-white text-black font-serif p-6 sm:p-8 rounded-xl border border-slate-300 print:border-0 print:p-0 print:rounded-none shadow-sm print:shadow-none max-w-[920px] mx-auto space-y-5">
-          <CbtOfficialKopSurat
-            config={cfg}
-            documentTitle="RAPOR PROJEK PENGUATAN PROFIL PELAJAR PANCASILA (P5)"
-            documentNumber={`Tahun Pelajaran ${student.academicYear} • Semester ${student.semester}`}
-          />
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-1 text-[11px] border border-black p-3 bg-slate-50/50 print:bg-white">
-            <div className="space-y-1">
-              <div className="flex">
-                <span className="w-32 font-semibold shrink-0">Nama Peserta Didik</span>
-                <span className="mr-2">:</span>
-                <span className="font-bold uppercase">{student.studentName}</span>
-              </div>
-              <div className="flex">
-                <span className="w-32 font-semibold shrink-0">NISN / No. Induk</span>
-                <span className="mr-2">:</span>
-                <span className="font-mono font-bold">{student.studentNis || '-'}</span>
-              </div>
-            </div>
-            <div className="space-y-1">
-              <div className="flex">
-                <span className="w-28 font-semibold shrink-0">Kelas / Fase</span>
-                <span className="mr-2">:</span>
-                <span className="font-bold">
-                  {student.studentClass} (Fase {student.phase})
-                </span>
-              </div>
-              <div className="flex">
-                <span className="w-28 font-semibold shrink-0">Semester</span>
-                <span className="mr-2">:</span>
-                <span className="font-bold">
-                  {student.semester} • {student.academicYear}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <h3 className="text-xs sm:text-sm font-black uppercase tracking-wide text-black">
-              Capaian Projek Profil Pelajar Pancasila
-            </h3>
-            <table className="w-full border-collapse border border-black text-[11px]">
-              <thead>
-                <tr className="bg-slate-100 font-bold text-center">
-                  <th className="border border-black py-2 px-2 w-8">No</th>
-                  <th className="border border-black py-2 px-2.5 text-left w-[28%]">Tema &amp; Judul Projek</th>
-                  <th className="border border-black py-2 px-2 text-left w-[22%]">Dimensi Profil</th>
-                  <th className="border border-black py-2 px-2 w-28">Capaian</th>
-                  <th className="border border-black py-2 px-2.5 text-left">Deskripsi Capaian Proses</th>
-                </tr>
-              </thead>
-              <tbody>
-                {p5Rows.map((proj, idx) => (
-                  <tr key={idx} className="align-top">
-                    <td className="border border-black py-2 px-2 text-center font-mono">{idx + 1}</td>
-                    <td className="border border-black py-2 px-2.5">
-                      <div className="text-[10px] font-bold uppercase text-slate-600">
-                        Tema: {proj.theme || 'Kebekerjaan'}
-                      </div>
-                      <div className="font-bold text-black mt-0.5">{proj.title}</div>
-                    </td>
-                    <td className="border border-black py-2 px-2 font-semibold">
-                      {proj.dimension || '-'}
-                    </td>
-                    <td className="border border-black py-2 px-2 text-center font-bold">
-                      {formatP5LevelLabel(proj.predicate)}
-                    </td>
-                    <td className="border border-black py-2 px-2.5 text-[10.5px] leading-snug text-slate-800">
-                      {proj.description || '-'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            <div className="p-2.5 border border-slate-400 text-[10px] text-slate-700 bg-slate-50/70 print:bg-white">
-              <strong>Keterangan Predikat Capaian P5:</strong>{' '}
-              <strong>BB</strong> = Belum Berkembang • <strong>MB</strong> = Mulai Berkembang •{' '}
-              <strong>BSH</strong> = Berkembang Sesuai Harapan • <strong>SB</strong> = Sangat Berkembang
-            </div>
-          </div>
-
-          <div className="pt-4 print:break-inside-avoid grid grid-cols-2 gap-8 text-center text-[11px]">
-            <div className="flex flex-col items-center">
-              <div>Mengetahui,</div>
-              <div className="font-bold">Kepala {cfg.schoolName}</div>
-              <div className="relative h-20 w-56 flex items-center justify-center my-0.5">
-                {cfg.stampUrl && cfg.stampUrl.trim() !== '' && (
-                  <div className="absolute left-0 top-0 pointer-events-none z-10">
-                    <CbtDigitalStamp
-                      schoolName={cfg.schoolName}
-                      yayasanName={cfg.yayasanName}
-                      stampUrl={cfg.stampUrl}
-                      size={74}
-                    />
-                  </div>
-                )}
-                <div className="z-20 w-full h-full flex items-center justify-center">
-                  <HeadmasterSignatureStroke
-                    signatureUrl={cfg.signatureUrl}
-                    maxWidth={190}
-                    maxHeight={74}
-                  />
-                </div>
-              </div>
-              <div className="font-bold underline text-xs">{signatories.headmasterName}</div>
-              <div className="text-[10px] text-slate-700">
-                {formatTeacherIdentityPrint(signatories.headmasterNip, 'NIP. -')}
-              </div>
-            </div>
-
-            <div className="flex flex-col items-center justify-between">
-              <div>
-                <div>
-                  {city}, {dateText}
-                </div>
-                <div className="font-bold">Fasilitator / Wali Kelas {student.studentClass}</div>
-              </div>
-              <div className="pt-14">
-                <div className="font-bold underline text-xs">{signatories.waliKelasName}</div>
-                <div className="text-[10px] text-slate-700">
-                  {formatTeacherIdentityPrint(signatories.waliKelasNip, 'NIP/NUPTK. -')}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

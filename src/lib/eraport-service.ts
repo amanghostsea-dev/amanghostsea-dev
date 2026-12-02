@@ -30,7 +30,6 @@ import {
   parseP5Projects,
   classifyKurmerSubjectGroup,
   formatEReportSubjectDisplayName,
-  generateCompetencyDescription,
   detectSubjectReligionTag,
   resolveJurusanNameForClass,
 } from './eraport-types';
