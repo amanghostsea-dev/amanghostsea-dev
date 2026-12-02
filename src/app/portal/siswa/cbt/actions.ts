@@ -3,14 +3,12 @@
 import prisma from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { formatScheduleDate, formatScheduleTime, getExamScheduleState, isExamTokenActive, isClassTargetMatch, formatClassTargetDisplay } from '@/lib/cbt-schedule';
-import { findBestSubjectMatch, isUasExamTitle, isUtsExamTitle } from '@/lib/subject-code';
-import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 import { getCbtTimezone } from '@/lib/settings';
+import { evaluateStudentSusulanEligibility } from '@/lib/cbt-susulan';
 import {
-  classifyStudentAttempts,
-  evaluateStudentSusulanEligibility,
-  resolveEffectiveScoreForGrade,
-} from '@/lib/cbt-susulan';
+  computeAttemptScoreFromQuestions,
+  syncSingleStudentExamToGrade,
+} from '@/lib/cbt-grade-sync';
 
 export async function getExamSessionStatus(examId: string) {
   try {
@@ -130,8 +128,8 @@ export async function startOrResumeAttempt(data: {
     const resumeTarget = susulanAttempt
       ? susulanAttempt
       : regulerAttempt && !(tokenStatus.isSusulan && canJoinSusulan && hasSubmittedTokenInput)
-      ? regulerAttempt
-      : null;
+        ? regulerAttempt
+        : null;
 
     if (resumeTarget) {
       // Jika user sengaja mengirim token susulan padahal reguler sudah SUBMITTED tetapi policy tidak mengizinkan retake
@@ -164,11 +162,11 @@ export async function startOrResumeAttempt(data: {
       // Jika reguler sudah SUBMITTED namun sesi Susulan terbuka & siswa boleh susulan, kembalikan info susulanEligible
       const isWaitingForSusulanToken = Boolean(
         !susulanAttempt &&
-          resumeTarget.status === 'SUBMITTED' &&
-          tokenStatus.isSusulan &&
-          canJoinSusulan &&
-          examRequiresToken &&
-          !hasSubmittedTokenInput
+        resumeTarget.status === 'SUBMITTED' &&
+        tokenStatus.isSusulan &&
+        canJoinSusulan &&
+        examRequiresToken &&
+        !hasSubmittedTokenInput
       );
 
       return {
@@ -189,20 +187,20 @@ export async function startOrResumeAttempt(data: {
 
     if (tokenStatus.isExpired && !tokenStatus.isActive) {
       const endTimeText = exam.endTime ? `${formatScheduleDate(exam.endTime, cbtTimezone)} pukul ${formatScheduleTime(exam.endTime, cbtTimezone)}` : 'jadwal yang ditentukan';
-      return { 
-        error: `Waktu pengerjaan ujian ini telah berakhir pada ${endTimeText}. Token ujian telah otomatis dinonaktifkan. Silakan hubungi pengawas jika Anda dijadwalkan mengikuti sesi susulan.` 
+      return {
+        error: `Waktu pengerjaan ujian ini telah berakhir pada ${endTimeText}. Token ujian telah otomatis dinonaktifkan. Silakan hubungi pengawas jika Anda dijadwalkan mengikuti sesi susulan.`
       };
     }
 
     if (exam.startTime && now < exam.startTime && !tokenStatus.isActive) {
-      return { 
-        error: `Ujian ini belum dimulai. Sesuai jadwal, ujian baru dapat diakses pada ${formatScheduleDate(exam.startTime, cbtTimezone)} pukul ${formatScheduleTime(exam.startTime, cbtTimezone)}.` 
+      return {
+        error: `Ujian ini belum dimulai. Sesuai jadwal, ujian baru dapat diakses pada ${formatScheduleDate(exam.startTime, cbtTimezone)} pukul ${formatScheduleTime(exam.startTime, cbtTimezone)}.`
       };
     }
 
     if (!tokenStatus.isActive) {
-      return { 
-        error: 'Sesi ujian kelas ini belum dibuka oleh pengawas di kelas. Harap tunggu di Ruang Tunggu atau mintakan token aktif ke pengawas.' 
+      return {
+        error: 'Sesi ujian kelas ini belum dibuka oleh pengawas di kelas. Harap tunggu di Ruang Tunggu atau mintakan token aktif ke pengawas.'
       };
     }
 
@@ -296,6 +294,7 @@ export async function saveProgress(
       where: { id: attemptId },
       select: {
         id: true,
+        examId: true,
         status: true,
         answers: true,
         proctorNotes: true,
@@ -307,6 +306,7 @@ export async function saveProgress(
         totalQuestions: true,
         studentName: true,
         studentNis: true,
+        studentClass: true,
       },
     });
 
@@ -324,27 +324,27 @@ export async function saveProgress(
         if (parsedCurrent && typeof parsedCurrent === 'object') {
           mergedAnswers = parsedCurrent;
         }
-      } catch {}
+      } catch { }
     }
     if (answers && typeof answers === 'object') {
       mergedAnswers = { ...mergedAnswers, ...answers };
     }
     const safeAnswersJson = JSON.stringify(mergedAnswers);
 
-    const hasAdminOverride = 
-      current.proctorNotes?.includes('[ADMIN_UNBLOCK_ACTIVE]') || 
+    const hasAdminOverride =
+      current.proctorNotes?.includes('[ADMIN_UNBLOCK_ACTIVE]') ||
       current.proctorNotes?.includes('[ADMIN_UNBLOCK]');
 
-    const hasProctorPermission = 
+    const hasProctorPermission =
       hasAdminOverride ||
-      current.proctorNotes?.includes('[IZIN_LANJUT_P2]') || 
+      current.proctorNotes?.includes('[IZIN_LANJUT_P2]') ||
       current.proctorNotes?.includes('[RESET_PENGAWAS]');
 
     const hasProctorFatalPermission =
       current.proctorNotes?.includes('[FATAL_PROCTOR_UNBLOCKED]');
 
     // 🛡️ Jika Admin Utama telah membuka suspend: Siswa memiliki tag [ADMIN_UNBLOCK_ACTIVE] dan isBlocked === false
-    const isUnblockedByAdmin = 
+    const isUnblockedByAdmin =
       !current.isBlocked &&
       Boolean(current.proctorNotes?.includes('[ADMIN_UNBLOCK_ACTIVE]'));
 
@@ -410,6 +410,65 @@ export async function saveProgress(
     if (isAnswersSame && isTabSame && isBlockSame && isNotesSame && !isDisqualified) {
       updated = current;
     } else {
+      let disqualifiedScoreData: {
+        score?: number;
+        totalQuestions?: number;
+        totalCorrect?: number;
+        status?: string;
+        submittedAt?: Date;
+      } = {};
+      let disqualifiedExamMeta: {
+        id: string;
+        title: string;
+        subject: string;
+        classTarget: string;
+        authorName: string | null;
+        susulanGradePolicy: string;
+      } | null = null;
+
+      if (isDisqualified) {
+        const examWithQuestions = await prisma.exam.findUnique({
+          where: { id: current.examId },
+          select: {
+            id: true,
+            title: true,
+            subject: true,
+            classTarget: true,
+            authorName: true,
+            susulanGradePolicy: true,
+            questions: {
+              select: { id: true, points: true, correctAnswer: true },
+            },
+          },
+        });
+        if (examWithQuestions) {
+          disqualifiedExamMeta = {
+            id: examWithQuestions.id,
+            title: examWithQuestions.title,
+            subject: examWithQuestions.subject,
+            classTarget: examWithQuestions.classTarget,
+            authorName: examWithQuestions.authorName,
+            susulanGradePolicy: examWithQuestions.susulanGradePolicy,
+          };
+          const computed = computeAttemptScoreFromQuestions(
+            examWithQuestions.questions,
+            mergedAnswers
+          );
+          disqualifiedScoreData = {
+            score: computed.score,
+            totalQuestions: computed.totalQuestions,
+            totalCorrect: computed.totalCorrect,
+            status: 'SUBMITTED',
+            submittedAt: new Date(),
+          };
+        } else {
+          disqualifiedScoreData = {
+            status: 'SUBMITTED',
+            submittedAt: new Date(),
+          };
+        }
+      }
+
       updated = await prisma.examAttempt.update({
         where: { id: attemptId },
         data: {
@@ -417,7 +476,7 @@ export async function saveProgress(
           tabSwitchCount: effectiveTabCount,
           isBlocked: shouldBlock,
           proctorNotes: newNotes,
-          ...(isDisqualified ? { status: 'SUBMITTED', submittedAt: new Date() } : {}),
+          ...disqualifiedScoreData,
         },
         select: {
           id: true,
@@ -432,6 +491,23 @@ export async function saveProgress(
           answers: true,
         },
       });
+
+      if (isDisqualified && disqualifiedExamMeta) {
+        try {
+          await syncSingleStudentExamToGrade({
+            exam: disqualifiedExamMeta,
+            studentName: current.studentName,
+            studentNis: current.studentNis,
+            studentClass: current.studentClass,
+            updatedByLabel: 'Sistem CBT Otomatis (Diskualifikasi)',
+          });
+          revalidatePath('/portal/guru/nilai');
+          revalidatePath('/portal/guru/eraport');
+          revalidatePath('/portal/siswa');
+        } catch (syncErr) {
+          console.error('Auto-sync grade on disqualification error:', syncErr);
+        }
+      }
     }
 
     const isStrike2Locked = updated.tabSwitchCount === 2 && !hasProctorPermission && !updated.isBlocked;
@@ -476,13 +552,13 @@ export async function checkStudentExamLockStatus(attemptId: string) {
 
     if (!attempt) return { error: 'Attempt tidak ditemukan' };
 
-    const hasAdminOverride = 
-      attempt.proctorNotes?.includes('[ADMIN_UNBLOCK_ACTIVE]') || 
+    const hasAdminOverride =
+      attempt.proctorNotes?.includes('[ADMIN_UNBLOCK_ACTIVE]') ||
       attempt.proctorNotes?.includes('[ADMIN_UNBLOCK]');
 
-    const hasProctorPermission = 
+    const hasProctorPermission =
       hasAdminOverride ||
-      attempt.proctorNotes?.includes('[IZIN_LANJUT_P2]') || 
+      attempt.proctorNotes?.includes('[IZIN_LANJUT_P2]') ||
       attempt.proctorNotes?.includes('[RESET_PENGAWAS]');
 
     const isStrike2Locked = attempt.tabSwitchCount === 2 && !hasProctorPermission && !attempt.isBlocked;
@@ -534,7 +610,7 @@ export async function submitExam(
         if (parsedCurrent && typeof parsedCurrent === 'object') {
           mergedAnswers = parsedCurrent;
         }
-      } catch {}
+      } catch { }
     }
     if (answers && typeof answers === 'object') {
       mergedAnswers = { ...mergedAnswers, ...answers };
@@ -542,28 +618,18 @@ export async function submitExam(
     const finalAnswersJson = JSON.stringify(mergedAnswers);
 
     // Calculate score
-    const questions = attempt.exam.questions;
-    let totalScore = 0;
-    let totalCorrect = 0;
-    const totalMaxPoints = questions.reduce((sum, q) => sum + q.points, 0) || 100;
-
-    questions.forEach((q) => {
-      const studentAns = mergedAnswers[q.id];
-      if (studentAns !== undefined && studentAns === q.correctAnswer) {
-        totalScore += q.points;
-        totalCorrect += 1;
-      }
-    });
-
-    // Scale to 100 if points are variable
-    const finalScaledScore = Math.round((totalScore / totalMaxPoints) * 100);
+    const {
+      score: finalScaledScore,
+      totalCorrect,
+      totalQuestions,
+    } = computeAttemptScoreFromQuestions(attempt.exam.questions, mergedAnswers);
 
     await prisma.examAttempt.update({
       where: { id: attemptId },
       data: {
         answers: finalAnswersJson,
         score: finalScaledScore,
-        totalQuestions: questions.length,
+        totalQuestions,
         totalCorrect,
         status: 'SUBMITTED',
         tabSwitchCount,
@@ -571,126 +637,15 @@ export async function submitExam(
       },
     });
 
-    // 🎓 Auto-Sync Nilai Ujian ke Transkrip Nilai Siswa (StudentGrade) secara class-aware
+    // 🎓 Auto-Sync Nilai Ujian ke Transkrip Nilai Siswa (StudentGrade) secara class-aware & dukung susulan
     try {
-      const studentName = attempt.studentName;
-      const matchedUser = studentName
-        ? await prisma.user.findFirst({
-            where: {
-              role: 'Siswa',
-              OR: [
-                { name: studentName },
-                ...(attempt.studentNis
-                  ? [{ nisn: attempt.studentNis }, { username: attempt.studentNis }]
-                  : []),
-              ],
-            },
-            select: { id: true, studentClass: true, nisn: true, username: true },
-          })
-        : null;
-
-      const resolvedStudentClass =
-        matchedUser?.studentClass || attempt.studentClass || attempt.exam.classTarget || '';
-
-      const allSubjects = await prisma.subject.findMany({
-        where: { status: 'ACTIVE' },
-        select: { id: true, code: true, name: true, classTarget: true, status: true, kkm: true },
+      await syncSingleStudentExamToGrade({
+        exam: attempt.exam,
+        studentName: attempt.studentName,
+        studentNis: attempt.studentNis,
+        studentClass: attempt.studentClass,
+        updatedByLabel: 'Sistem CBT Otomatis',
       });
-      const matchedSubject = findBestSubjectMatch(
-        allSubjects,
-        attempt.exam.subject,
-        resolvedStudentClass
-      );
-
-      if (matchedSubject && studentName) {
-        // Evaluasi kebijakan nilai dual-session (Reguler vs Susulan)
-        const siblingAttempts = await prisma.examAttempt.findMany({
-          where: {
-            examId: attempt.examId,
-            status: 'SUBMITTED',
-            OR: [
-              { studentName: { equals: studentName, mode: 'insensitive' } },
-              ...(attempt.studentNis ? [{ studentNis: attempt.studentNis }] : []),
-            ],
-          },
-          select: {
-            id: true,
-            studentName: true,
-            studentNis: true,
-            status: true,
-            score: true,
-            sessionType: true,
-            attemptRound: true,
-            startedAt: true,
-          },
-          orderBy: { startedAt: 'desc' },
-        });
-
-        const { regulerAttempt, susulanAttempt } = classifyStudentAttempts(siblingAttempts);
-        const resolvedGradeScore = resolveEffectiveScoreForGrade({
-          regulerScore: regulerAttempt?.score ?? null,
-          susulanScore: susulanAttempt?.score ?? null,
-          policy: attempt.exam.susulanGradePolicy,
-          kkm: matchedSubject.kkm || 75,
-        });
-
-        const existingGrade = await prisma.studentGrade.findFirst({
-          where: {
-            subjectId: matchedSubject.id,
-            studentName: studentName,
-          },
-        });
-
-        const isMidExam = isUtsExamTitle(attempt.exam.title);
-        const isFinalExam = isUasExamTitle(attempt.exam.title);
-
-        let assignment = existingGrade && existingGrade.assignment > 0 ? existingGrade.assignment : 0;
-        let midExam = existingGrade && existingGrade.midExam > 0 ? existingGrade.midExam : 0;
-        let finalExam = existingGrade && existingGrade.finalExam > 0 ? existingGrade.finalExam : 0;
-
-        if (isMidExam) {
-          midExam = resolvedGradeScore;
-        } else if (isFinalExam) {
-          finalExam = resolvedGradeScore;
-        } else {
-          // Kuis atau Penilaian Harian
-          assignment = resolvedGradeScore;
-        }
-
-        const weightedScore = computeSmartReportScore(assignment, midExam, finalExam);
-        const finalGradeLetter = computeGradePredicate(weightedScore);
-
-        if (existingGrade) {
-          await prisma.studentGrade.update({
-            where: { id: existingGrade.id },
-            data: {
-              studentId: existingGrade.studentId || matchedUser?.id || null,
-              studentClass: resolvedStudentClass || existingGrade.studentClass,
-              assignment,
-              midExam,
-              finalExam,
-              finalGrade: finalGradeLetter,
-              updatedBy: 'Sistem CBT Otomatis',
-              updatedAt: new Date(),
-            },
-          });
-        } else {
-          await prisma.studentGrade.create({
-            data: {
-              subjectId: matchedSubject.id,
-              studentId: matchedUser?.id || null,
-              studentName: studentName,
-              studentNis: attempt.studentNis || matchedUser?.nisn || matchedUser?.username || undefined,
-              studentClass: resolvedStudentClass || 'XI TJKT 1',
-              assignment,
-              midExam,
-              finalExam,
-              finalGrade: finalGradeLetter,
-              updatedBy: 'Sistem CBT Otomatis',
-            },
-          });
-        }
-      }
     } catch (gradeSyncErr) {
       console.error('Auto-sync grade from CBT error:', gradeSyncErr);
     }
@@ -707,7 +662,7 @@ export async function submitExam(
       result: {
         score: finalScaledScore,
         totalCorrect,
-        totalQuestions: questions.length,
+        totalQuestions,
         tabSwitchCount,
       },
     };
@@ -738,11 +693,11 @@ export async function checkAttemptStatusAction(attemptId: string) {
       return { error: 'Data pengerjaan tidak ditemukan.' };
     }
 
-    const hasAdminOverride = 
-      attempt.proctorNotes?.includes('[ADMIN_UNBLOCK_ACTIVE]') || 
+    const hasAdminOverride =
+      attempt.proctorNotes?.includes('[ADMIN_UNBLOCK_ACTIVE]') ||
       attempt.proctorNotes?.includes('[ADMIN_UNBLOCK]');
 
-    const hasProctorFatalPermission = 
+    const hasProctorFatalPermission =
       attempt.proctorNotes?.includes('[FATAL_PROCTOR_UNBLOCKED]');
 
     const isUnblocked = !attempt.isBlocked && (

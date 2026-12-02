@@ -6,11 +6,14 @@ import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { isClassOverlap, getEffectiveConflictWindow, CbtTimezone, parseDateTimeInputToIso } from '@/lib/cbt-schedule';
 import {
-  classifyStudentAttempts,
   normalizeSusulanGradePolicy,
-  resolveEffectiveScoreForGrade,
   SusulanGradePolicy,
 } from '@/lib/cbt-susulan';
+import {
+  computeAttemptScoreFromQuestions,
+  syncExamAttemptsBatchToGrades,
+  syncSingleStudentExamToGrade,
+} from '@/lib/cbt-grade-sync';
 import { findBestSubjectMatch, generateSmartSubjectCode, isUasExamTitle, isUtsExamTitle } from '@/lib/subject-code';
 import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 import { isReligiousVariantParallel, normalizeReligion } from '@/lib/cbt-religion';
@@ -1985,102 +1988,14 @@ export async function syncCbtScoresToStudentGradesAction(
       });
     }
 
-    const isUTS = isUtsExamTitle(exam.title);
-    const isUAS = isUasExamTitle(exam.title);
-
-    // Kelompokkan seluruh attempt per siswa agar pasangan Nilai Terjadwal vs Susulan dievaluasi utuh
-    const attemptsByStudent = new Map<string, typeof exam.attempts>();
-    for (const att of exam.attempts) {
-      const key = (att.studentNis || att.studentName || att.id).trim().toLowerCase();
-      const group = attemptsByStudent.get(key) || [];
-      group.push(att);
-      attemptsByStudent.set(key, group);
-    }
-
-    let syncedCount = 0;
-
-    for (const studentAttempts of attemptsByStudent.values()) {
-      const { regulerAttempt, susulanAttempt, latestAttempt } = classifyStudentAttempts(studentAttempts);
-      const representative = latestAttempt || studentAttempts[0];
-      if (!representative) continue;
-
-      const studentClass = representative.studentClass || exam.classTarget || 'Semua Kelas';
-      const targetSubject = customSubjectId
-        ? fallbackSubject
-        : findBestSubjectMatch(allActiveSubjects, exam.subject, studentClass) || fallbackSubject;
-      if (!targetSubject) continue;
-
-      const score = resolveEffectiveScoreForGrade({
-        regulerScore: regulerAttempt?.score ?? null,
-        susulanScore: susulanAttempt?.score ?? null,
-        policy: activePolicy,
-        kkm: targetSubject.kkm || 75,
-      });
-
-      // Cari atau buat StudentGrade
-      const existingGrade = await prisma.studentGrade.findFirst({
-        where: {
-          subjectId: targetSubject.id,
-          studentName: representative.studentName,
-        },
-      });
-
-      let assignment = existingGrade && existingGrade.assignment > 0 ? existingGrade.assignment : 0;
-      let midExam = existingGrade && existingGrade.midExam > 0 ? existingGrade.midExam : 0;
-      let finalExam = existingGrade && existingGrade.finalExam > 0 ? existingGrade.finalExam : 0;
-
-      if (isUTS) {
-        midExam = score;
-      } else if (isUAS) {
-        finalExam = score;
-      } else {
-        assignment = score;
-      }
-
-      const finalNumeric = computeSmartReportScore(assignment, midExam, finalExam);
-      const finalGradeLetter = computeGradePredicate(finalNumeric);
-
-      const sessionTag =
-        regulerAttempt && susulanAttempt
-          ? `Terjadwal: ${Math.round(regulerAttempt.score)} | Susulan: ${Math.round(susulanAttempt.score)} → Final (${activePolicy}): ${score}`
-          : susulanAttempt
-            ? `Susulan Murni: ${score}`
-            : `Skor: ${score}`;
-      const notes = `Sinkronisasi Otomatis CBT: ${exam.title} (${sessionTag})`;
-
-      if (existingGrade) {
-        await prisma.studentGrade.update({
-          where: { id: existingGrade.id },
-          data: {
-            assignment,
-            midExam,
-            finalExam,
-            finalGrade: finalGradeLetter,
-            notes,
-            studentClass,
-            studentNis: representative.studentNis || existingGrade.studentNis,
-            updatedBy: `CBT Sync (${exam.authorName || 'Sistem'})`,
-          },
-        });
-      } else {
-        await prisma.studentGrade.create({
-          data: {
-            subjectId: targetSubject.id,
-            studentName: representative.studentName,
-            studentNis: representative.studentNis,
-            studentClass,
-            assignment,
-            midExam,
-            finalExam,
-            finalGrade: finalGradeLetter,
-            notes,
-            updatedBy: `CBT Sync (${exam.authorName || 'Sistem'})`,
-          },
-        });
-      }
-
-      syncedCount++;
-    }
+    const syncedCount = await syncExamAttemptsBatchToGrades({
+      exam,
+      attempts: exam.attempts,
+      allActiveSubjects,
+      fallbackSubject,
+      customSubjectId,
+      policyOverride: activePolicy,
+    });
 
     revalidatePath('/admin/cbt');
     revalidatePath('/portal/guru/nilai');
@@ -3217,37 +3132,43 @@ export async function proctorForceSubmitAction(attemptId: string) {
       answersObj = JSON.parse(attempt.answers || '{}');
     } catch { }
 
-    let totalScore = 0;
-    let correctCount = 0;
-    const questions = attempt.exam.questions;
-    const totalMaxPoints = questions.reduce((sum, q) => sum + q.points, 0) || 100;
-
-    questions.forEach((q) => {
-      if (answersObj[q.id] !== undefined && String(answersObj[q.id]).trim() === String(q.correctAnswer).trim()) {
-        totalScore += q.points;
-        correctCount++;
-      }
-    });
-
-    const score = Math.round((totalScore / totalMaxPoints) * 100);
+    const { score, totalCorrect, totalQuestions } = computeAttemptScoreFromQuestions(
+      attempt.exam.questions,
+      answersObj
+    );
 
     const updated = await prisma.examAttempt.update({
       where: { id: attemptId },
       data: {
         status: 'SUBMITTED',
         score,
-        totalQuestions: questions.length,
-        totalCorrect: correctCount,
+        totalQuestions,
+        totalCorrect,
         submittedAt: new Date(),
         proctorNotes: `Dikumpulkan paksa oleh Pengawas Ruang pada ${new Date().toLocaleTimeString('id-ID')}`,
       },
     });
+
+    try {
+      await syncSingleStudentExamToGrade({
+        exam: attempt.exam,
+        studentName: attempt.studentName,
+        studentNis: attempt.studentNis,
+        studentClass: attempt.studentClass,
+        updatedByLabel: 'Sistem CBT (Force Submit Pengawas)',
+      });
+    } catch (syncErr) {
+      console.error('Auto-sync grade on force submit error:', syncErr);
+    }
 
     revalidatePath('/admin/cbt');
     revalidatePath(`/admin/cbt/${attempt.examId}`);
     revalidatePath('/portal/pengawas/cbt');
     revalidatePath(`/portal/pengawas/cbt/${attempt.examId}`);
     revalidatePath(`/portal/siswa/cbt/${attempt.examId}`);
+    revalidatePath('/portal/guru/nilai');
+    revalidatePath('/portal/guru/eraport');
+    revalidatePath('/portal/siswa');
 
     return {
       success: true,

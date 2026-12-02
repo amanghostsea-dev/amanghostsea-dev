@@ -26,8 +26,7 @@ import {
   createEmptyStudentBiodata,
 } from '@/lib/eraport-types';
 import { isClassTargetMatch } from '@/lib/cbt-schedule';
-import { findBestSubjectMatch, isUasExamTitle, isUtsExamTitle } from '@/lib/subject-code';
-import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
+import { syncExamAttemptsBatchToGrades } from '@/lib/cbt-grade-sync';
 
 function getEReportActionErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message) return error.message;
@@ -357,81 +356,14 @@ export async function syncClassCbtGradesToEReportAction(className: string) {
     let syncedCount = 0;
 
     for (const exam of relevantExams) {
-      // Cari subject yang cocok secara class-aware (mendukung alias PABP/PAI, spasi, &/DAN)
-      const targetSubject = findBestSubjectMatch(
-        relevantSubjects,
-        exam.subject,
-        className
-      );
-      if (!targetSubject) continue;
-
-      const isUTS = isUtsExamTitle(exam.title);
-      const isUAS = isUasExamTitle(exam.title);
-
-      for (const att of exam.attempts) {
-        if (att.studentClass && att.studentClass.trim().toUpperCase() !== className.trim().toUpperCase()) {
-          continue;
-        }
-
-        const score = Math.round(att.score);
-        const existingGrade = await prisma.studentGrade.findFirst({
-          where: {
-            subjectId: targetSubject.id,
-            OR: [
-              { studentName: att.studentName },
-              ...(att.studentNis ? [{ studentNis: att.studentNis }] : []),
-            ],
-          },
-        });
-
-        let assignment = existingGrade?.assignment && existingGrade.assignment > 0 ? existingGrade.assignment : 0;
-        let midExam = existingGrade?.midExam && existingGrade.midExam > 0 ? existingGrade.midExam : 0;
-        let finalExam = existingGrade?.finalExam && existingGrade.finalExam > 0 ? existingGrade.finalExam : 0;
-
-        if (isUTS) {
-          midExam = score;
-        } else if (isUAS) {
-          finalExam = score;
-        } else {
-          assignment = score;
-        }
-
-        const finalScore = computeSmartReportScore(assignment, midExam, finalExam);
-        const predicate = computeGradePredicate(finalScore);
-        const notes = `Sinkronisasi Otomatis CBT: ${exam.title} (Skor: ${score})`;
-
-        if (existingGrade) {
-          await prisma.studentGrade.update({
-            where: { id: existingGrade.id },
-            data: {
-              assignment,
-              midExam,
-              finalExam,
-              finalGrade: predicate,
-              studentClass: className,
-              studentNis: att.studentNis || existingGrade.studentNis,
-              notes,
-              updatedBy: `E-Raport Sync (${access.userName})`,
-            },
-          });
-        } else {
-          await prisma.studentGrade.create({
-            data: {
-              subjectId: targetSubject.id,
-              studentName: att.studentName,
-              studentNis: att.studentNis,
-              studentClass: className,
-              assignment,
-              midExam,
-              finalExam,
-              finalGrade: predicate,
-              notes,
-              updatedBy: `E-Raport Sync (${access.userName})`,
-            },
-          });
-        }
-        syncedCount++;
-      }
+      const countForExam = await syncExamAttemptsBatchToGrades({
+        exam,
+        attempts: exam.attempts,
+        allActiveSubjects: relevantSubjects,
+        filterClassName: className,
+        updatedByLabel: `E-Raport Sync (${access.userName})`,
+      });
+      syncedCount += countForExam;
     }
 
     revalidatePath('/portal/guru/eraport');
