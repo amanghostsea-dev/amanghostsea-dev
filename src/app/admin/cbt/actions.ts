@@ -3,7 +3,7 @@
 import prisma from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
-import { isClassOverlap, CbtTimezone, DEFAULT_CBT_TIMEZONE, parseDateTimeInputToIso } from '@/lib/cbt-schedule';
+import { isClassOverlap, getEffectiveConflictWindow, CbtTimezone, DEFAULT_CBT_TIMEZONE, parseDateTimeInputToIso } from '@/lib/cbt-schedule';
 import {
   classifyStudentAttempts,
   normalizeSusulanGradePolicy,
@@ -201,22 +201,22 @@ export async function toggleExamSession(
 
     const sessionPatch = openSession
       ? {
-          status: 'ACTIVE',
-          updatedAt: now,
-          manualClosed: false,
-          susulanActive: activateAsSusulan,
-          susulanAllowRetake: nextAllowRetake,
-          susulanGradePolicy: nextGradePolicy,
-          ...(activateAsSusulan ? { susulanOpenedAt: now } : {}),
-          ...(token ? { token: combinedToken } : {}),
-          ...(newEndTime !== current.endTime ? { endTime: newEndTime } : {}),
-        }
+        status: 'ACTIVE',
+        updatedAt: now,
+        manualClosed: false,
+        susulanActive: activateAsSusulan,
+        susulanAllowRetake: nextAllowRetake,
+        susulanGradePolicy: nextGradePolicy,
+        ...(activateAsSusulan ? { susulanOpenedAt: now } : {}),
+        ...(token ? { token: combinedToken } : {}),
+        ...(newEndTime !== current.endTime ? { endTime: newEndTime } : {}),
+      }
       : {
-          status: 'PUBLISHED',
-          susulanActive: false,
-          manualClosed: true,
-          updatedAt: now,
-        };
+        status: 'PUBLISHED',
+        susulanActive: false,
+        manualClosed: true,
+        updatedAt: now,
+      };
 
     const updated = await prisma.exam.update({
       where: { id },
@@ -394,13 +394,13 @@ export async function extendExamRoomSessionAction(
     const currentPrimary = current.token ? current.token.split('|')[0].trim() : '';
     const combinedToken = currentPrimary ? `${newToken} | ${currentPrimary}` : newToken;
 
-    // 1. Update paket ujian utama
+    // 1. Update paket ujian utama (jika pasca-jadwal, jangan geser endTime lintas hari)
     const updated = await prisma.exam.update({
       where: { id: examId },
       data: {
         status: 'ACTIVE',
         manualClosed: false,
-        endTime: newEndTime,
+        ...(!isPostSchedule ? { endTime: newEndTime } : {}),
         token: combinedToken,
         updatedAt: now,
         ...(isPostSchedule ? { susulanActive: true, susulanOpenedAt: now } : {}),
@@ -429,7 +429,8 @@ export async function extendExamRoomSessionAction(
         },
         data: {
           status: 'ACTIVE',
-          endTime: newEndTime,
+          manualClosed: false,
+          ...(!isPostSchedule ? { endTime: newEndTime } : {}),
           token: combinedToken,
           updatedAt: now,
           ...(isPostSchedule ? { susulanActive: true, susulanOpenedAt: now } : {}),
@@ -542,6 +543,12 @@ export async function checkExamScheduleConflict(params: {
     });
 
     const conflicting = timeCandidates.filter((c) => {
+      // 0. Uji overlap rentang waktu efektif (lindungi dari endTime melar > 12 jam)
+      const candWin = getEffectiveConflictWindow(c.startTime, c.endTime, c.duration);
+      if (!candWin || !(candWin.startMs < end.getTime() && candWin.endMs > start.getTime())) {
+        return false;
+      }
+
       // 1. Uji apakah kelas / rombel beririsan
       const overlapsClass = isClassOverlap(c.classTarget, params.classTarget);
       if (!overlapsClass) return false;
@@ -552,30 +559,30 @@ export async function checkExamScheduleConflict(params: {
       const candRel = normalizeReligion(c.targetReligion) !== 'ALL'
         ? normalizeReligion(c.targetReligion)
         : (() => {
-            const t = `${c.subject || ''} ${c.title || ''}`.toUpperCase();
-            if (
-              t.includes('ISLAM') || 
-              t.includes('PAI') || 
-              t.includes('PABP') || 
-              t.includes('BTA') || 
-              t.includes('BTQ') || 
-              t.includes('QURAN') || 
-              t.includes("QUR'AN") || 
-              t.includes('TAHFIDZ') || 
-              t.includes('FIQIH') || 
-              t.includes('AQIDAH')
-            ) return 'ISLAM';
-            if (
-              t.includes('KRISTEN') || 
-              t.includes('PAK') || 
-              t.includes('PROTESTAN')
-            ) return 'KRISTEN';
-            if (t.includes('KATOLIK')) return 'KATOLIK';
-            if (t.includes('HINDU')) return 'HINDU';
-            if (t.includes('BUDDHA') || t.includes('BUDHA')) return 'BUDDHA';
-            if (t.includes('KHONGHUCU') || t.includes('KONGHUCU')) return 'KHONGHUCU';
-            return 'ALL';
-          })();
+          const t = `${c.subject || ''} ${c.title || ''}`.toUpperCase();
+          if (
+            t.includes('ISLAM') ||
+            t.includes('PAI') ||
+            t.includes('PABP') ||
+            t.includes('BTA') ||
+            t.includes('BTQ') ||
+            t.includes('QURAN') ||
+            t.includes("QUR'AN") ||
+            t.includes('TAHFIDZ') ||
+            t.includes('FIQIH') ||
+            t.includes('AQIDAH')
+          ) return 'ISLAM';
+          if (
+            t.includes('KRISTEN') ||
+            t.includes('PAK') ||
+            t.includes('PROTESTAN')
+          ) return 'KRISTEN';
+          if (t.includes('KATOLIK')) return 'KATOLIK';
+          if (t.includes('HINDU')) return 'HINDU';
+          if (t.includes('BUDDHA') || t.includes('BUDHA')) return 'BUDDHA';
+          if (t.includes('KHONGHUCU') || t.includes('KONGHUCU')) return 'KHONGHUCU';
+          return 'ALL';
+        })();
 
       if (isReligiousVariantParallel(candRel, params.targetReligion)) {
         return false;
@@ -819,8 +826,8 @@ export async function batchUpdateExamSchedules(
       for (const ex of targetExams) {
         const cleanAuthor = ex.authorName ? ex.authorName.trim().toLowerCase() : '';
         if (cleanAuthor && cleanUser && cleanAuthor !== cleanUser && !cleanAuthor.includes(cleanUser) && !cleanUser.includes(cleanAuthor)) {
-          return { 
-            error: `Akses ditolak: Anda tidak memiliki izin mengubah jadwal ujian "${ex.title}" milik ${ex.authorName}.` 
+          return {
+            error: `Akses ditolak: Anda tidak memiliki izin mengubah jadwal ujian "${ex.title}" milik ${ex.authorName}.`
           };
         }
       }
@@ -1491,9 +1498,9 @@ export async function importExamAttemptScoresAction(params: {
       }),
       params.syncToStudentGrade
         ? prisma.subject.findMany({
-            where: { status: 'ACTIVE' },
-            select: { id: true, code: true, name: true, classTarget: true, status: true },
-          })
+          where: { status: 'ACTIVE' },
+          select: { id: true, code: true, name: true, classTarget: true, status: true },
+        })
         : Promise.resolve([] as Array<{ id: string; code: string; name: string; classTarget: string; status: string }>),
     ]);
 
@@ -1604,8 +1611,8 @@ export async function importExamAttemptScoresAction(params: {
           typeof rawRow.totalCorrect === 'number' && Number.isFinite(rawRow.totalCorrect)
             ? rawRow.totalCorrect
             : totalQuestions > 0
-            ? (normalizedScore / 100) * totalQuestions
-            : 0
+              ? (normalizedScore / 100) * totalQuestions
+              : 0
         )
       );
 
@@ -1728,8 +1735,8 @@ export async function importExamAttemptScoresAction(params: {
       const existingGrades =
         targetSubjectIds.length > 0
           ? await prisma.studentGrade.findMany({
-              where: { subjectId: { in: targetSubjectIds } },
-            })
+            where: { subjectId: { in: targetSubjectIds } },
+          })
           : [];
 
       const existingGradeMap = new Map<string, (typeof existingGrades)[number]>();
@@ -2027,8 +2034,8 @@ export async function syncCbtScoresToStudentGradesAction(
         regulerAttempt && susulanAttempt
           ? `Terjadwal: ${Math.round(regulerAttempt.score)} | Susulan: ${Math.round(susulanAttempt.score)} → Final (${activePolicy}): ${score}`
           : susulanAttempt
-          ? `Susulan Murni: ${score}`
-          : `Skor: ${score}`;
+            ? `Susulan Murni: ${score}`
+            : `Skor: ${score}`;
       const notes = `Sinkronisasi Otomatis CBT: ${exam.title} (${sessionTag})`;
 
       if (existingGrade) {
@@ -2681,7 +2688,7 @@ export async function adminUnblockAllStrike3Action(examId: string, adminName?: s
           if (studentUser) {
             await clearDeviceSession(studentUser.id);
           }
-        } catch {}
+        } catch { }
       }
     }
 
@@ -2883,7 +2890,7 @@ export async function adminUnblockGlobalAllStrike3Action(adminName?: string) {
           if (studentUser) {
             await clearDeviceSession(studentUser.id);
           }
-        } catch {}
+        } catch { }
       }
     }
 
@@ -3003,7 +3010,7 @@ export async function getGlobalStudentLoginsAction(options?: {
             }
           }
         }
-      } catch {}
+      } catch { }
     }
 
     // Ambil identitas User siswa yang sedang memiliki sesi aktif untuk pemetaan via NISN
@@ -3022,7 +3029,7 @@ export async function getGlobalStudentLoginsAction(options?: {
             if (u.name) sessionMapByName.set(u.name.trim().toLowerCase(), session);
           }
         }
-      } catch {}
+      } catch { }
     }
 
     let activeCount = 0;
@@ -3064,7 +3071,7 @@ export async function getGlobalStudentLoginsAction(options?: {
       try {
         const parsedAns = JSON.parse(att.answers || '{}');
         answered = Object.keys(parsedAns).length;
-      } catch {}
+      } catch { }
 
       allMapped.push({
         id: att.id,
@@ -3158,7 +3165,7 @@ export async function adminResetStudentSessionAction(attemptId: string, adminNam
         if (studentUser) {
           await clearDeviceSession(studentUser.id);
         }
-      } catch {}
+      } catch { }
     }
 
     revalidatePath('/admin/cbt');

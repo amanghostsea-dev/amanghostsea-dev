@@ -1232,3 +1232,29 @@ export function getJurusanFullName(code?: string | null): string {
   return map[c] || `Jurusan ${c}`;
 }
 
+/**
+ * Compute effective exam time window [startMs, endMs] for schedule conflict detection.
+ * If an exam's stored endTime spans more than 12 hours (e.g. stretched by legacy post-schedule extensions),
+ * cap it to startTime + duration to prevent false multi-day schedule conflicts.
+ */
+export function getEffectiveConflictWindow(
+  startTime?: Date | string | null,
+  endTime?: Date | string | null,
+  durationMinutes?: number | null
+): { startMs: number; endMs: number } | null {
+  if (!startTime || !endTime) return null;
+  const startMs = typeof startTime === 'string' ? new Date(startTime).getTime() : startTime.getTime();
+  const rawEndMs = typeof endTime === 'string' ? new Date(endTime).getTime() : endTime.getTime();
+  if (isNaN(startMs) || isNaN(rawEndMs) || rawEndMs <= startMs) return null;
+
+  const MAX_SINGLE_SESSION_MS = 12 * 60 * 60 * 1000;
+  if (rawEndMs - startMs > MAX_SINGLE_SESSION_MS) {
+    const safeDuration = durationMinutes && durationMinutes > 0 ? durationMinutes : 90;
+    return {
+      startMs,
+      endMs: startMs + safeDuration * 60 * 1000,
+    };
+  }
+  return { startMs, endMs: rawEndMs };
+}
+

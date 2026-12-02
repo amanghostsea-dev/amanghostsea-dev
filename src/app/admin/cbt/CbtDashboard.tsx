@@ -94,6 +94,7 @@ import {
   formatClassTargetDisplay,
   isClassOverlap,
   parseClassTargets,
+  getEffectiveConflictWindow,
   CbtTimezone,
   DEFAULT_CBT_TIMEZONE
 } from '@/lib/cbt-schedule';
@@ -1859,14 +1860,12 @@ export default function CbtDashboard({
         const e1 = exams[i];
         const e2 = exams[j];
         if (e1.status === 'ARCHIVED' || e2.status === 'ARCHIVED') continue;
-        if (!e1.startTime || !e1.endTime || !e2.startTime || !e2.endTime) continue;
-        const start1 = new Date(e1.startTime).getTime();
-        const end1 = new Date(e1.endTime).getTime();
-        const start2 = new Date(e2.startTime).getTime();
-        const end2 = new Date(e2.endTime).getTime();
+        const win1 = getEffectiveConflictWindow(e1.startTime, e1.endTime, e1.duration);
+        const win2 = getEffectiveConflictWindow(e2.startTime, e2.endTime, e2.duration);
+        if (!win1 || !win2) continue;
 
         const classOverlap = isClassOverlap(e1.classTarget, e2.classTarget);
-        const timeOverlap = start1 < end2 && end1 > start2;
+        const timeOverlap = win1.startMs < win2.endMs && win1.endMs > win2.startMs;
 
         if (classOverlap && timeOverlap) {
           // 🕌 Toleransi Cerdas Sesi Paralel Agama:
