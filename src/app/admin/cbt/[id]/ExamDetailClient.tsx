@@ -211,6 +211,7 @@ interface ExamDetailProps {
     susulanAllowRetake?: boolean;
     susulanGradePolicy?: string;
     susulanOpenedAt?: Date | string | null;
+    manualClosed?: boolean;
     questions: QuestionItem[];
     attempts: AttemptItem[];
   };
@@ -264,6 +265,7 @@ export default function ExamDetailClient({
   const [examStatus, setExamStatus] = useState(exam.status || 'PUBLISHED');
   const [examToken, setExamToken] = useState((exam.token || '').split('|')[0]);
   const [susulanActive, setSusulanActive] = useState<boolean>(Boolean(exam.susulanActive));
+  const [manualClosed, setManualClosed] = useState<boolean>(Boolean(exam.manualClosed));
   const [susulanAllowRetake, setSusulanAllowRetake] = useState<boolean>(exam.susulanAllowRetake ?? true);
   const [susulanGradePolicy, setSusulanGradePolicy] = useState<SusulanGradePolicy>(() =>
     normalizeSusulanGradePolicy(exam.susulanGradePolicy)
@@ -484,6 +486,9 @@ export default function ExamDetailClient({
             if (typeof data.exam.susulanActive === 'boolean') {
               setSusulanActive(data.exam.susulanActive);
             }
+            if (typeof data.exam.manualClosed === 'boolean') {
+              setManualClosed(data.exam.manualClosed);
+            }
             if (typeof data.exam.susulanAllowRetake === 'boolean') {
               setSusulanAllowRetake(data.exam.susulanAllowRetake);
             }
@@ -510,7 +515,8 @@ export default function ExamDetailClient({
     new Date(),
     exam.updatedAt,
     exam.duration,
-    susulanActive
+    susulanActive,
+    manualClosed
   );
 
   const handleToggleSession = async (open: boolean, forceAllowOutsideSchedule: boolean = false) => {
@@ -532,6 +538,7 @@ export default function ExamDetailClient({
     if (res.success && res.data) {
       setExamStatus(res.data.status);
       setSusulanActive(Boolean(res.data.susulanActive));
+      setManualClosed(Boolean(res.data.manualClosed));
       if (res.data.token) {
         setExamToken(res.data.token.split('|')[0]);
       }
@@ -554,6 +561,7 @@ export default function ExamDetailClient({
     if (res.success && res.data) {
       setExamStatus(res.data.status);
       setSusulanActive(true);
+      setManualClosed(false);
       if (res.data.displayToken) {
         setExamToken(res.data.displayToken);
       }

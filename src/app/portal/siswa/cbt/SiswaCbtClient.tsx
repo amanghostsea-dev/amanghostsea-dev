@@ -78,6 +78,7 @@ export interface ExamItem {
   susulanActive?: boolean;
   susulanAllowRetake?: boolean;
   susulanOpenedAt?: Date | string | null;
+  manualClosed?: boolean;
   _count: {
     questions: number;
   };
@@ -537,7 +538,8 @@ export default function SiswaCbtClient({
                     currentTime,
                     exam.updatedAt,
                     exam.duration,
-                    Boolean(exam.susulanActive)
+                    Boolean(exam.susulanActive),
+                    Boolean(exam.manualClosed)
                   );
                   const schedDetails = getExamScheduleDetails(exam.startTime, exam.endTime, timezone);
 

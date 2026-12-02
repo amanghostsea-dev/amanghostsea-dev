@@ -32,6 +32,7 @@ export async function GET(req: Request) {
         susulanAllowRetake: true,
         susulanGradePolicy: true,
         susulanOpenedAt: true,
+        manualClosed: true,
       },
     });
 
@@ -46,8 +47,8 @@ export async function GET(req: Request) {
     const updatedMs = exam.updatedAt ? new Date(exam.updatedAt).getTime() : null;
     const susulanOpenedMs = exam.susulanOpenedAt ? new Date(exam.susulanOpenedAt).getTime() : updatedMs;
 
-    // 🔄 A. Otomatis Aktifkan Sesi jika sudah masuk jadwal (start <= now <= end) dan status masih PUBLISHED
-    if (exam.status === 'PUBLISHED' && startMs && nowMs >= startMs && (!endMs || nowMs <= endMs)) {
+    // 🔄 A. Otomatis Aktifkan Sesi jika sudah masuk jadwal (start <= now <= end), status masih PUBLISHED, dan tidak ditutup manual
+    if (exam.status === 'PUBLISHED' && !exam.manualClosed && startMs && nowMs >= startMs && (!endMs || nowMs <= endMs)) {
       await prisma.exam.update({
         where: { id: exam.id },
         data: { status: 'ACTIVE', susulanActive: false, updatedAt: now },
@@ -132,6 +133,7 @@ export async function GET(req: Request) {
         susulanAllowRetake: exam.susulanAllowRetake,
         susulanGradePolicy: exam.susulanGradePolicy,
         susulanOpenedAt: exam.susulanOpenedAt,
+        manualClosed: exam.manualClosed,
         updatedAt: exam.updatedAt,
         remainingSeconds,
       },

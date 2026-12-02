@@ -218,6 +218,7 @@ model Exam {
   susulanAllowRetake Boolean        @default(true)  // true: Semua Siswa (Termasuk Ulang) | false: Hanya yang Belum Ujian
   susulanGradePolicy String         @default("MAX") // MAX | LATEST | KKM_CAP
   susulanOpenedAt    DateTime?      // Waktu aktivasi sesi susulan
+  manualClosed       Boolean        @default(false) // true saat Guru/Pengawas mengklik Tutup Sesi secara manual
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
 

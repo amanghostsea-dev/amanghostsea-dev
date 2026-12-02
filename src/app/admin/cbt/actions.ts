@@ -176,14 +176,14 @@ export async function toggleExamSession(
       }
     }
 
-    // Jika diaktifkan kembali setelah endTime, perpanjang endTime otomatis sesuai durasi ujian (atau min 30m)
+    // Hanya perpanjang endTime jika pengawas secara eksplisit menambah menit waktu (extensionMinutes).
+    // Untuk Sesi Susulan, pertahankan endTime jadwal reguler agar saat Tutup Sesi langsung menutup kembali!
     let newEndTime = current.endTime;
-    if (openSession && (activateAsSusulan || isPostSchedule || (extensionMinutes && extensionMinutes > 0))) {
-      const addMins = extensionMinutes || Math.max(30, current.duration || 60);
+    if (openSession && extensionMinutes && extensionMinutes > 0) {
       const baseMs = (current.endTime && new Date(current.endTime).getTime() > now.getTime())
         ? new Date(current.endTime).getTime()
         : now.getTime();
-      newEndTime = new Date(baseMs + addMins * 60 * 1000);
+      newEndTime = new Date(baseMs + extensionMinutes * 60 * 1000);
     }
 
     const currentPrimary = current?.token ? current.token.split('|')[0].trim() : '';
@@ -203,6 +203,7 @@ export async function toggleExamSession(
       ? {
           status: 'ACTIVE',
           updatedAt: now,
+          manualClosed: false,
           susulanActive: activateAsSusulan,
           susulanAllowRetake: nextAllowRetake,
           susulanGradePolicy: nextGradePolicy,
@@ -213,6 +214,7 @@ export async function toggleExamSession(
       : {
           status: 'PUBLISHED',
           susulanActive: false,
+          manualClosed: true,
           updatedAt: now,
         };
 
@@ -397,6 +399,7 @@ export async function extendExamRoomSessionAction(
       where: { id: examId },
       data: {
         status: 'ACTIVE',
+        manualClosed: false,
         endTime: newEndTime,
         token: combinedToken,
         updatedAt: now,
@@ -758,6 +761,9 @@ export async function updateExam(
         ...(data.shuffleQuestions !== undefined && { shuffleQuestions: data.shuffleQuestions }),
         ...(data.startTime !== undefined && { startTime: toSafeDateInTimezone(data.startTime) }),
         ...(data.endTime !== undefined && { endTime: toSafeDateInTimezone(data.endTime) }),
+        ...((data.startTime !== undefined || data.endTime !== undefined || data.status === 'PUBLISHED') && {
+          manualClosed: false,
+        }),
         ...(data.targetReligion !== undefined && { targetReligion: data.targetReligion || 'ALL' }),
         ...(data.proctorId !== undefined && { proctorId: data.proctorId }),
         ...(data.proctorName !== undefined && { proctorName: data.proctorName?.trim() || null }),

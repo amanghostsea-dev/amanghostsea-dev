@@ -129,6 +129,9 @@ interface ExamItem {
   endTime?: Date | string | null;
   createdAt: Date | string;
   updatedAt?: Date | string | null;
+  susulanActive?: boolean;
+  susulanOpenedAt?: Date | string | null;
+  manualClosed?: boolean;
   _count: {
     questions: number;
     attempts: number;
@@ -1640,8 +1643,10 @@ export default function CbtDashboard({
       prev.map((e) =>
         e.id === exam.id
           ? {
-              ...e,
+              ...e, 
               status: optimisticStatus,
+              susulanActive: nextOpen ? Boolean(e.susulanActive || tokenInfo.isExpired) : false,
+              manualClosed: !nextOpen,
               updatedAt: new Date().toISOString(),
             }
           : e
@@ -1649,7 +1654,9 @@ export default function CbtDashboard({
     );
 
     setSessionLoadingId(exam.id);
-    const res = await toggleExamSession(exam.id, nextOpen, exam.token || undefined);
+    const res = await toggleExamSession(exam.id, nextOpen, exam.token || undefined, undefined, {
+      isSusulan: nextOpen ? Boolean(tokenInfo.isExpired) : false,
+    });
 
     if (res.success && res.data) {
       setExams((prev) =>
@@ -1659,6 +1666,10 @@ export default function CbtDashboard({
                 ...e, 
                 status: res.data.status, 
                 token: res.data.token,
+                endTime: res.data.endTime ?? e.endTime,
+                susulanActive: Boolean(res.data.susulanActive),
+                susulanOpenedAt: res.data.susulanOpenedAt ?? e.susulanOpenedAt,
+                manualClosed: Boolean(res.data.manualClosed),
                 updatedAt: res.data.updatedAt || new Date().toISOString(),
               }
             : e
@@ -3664,7 +3675,16 @@ export default function CbtDashboard({
         ) : (
           filteredExams.map((exam) => {
             const tokenStatus = isExamTokenActive(exam);
-            const schedState = getExamScheduleState(exam.startTime, exam.endTime, exam.status, new Date(), exam.updatedAt, exam.duration);
+            const schedState = getExamScheduleState(
+              exam.startTime,
+              exam.endTime,
+              exam.status,
+              new Date(),
+              exam.updatedAt,
+              exam.duration,
+              Boolean(exam.susulanActive),
+              Boolean(exam.manualClosed)
+            );
             const schedDetails = getExamScheduleDetails(exam.startTime, exam.endTime, cbtTimezone);
             const isLive = tokenStatus.isActive;
             const isSessionLoading = sessionLoadingId === exam.id;

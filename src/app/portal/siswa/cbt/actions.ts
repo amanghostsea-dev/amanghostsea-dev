@@ -29,6 +29,7 @@ export async function getExamSessionStatus(examId: string) {
         susulanAllowRetake: true,
         susulanGradePolicy: true,
         susulanOpenedAt: true,
+        manualClosed: true,
       },
     });
 
@@ -44,7 +45,8 @@ export async function getExamSessionStatus(examId: string) {
       new Date(),
       exam.updatedAt,
       exam.duration,
-      exam.susulanActive
+      exam.susulanActive,
+      exam.manualClosed
     );
 
     return {

@@ -312,6 +312,7 @@ export function isExamTokenActive(
     duration?: number | null;
     susulanActive?: boolean | null;
     susulanOpenedAt?: Date | string | null;
+    manualClosed?: boolean | null;
   },
   now: Date = new Date()
 ): ExamTokenStatus {
@@ -373,6 +374,25 @@ export function isExamTokenActive(
         'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800 animate-pulse',
       canReactivate: true,
       remainingSusulanMinutes: remainingMins,
+    };
+  }
+
+  // 1c. Jika Guru/Pengawas mengklik "Tutup Sesi" secara manual, hormati penutupan ini
+  // agar tidak langsung terbuka lagi sebagai "Jadwal Otomatis"
+  if (exam.manualClosed === true && status !== 'ACTIVE') {
+    const isPastEnd = Boolean(end && !isNaN(end.getTime()) && nowMs > end.getTime());
+    const wasSusulan = Boolean(susulanOpenedAt && !isNaN(susulanOpenedAt.getTime()));
+    return {
+      isActive: false,
+      isExpired: isPastEnd || wasSusulan,
+      isSusulan: false,
+      displayToken: isPastEnd ? 'NONAKTIF (WAKTU SELESAI)' : 'NONAKTIF (DITUTUP)',
+      rawToken,
+      statusLabel: 'STATUS TOKEN:',
+      badgeText: isPastEnd ? 'KADALUARSA' : 'SESI DITUTUP',
+      badgeClass: 'bg-slate-100 text-slate-600 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+      canReactivate: true,
+      reason: 'Sesi ujian telah ditutup oleh Guru/Pengawas.',
     };
   }
 
@@ -460,7 +480,7 @@ export function isExamTokenActive(
     start && !isNaN(start.getTime()) && nowMs >= start.getTime() && (!end || nowMs <= end.getTime())
   );
 
-  if (status === 'ACTIVE' || (isScheduledOngoing && status === 'PUBLISHED')) {
+  if (status === 'ACTIVE' || (isScheduledOngoing && status === 'PUBLISHED' && !exam.manualClosed)) {
     return {
       isActive: true,
       isExpired: false,
@@ -498,7 +518,8 @@ export function getExamScheduleState(
   now: Date = new Date(),
   updatedAt?: Date | string | null,
   durationMinutes: number = 60,
-  susulanActive: boolean = false
+  susulanActive: boolean = false,
+  manualClosed: boolean = false
 ): ScheduleState {
   // Explicitly activated Susulan session (regardless of extended endTime or flexible schedule)
   if (susulanActive && currentExamStatus === 'ACTIVE') {
@@ -665,8 +686,23 @@ export function getExamScheduleState(
     }
   }
 
-  // ⚡ Otomatis Live jika waktu masuk jadwal (baik status ACTIVE maupun PUBLISHED)
-  const isAutoLive = currentExamStatus === 'ACTIVE' || currentExamStatus === 'PUBLISHED';
+  // ⚡ Otomatis Live jika waktu masuk jadwal (baik status ACTIVE maupun PUBLISHED kecuali ditutup manual)
+  const isAutoLive =
+    currentExamStatus === 'ACTIVE' ||
+    (currentExamStatus === 'PUBLISHED' && !manualClosed);
+
+  if (!isAutoLive) {
+    return {
+      state: 'ONGOING',
+      label: 'Sesi Ditutup',
+      badgeClass: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border-slate-200 dark:border-slate-700',
+      countdown: remainingCountdown,
+      isAccessible: false,
+      isOngoingToday: true,
+      isLive: false,
+      isTokenActive: false,
+    };
+  }
 
   return {
     state: 'ONGOING',

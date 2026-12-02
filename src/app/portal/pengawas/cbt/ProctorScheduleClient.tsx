@@ -53,6 +53,7 @@ export interface AssignedExamItem {
   roomName?: string | null;
   updatedAt?: Date | string | null;
   susulanActive?: boolean;
+  manualClosed?: boolean;
   proctorAccessRole?: 'ADMIN' | 'ASSIGNED_PROCTOR' | 'SUSULAN_SUBJECT_TEACHER' | 'NONE';
   _count?: {
     questions?: number;
@@ -128,7 +129,8 @@ export default function ProctorScheduleClient({
         nowDate,
         ex.updatedAt,
         ex.duration,
-        Boolean(ex.susulanActive)
+        Boolean(ex.susulanActive),
+        Boolean(ex.manualClosed)
       );
       return {
         ...ex,

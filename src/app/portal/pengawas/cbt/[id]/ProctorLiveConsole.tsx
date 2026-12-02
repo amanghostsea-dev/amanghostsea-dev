@@ -119,6 +119,7 @@ interface ProctorLiveConsoleProps {
     updatedAt?: Date | string;
     susulanActive?: boolean;
     susulanAllowRetake?: boolean;
+    manualClosed?: boolean;
     questionsCount: number;
   };
   scheduledStudents: ScheduledStudentItem[];
@@ -144,6 +145,7 @@ export default function ProctorLiveConsole({
   // Session & Token States
   const [examStatus, setExamStatus] = useState(exam.status || 'PUBLISHED');
   const [susulanActive, setSusulanActive] = useState(Boolean(exam.susulanActive));
+  const [manualClosed, setManualClosed] = useState(Boolean(exam.manualClosed));
   const [examToken, setExamToken] = useState((exam.token || '').split('|')[0]);
   const [attempts, setAttempts] = useState<ProctorAttemptItem[]>(initialAttempts);
   const [isWhiteboardModalOpen, setIsWhiteboardModalOpen] = useState(false);
@@ -218,7 +220,8 @@ export default function ProctorLiveConsole({
     new Date(),
     exam.updatedAt,
     exam.duration,
-    susulanActive
+    susulanActive,
+    manualClosed
   );
 
   // Schedule Discrepancy Notice Modal State (Token Release outside scheduled window)
@@ -243,6 +246,7 @@ export default function ProctorLiveConsole({
     if (res.success && res.data) {
       setExamStatus(res.data.status);
       setSusulanActive(Boolean(res.data.susulanActive));
+      setManualClosed(Boolean(res.data.manualClosed));
       if (res.data.displayToken) {
         setExamToken(res.data.displayToken);
         setTokenTimer(600);
@@ -317,6 +321,9 @@ export default function ProctorLiveConsole({
           }
           if (typeof data.exam.susulanActive === 'boolean') {
             setSusulanActive(data.exam.susulanActive);
+          }
+          if (typeof data.exam.manualClosed === 'boolean') {
+            setManualClosed(data.exam.manualClosed);
           }
           if (typeof data.exam.remainingSeconds === 'number') {
             setTokenTimer(data.exam.remainingSeconds);
