@@ -885,33 +885,129 @@ export default function ERaportClient({
         </div>
       )}
 
-      {/* Navigation Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-        {[
-          { id: 'leger', label: '1. Leger Nilai Kelas', icon: FileSpreadsheet },
-          { id: 'input', label: '2. Input Wali Kelas / BK / Ekskul', icon: Layers },
-          { id: 'biodata', label: '3. Biodata & NIS Siswa (Wali Kelas)', icon: UserCheck },
-          { id: 'cetak', label: '4. Pratinjau & Cetak E-Raport Resmi', icon: Printer },
-          { id: 'pengaturan', label: '5. Pengaturan Semester & Penandatangan', icon: Settings },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id as typeof activeTab)}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition ${
-                active
-                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
-                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Icon size={16} />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
+      {/* Navigation Tabs (Segmented Workflow Dock 5 Kolom Simetris) */}
+      <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-100/85 dark:bg-slate-900/90 p-1.5 shadow-inner">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-1.5">
+          {[
+            {
+              id: 'leger',
+              step: '01',
+              label: 'Leger Nilai',
+              sublabel: classData
+                ? `${mergedStudents.length} Siswa • ${classData.subjects.length} Mapel`
+                : 'Rekap Nilai Kelas',
+              icon: FileSpreadsheet,
+              locked: false,
+            },
+            {
+              id: 'input',
+              step: '02',
+              label: 'Input Wali & Kokurikuler',
+              sublabel: 'Absensi • Ekskul • PKL • DPL',
+              icon: Layers,
+              locked: false,
+            },
+            {
+              id: 'biodata',
+              step: '03',
+              label: 'Biodata & NIS',
+              sublabel: !classData
+                ? 'Identitas Resmi Siswa'
+                : canEditThisClassBiodata
+                ? `${
+                    mergedStudents.filter((s) => s.biodataCompletion?.isSaved).length
+                  }/${mergedStudents.length} Tersimpan`
+                : 'Baca Saja (Khusus Wali)',
+              icon: UserCheck,
+              locked: Boolean(classData) && !canEditThisClassBiodata,
+            },
+            {
+              id: 'cetak',
+              step: '04',
+              label: 'Pratinjau & Cetak',
+              sublabel: classData
+                ? `${stats.publishedCount}/${stats.total} Rapor Terbit`
+                : 'PDF Rapor Resmi',
+              icon: Printer,
+              locked: false,
+            },
+            {
+              id: 'pengaturan',
+              step: '05',
+              label: 'Pengaturan Rapor',
+              sublabel: `${selectedSemester} • ${
+                (classData?.settings?.reportMode || defaultSettings.reportMode) === 'hybrid'
+                  ? 'Mode Hybrid'
+                  : 'Kurmer Resmi'
+              }`,
+              icon: Settings,
+              locked: false,
+            },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id as typeof activeTab)}
+                className={`group relative flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left transition-all duration-200 cursor-pointer ${
+                  active
+                    ? 'bg-gradient-to-br from-indigo-600 via-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-600/25 ring-1 ring-indigo-400/40'
+                    : 'bg-white/95 dark:bg-slate-950/70 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700 hover:bg-white dark:hover:bg-slate-800/80 hover:shadow-xs'
+                }`}
+              >
+                <div
+                  className={`relative flex items-center justify-center w-8 h-8 rounded-lg shrink-0 transition-colors ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 group-hover:bg-indigo-50 dark:group-hover:bg-indigo-950/50'
+                  }`}
+                >
+                  <Icon size={15} />
+                  <span
+                    className={`absolute -top-1 -right-1 px-1 rounded text-[8.5px] font-black leading-tight ${
+                      active
+                        ? 'bg-white text-indigo-700'
+                        : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {tab.step}
+                  </span>
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1">
+                    <span
+                      className={`text-xs font-extrabold truncate ${
+                        active ? 'text-white' : 'text-slate-900 dark:text-white'
+                      }`}
+                    >
+                      {tab.label}
+                    </span>
+                    {tab.locked && (
+                      <Lock
+                        size={11}
+                        className={`shrink-0 ${
+                          active ? 'text-amber-200' : 'text-rose-500'
+                        }`}
+                      />
+                    )}
+                  </div>
+                  <p
+                    className={`text-[10px] font-medium truncate mt-0.5 ${
+                      active
+                        ? 'text-indigo-100'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {tab.sublabel}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* TAB 1: LEGER NILAI KELAS */}
