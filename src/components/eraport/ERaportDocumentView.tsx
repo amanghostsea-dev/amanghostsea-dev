@@ -13,6 +13,7 @@ import {
   EReportSettingsConfig,
   formatPromotionStatusLabel,
   formatKokurikulerLevelLabel,
+  formatStudentNisNisnLine,
   inferLevelFromClass,
 } from '@/lib/eraport-types';
 import { formatTeacherIdentityPrint } from '@/lib/teacher-positions';
@@ -24,6 +25,7 @@ export interface ERaportDocumentViewProps {
   kopSuratConfig?: Partial<KopSuratConfig>;
   jurusanName?: string;
   showRanking?: boolean;
+  includeBiodata?: boolean;
   pageBreakAfter?: boolean;
 }
 
@@ -34,6 +36,7 @@ export default function ERaportDocumentView({
   kopSuratConfig,
   jurusanName = 'Program Keahlian Terpadu',
   showRanking = false,
+  includeBiodata = true,
   pageBreakAfter = false,
 }: ERaportDocumentViewProps) {
   const cfg: KopSuratConfig = {
@@ -82,15 +85,320 @@ export default function ERaportDocumentView({
 
   const showPklSection = level === 'XII' || pklRows.length > 0;
   const kokurikulerRows = student.p5Projects || [];
+  const b = student.biodata;
+  const schoolNis = (b?.nis || student.studentSchoolNis || '').trim();
+  const nisnVal = (b?.nisn || student.studentNis || '').trim();
+  const nisNisnDisplay = formatStudentNisNisnLine(schoolNis, nisnVal);
+  const ttlDisplay = b?.birthPlace && b?.birthDate
+    ? `${b.birthPlace}, ${b.birthDate}`
+    : b?.birthPlace || b?.birthDate || '-';
 
   let runningRowNo = 0;
 
   return (
     <div className={pageBreakAfter ? 'print:break-after-page print-page-break' : ''}>
       {/* ================================================================== */}
-      {/* HALAMAN 1: RAPOR INTRAKURIKULER KURIKULUM MERDEKA SMK */}
+      {/* HALAMAN PEMBUKA: IDENTITAS SEKOLAH & BIODATA PESERTA DIDIK */}
       {/* ================================================================== */}
-      <div className="bg-white text-black font-serif p-6 sm:p-8 rounded-xl border border-slate-300 print:border-0 print:p-0 print:rounded-none shadow-sm print:shadow-none max-w-[920px] mx-auto space-y-5">
+      {includeBiodata && (
+        <div className="mb-6 print:mb-0 bg-white text-black font-serif p-6 sm:p-8 rounded-xl border border-slate-300 print:border-0 print:p-0 print:rounded-none shadow-sm print:shadow-none max-w-[920px] mx-auto space-y-4">
+          <CbtOfficialKopSurat
+            config={cfg}
+            documentTitle="IDENTITAS SATUAN PENDIDIKAN & KETERANGAN TENTANG DIRI PESERTA DIDIK"
+            documentNumber={`NPSN: ${cfg.npsn || '-'} • NSS: ${cfg.nss || '-'}`}
+          />
+
+          {/* Bagian 1: Identitas Sekolah */}
+          <div className="space-y-1.5">
+            <h3 className="text-xs font-black uppercase tracking-wide text-black">
+              A. Identitas Satuan Pendidikan
+            </h3>
+            <table className="w-full border-collapse border border-black text-[10.5px]">
+              <tbody>
+                <tr>
+                  <td className="border border-black py-1 px-2.5 font-semibold w-44 bg-slate-50/70 print:bg-white">
+                    Nama Sekolah
+                  </td>
+                  <td className="border border-black py-1 px-2.5 font-bold uppercase">
+                    {cfg.schoolName}
+                  </td>
+                  <td className="border border-black py-1 px-2.5 font-semibold w-28 bg-slate-50/70 print:bg-white">
+                    NPSN / NSS
+                  </td>
+                  <td className="border border-black py-1 px-2.5 font-mono font-bold">
+                    {cfg.npsn || '-'} / {cfg.nss || '-'}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2.5 font-semibold bg-slate-50/70 print:bg-white">
+                    Alamat Sekolah
+                  </td>
+                  <td colSpan={3} className="border border-black py-1 px-2.5">
+                    {cfg.address} {cfg.phone ? `• Telp. ${cfg.phone}` : ''}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2.5 font-semibold bg-slate-50/70 print:bg-white">
+                    Program / Konsentrasi Keahlian
+                  </td>
+                  <td className="border border-black py-1 px-2.5 font-semibold">
+                    {jurusanName}
+                  </td>
+                  <td className="border border-black py-1 px-2.5 font-semibold bg-slate-50/70 print:bg-white">
+                    Akreditasi
+                  </td>
+                  <td className="border border-black py-1 px-2.5 font-semibold">
+                    {cfg.akreditasi || '-'}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2.5 font-semibold bg-slate-50/70 print:bg-white">
+                    Website / Email Resmi
+                  </td>
+                  <td colSpan={3} className="border border-black py-1 px-2.5">
+                    {cfg.website || '-'} • {cfg.email || '-'}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          {/* Bagian 2: Keterangan Tentang Diri Peserta Didik */}
+          <div className="space-y-1.5">
+            <h3 className="text-xs font-black uppercase tracking-wide text-black">
+              B. Keterangan Tentang Diri Peserta Didik
+            </h3>
+            <table className="w-full border-collapse border border-black text-[10.5px]">
+              <tbody>
+                <tr>
+                  <td className="border border-black py-1 px-2 text-center w-8 font-mono">1.</td>
+                  <td className="border border-black py-1 px-2.5 font-semibold w-[38%]">
+                    Nama Peserta Didik (Lengkap)
+                  </td>
+                  <td className="border border-black py-1 px-2.5 font-bold uppercase">
+                    {b?.fullName || student.studentName}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2 text-center font-mono">2.</td>
+                  <td className="border border-black py-1 px-2.5 font-semibold">
+                    Nomor Induk / NISN
+                  </td>
+                  <td className="border border-black py-1 px-2.5 font-mono font-bold">
+                    {nisNisnDisplay}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2 text-center font-mono">3.</td>
+                  <td className="border border-black py-1 px-2.5 font-semibold">
+                    Tempat, Tanggal Lahir
+                  </td>
+                  <td className="border border-black py-1 px-2.5">{ttlDisplay}</td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2 text-center font-mono">4.</td>
+                  <td className="border border-black py-1 px-2.5 font-semibold">Jenis Kelamin</td>
+                  <td className="border border-black py-1 px-2.5">{b?.gender || '-'}</td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2 text-center font-mono">5.</td>
+                  <td className="border border-black py-1 px-2.5 font-semibold">Agama</td>
+                  <td className="border border-black py-1 px-2.5">
+                    {b?.religion || student.studentReligion || '-'}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2 text-center font-mono">6.</td>
+                  <td className="border border-black py-1 px-2.5 font-semibold">
+                    Status dalam Keluarga
+                  </td>
+                  <td className="border border-black py-1 px-2.5">
+                    {b?.familyStatus || 'Anak Kandung'}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2 text-center font-mono">7.</td>
+                  <td className="border border-black py-1 px-2.5 font-semibold">Anak ke-</td>
+                  <td className="border border-black py-1 px-2.5">{b?.childOrder || '-'}</td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2 text-center font-mono">8.</td>
+                  <td className="border border-black py-1 px-2.5 font-semibold">
+                    Alamat Peserta Didik
+                  </td>
+                  <td className="border border-black py-1 px-2.5">
+                    {b?.studentAddress || '-'}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2 text-center font-mono">9.</td>
+                  <td className="border border-black py-1 px-2.5 font-semibold">
+                    Nomor Telepon Rumah / HP
+                  </td>
+                  <td className="border border-black py-1 px-2.5 font-mono">
+                    {b?.studentPhone || '-'}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2 text-center font-mono">10.</td>
+                  <td className="border border-black py-1 px-2.5 font-semibold">
+                    Sekolah Asal (SMP / MTs)
+                  </td>
+                  <td className="border border-black py-1 px-2.5">
+                    {b?.previousSchool || '-'}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2 text-center font-mono align-top">
+                    11.
+                  </td>
+                  <td className="border border-black py-1 px-2.5 font-semibold align-top">
+                    Diterima di Sekolah Ini
+                  </td>
+                  <td className="border border-black py-1 px-2.5 space-y-0.5">
+                    <div>
+                      a. Di Kelas :{' '}
+                      <span className="font-bold">
+                        {b?.acceptedInClass || student.studentClass}
+                      </span>
+                    </div>
+                    <div>
+                      b. Pada Tanggal :{' '}
+                      <span className="font-semibold">{b?.acceptedDate || '-'}</span>
+                    </div>
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2 text-center font-mono align-top">
+                    12.
+                  </td>
+                  <td className="border border-black py-1 px-2.5 font-semibold align-top">
+                    Nama Orang Tua
+                  </td>
+                  <td className="border border-black py-1 px-2.5 space-y-0.5">
+                    <div>
+                      a. Ayah : <span className="font-semibold">{b?.fatherName || '-'}</span>
+                    </div>
+                    <div>
+                      b. Ibu : <span className="font-semibold">{b?.motherName || '-'}</span>
+                    </div>
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2 text-center font-mono">13.</td>
+                  <td className="border border-black py-1 px-2.5 font-semibold">
+                    Alamat Orang Tua &amp; Nomor Telepon
+                  </td>
+                  <td className="border border-black py-1 px-2.5">
+                    {b?.parentsAddress || '-'}{' '}
+                    {b?.parentsPhone ? `• Telp/HP: ${b.parentsPhone}` : ''}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2 text-center font-mono align-top">
+                    14.
+                  </td>
+                  <td className="border border-black py-1 px-2.5 font-semibold align-top">
+                    Pekerjaan Orang Tua
+                  </td>
+                  <td className="border border-black py-1 px-2.5 space-y-0.5">
+                    <div>a. Ayah : {b?.fatherOccupation || '-'}</div>
+                    <div>b. Ibu : {b?.motherOccupation || '-'}</div>
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2 text-center font-mono">15.</td>
+                  <td className="border border-black py-1 px-2.5 font-semibold">
+                    Nama Wali Peserta Didik
+                  </td>
+                  <td className="border border-black py-1 px-2.5">{b?.guardianName || '-'}</td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2 text-center font-mono">16.</td>
+                  <td className="border border-black py-1 px-2.5 font-semibold">
+                    Alamat Wali Peserta Didik &amp; Telepon
+                  </td>
+                  <td className="border border-black py-1 px-2.5">
+                    {b?.guardianAddress
+                      ? `${b.guardianAddress}${b.guardianPhone ? ` • Telp/HP: ${b.guardianPhone}` : ''}`
+                      : b?.guardianPhone || '-'}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-black py-1 px-2 text-center font-mono">17.</td>
+                  <td className="border border-black py-1 px-2.5 font-semibold">
+                    Pekerjaan Wali Peserta Didik
+                  </td>
+                  <td className="border border-black py-1 px-2.5">
+                    {b?.guardianOccupation || '-'}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          {/* Pas Foto 3x4 & Pengesahan Kepala Sekolah */}
+          <div className="pt-2 print:break-inside-avoid flex items-end justify-between gap-8 text-[11px]">
+            <div className="pl-6">
+              <div className="w-[90px] h-[120px] border border-black flex items-center justify-center overflow-hidden bg-slate-50 print:bg-white">
+                {b?.photoUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={b.photoUrl}
+                    alt={`Pas Foto ${b.fullName || student.studentName}`}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="text-center text-[10px] text-slate-500 leading-tight px-2">
+                    Pas Foto
+                    <br />
+                    <strong>3 x 4</strong>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col items-center text-center pr-4">
+              <div>
+                {city}, {b?.acceptedDate || dateText}
+              </div>
+              <div className="font-bold">Kepala {cfg.schoolName}</div>
+              <div className="relative h-20 w-56 flex items-center justify-center my-0.5">
+                {cfg.stampUrl && cfg.stampUrl.trim() !== '' && (
+                  <div className="absolute left-0 top-0 pointer-events-none z-10">
+                    <CbtDigitalStamp
+                      schoolName={cfg.schoolName}
+                      yayasanName={cfg.yayasanName}
+                      stampUrl={cfg.stampUrl}
+                      size={74}
+                    />
+                  </div>
+                )}
+                <div className="z-20 w-full h-full flex items-center justify-center">
+                  <HeadmasterSignatureStroke
+                    signatureUrl={cfg.signatureUrl}
+                    maxWidth={190}
+                    maxHeight={74}
+                  />
+                </div>
+              </div>
+              <div className="font-bold underline text-xs">{signatories.headmasterName}</div>
+              <div className="text-[10px] text-slate-700">
+                {formatTeacherIdentityPrint(signatories.headmasterNip, 'NIP. -')}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================== */}
+      {/* HALAMAN UTAMA: RAPOR INTRAKURIKULER & KOKURIKULER SMK */}
+      {/* ================================================================== */}
+      <div
+        className={`bg-white text-black font-serif p-6 sm:p-8 rounded-xl border border-slate-300 print:border-0 print:p-0 print:rounded-none shadow-sm print:shadow-none max-w-[920px] mx-auto space-y-5 ${
+          includeBiodata ? 'print:break-before-page print-page-break' : ''
+        }`}
+      >
         {/* 1. KOP SURAT RESMI SEKOLAH */}
         <CbtOfficialKopSurat
           config={cfg}
@@ -107,9 +415,9 @@ export default function ERaportDocumentView({
               <span className="font-bold uppercase text-black">{student.studentName}</span>
             </div>
             <div className="flex">
-              <span className="w-36 font-semibold text-slate-700 shrink-0">NISN / No. Induk</span>
+              <span className="w-36 font-semibold text-slate-700 shrink-0">NIS / NISN</span>
               <span className="mr-2">:</span>
-              <span className="font-mono font-bold text-black">{student.studentNis || '-'}</span>
+              <span className="font-mono font-bold text-black">{nisNisnDisplay}</span>
             </div>
             <div className="flex">
               <span className="w-36 font-semibold text-slate-700 shrink-0">Nama Sekolah</span>

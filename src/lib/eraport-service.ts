@@ -22,12 +22,18 @@ import {
   EReportStudentRow,
   EReportSubjectGradeItem,
   EReportSignatoryInfo,
+  StudentBiodata,
   inferFaseFromClass,
   getDefaultPromotionStatus,
   parseExtracurriculars,
   parseAchievements,
   parsePklItems,
   parseP5Projects,
+  parseStudentBiodata,
+  parsePpdbBirthInfo,
+  computeBiodataCompletion,
+  normalizeStudentGender,
+  formatBiodataReligion,
   classifyKurmerSubjectGroup,
   formatEReportSubjectDisplayName,
   detectSubjectReligionTag,
@@ -201,8 +207,33 @@ export interface TeacherEReportAccess {
   canEditBKFields: boolean;
   canEditEkskulFields: boolean;
   canEditSettings: boolean;
+  editableBiodataClasses: string[];
   allowedClasses: string[];
   allClasses: string[];
+}
+
+export function canAccessBiodataEditForClass(
+  access: Pick<TeacherEReportAccess, 'userId' | 'userName' | 'waliKelasTargets'>,
+  className: string,
+  resolvedWali?: { waliKelasId?: string | null; waliKelasName?: string | null } | null
+): boolean {
+  const targetUpper = (className || '').trim().toUpperCase();
+  if (!targetUpper) return false;
+  if (access.waliKelasTargets.some((c) => c.trim().toUpperCase() === targetUpper)) {
+    return true;
+  }
+  if (resolvedWali?.waliKelasId && access.userId && resolvedWali.waliKelasId === access.userId) {
+    return true;
+  }
+  if (
+    resolvedWali?.waliKelasName &&
+    resolvedWali.waliKelasName !== 'Belum Ditentukan' &&
+    access.userName &&
+    resolvedWali.waliKelasName.trim().toLowerCase() === access.userName.trim().toLowerCase()
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export async function getTeacherEReportAccess(params: {
@@ -334,6 +365,7 @@ export async function getTeacherEReportAccess(params: {
     canEditBKFields: isSuperAdmin || isWakasek || isWaliKelas || isGuruBK,
     canEditEkskulFields: isSuperAdmin || isWakasek || isWaliKelas || isPembinaEkskul,
     canEditSettings: isSuperAdmin || isKepsek || isWakasek,
+    editableBiodataClasses: waliKelasTargets,
     allowedClasses,
     allClasses: allSpecificClasses,
   };
@@ -389,6 +421,8 @@ export async function buildClassEReportData(params: {
     kopSuratConfig,
     jurusans,
     competencySettings,
+    biodataSettings,
+    ppdbApplicants,
   ] = await Promise.all([
     prisma.user.findMany({
       where: { role: 'Siswa', status: 'Aktif' },
@@ -426,6 +460,21 @@ export async function buildClassEReportData(params: {
       where: { key: { startsWith: 'subject_competency_' } },
       select: { key: true, value: true },
     }),
+    prisma.setting.findMany({
+      where: { key: { startsWith: 'student_biodata_' } },
+      select: { key: true, value: true },
+    }),
+    prisma.ppdbApplicant.findMany({
+      select: {
+        nisn: true,
+        fullName: true,
+        birthInfo: true,
+        gender: true,
+        address: true,
+        phone: true,
+        previousSchool: true,
+      },
+    }),
   ]);
 
   const competencyBySubjectId = new Map<string, SubjectCompetencyConfig>();
@@ -434,6 +483,18 @@ export async function buildClassEReportData(params: {
     if (subjId) {
       competencyBySubjectId.set(subjId, parseCompetencyConfig(row.value));
     }
+  }
+
+  const biodataRawByKey = new Map<string, string>();
+  for (const row of biodataSettings) {
+    biodataRawByKey.set(row.key, row.value);
+  }
+
+  const ppdbByNisn = new Map<string, (typeof ppdbApplicants)[number]>();
+  const ppdbByName = new Map<string, (typeof ppdbApplicants)[number]>();
+  for (const p of ppdbApplicants) {
+    if (p.nisn) ppdbByNisn.set(p.nisn.trim().toLowerCase(), p);
+    if (p.fullName) ppdbByName.set(p.fullName.trim().toLowerCase(), p);
   }
 
   // Resolusi kelas aktual siswa (konsisten dengan KelasClient)
@@ -565,10 +626,41 @@ export async function buildClassEReportData(params: {
       reportByKey.get(`nis:${stNisLower}`) ||
       reportByKey.get(`name:${stNameLower}`);
 
+    const matchedPpdb =
+      (st.nisn ? ppdbByNisn.get(st.nisn.trim().toLowerCase()) : undefined) ||
+      ppdbByName.get(stNameLower);
+    const parsedBirth = matchedPpdb ? parsePpdbBirthInfo(matchedPpdb.birthInfo) : null;
+
+    const ppdbPrefill: Partial<StudentBiodata> = {
+      fullName: st.name,
+      nisn: st.nisn || (matchedPpdb?.nisn || ''),
+      religion: formatBiodataReligion(studentReligion),
+      ...(matchedPpdb
+        ? {
+            birthPlace: parsedBirth?.birthPlace || '',
+            birthDate: parsedBirth?.birthDate || '',
+            gender: normalizeStudentGender(matchedPpdb.gender),
+            studentAddress: matchedPpdb.address || '',
+            studentPhone: matchedPpdb.phone || '',
+            previousSchool: matchedPpdb.previousSchool || '',
+            parentsAddress: matchedPpdb.address || '',
+          }
+        : {}),
+    };
+
+    const rawBiodata =
+      biodataRawByKey.get(`student_biodata_uid_${st.id}`) ||
+      (st.nisn ? biodataRawByKey.get(`student_biodata_nisn_${st.nisn.trim().toLowerCase()}`) : undefined) ||
+      biodataRawByKey.get(`student_biodata_name_${stNameLower.replace(/\s+/g, '_')}`);
+
+    const biodata = parseStudentBiodata(rawBiodata, ppdbPrefill);
+    const biodataCompletion = computeBiodataCompletion(biodata, Boolean(rawBiodata));
+
     return {
       studentKey: st.id,
       studentId: st.id,
       studentName: st.name,
+      studentSchoolNis: biodata.nis || '',
       studentNis,
       studentClass: targetClass,
       studentReligion,
@@ -586,6 +678,9 @@ export async function buildClassEReportData(params: {
       pklNotes: savedRep?.pklNotes || '',
       pklItems: parsePklItems(savedRep?.pklNotes),
       p5Projects: parseP5Projects(savedRep?.p5Projects),
+      biodata,
+      ppdbPrefill,
+      biodataCompletion,
       promotionStatus: savedRep?.promotionStatus || defaultPromo,
       isPublishedToStudent: Boolean(savedRep?.isPublishedToStudent),
       publishedAt: savedRep?.publishedAt ? savedRep.publishedAt.toISOString() : null,

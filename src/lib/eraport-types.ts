@@ -21,6 +21,49 @@ export interface PklItem {
   notes: string;
 }
 
+export interface StudentBiodata {
+  nis: string;
+  nisn: string;
+  fullName: string;
+  birthPlace: string;
+  birthDate: string;
+  gender: 'Laki-laki' | 'Perempuan' | '';
+  religion: string;
+  familyStatus: string;
+  childOrder: string;
+  studentAddress: string;
+  studentPhone: string;
+  previousSchool: string;
+  acceptedInClass: string;
+  acceptedDate: string;
+  fatherName: string;
+  motherName: string;
+  parentsAddress: string;
+  parentsPhone: string;
+  fatherOccupation: string;
+  motherOccupation: string;
+  guardianName: string;
+  guardianAddress: string;
+  guardianPhone: string;
+  guardianOccupation: string;
+  photoUrl: string;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface StudentBiodataCompletion {
+  filled: number;
+  total: number;
+  percent: number;
+  isSaved: boolean;
+}
+
+export const STUDENT_BIODATA_FAMILY_STATUS_OPTIONS = [
+  'Anak Kandung',
+  'Anak Tiri',
+  'Anak Angkat',
+] as const;
+
 export type KokurikulerLevel = 'BERKEMBANG' | 'CAKAP' | 'MAHIR';
 export type P5DimensionLevel = KokurikulerLevel | 'BB' | 'MB' | 'BSH' | 'SB';
 
@@ -146,6 +189,7 @@ export interface EReportStudentRow {
   studentKey: string;
   studentId?: string | null;
   studentName: string;
+  studentSchoolNis: string;
   studentNis: string;
   studentClass: string;
   studentReligion: string;
@@ -163,6 +207,9 @@ export interface EReportStudentRow {
   pklNotes: string;
   pklItems: PklItem[];
   p5Projects: P5ProjectItem[];
+  biodata: StudentBiodata;
+  ppdbPrefill?: Partial<StudentBiodata> | null;
+  biodataCompletion: StudentBiodataCompletion;
   promotionStatus: string;
   isPublishedToStudent: boolean;
   publishedAt?: string | null;
@@ -586,4 +633,341 @@ export function resolveJurusanNameForClass(
   if (upperClass.includes('DKV')) return 'Desain Komunikasi Visual (DKV)';
   if (upperClass.includes('MPLB')) return 'Manajemen Perkantoran & Layanan Bisnis (MPLB)';
   return 'Program Keahlian Terpadu';
+}
+
+export function normalizeStudentGender(raw?: string | null): 'Laki-laki' | 'Perempuan' | '' {
+  const val = (raw || '').trim().toUpperCase();
+  if (!val) return '';
+  if (val === 'L' || val.includes('LAKI') || val === 'PRIA' || val === 'MALE') return 'Laki-laki';
+  if (val === 'P' || val.includes('PEREMPUAN') || val === 'WANITA' || val === 'FEMALE') return 'Perempuan';
+  return '';
+}
+
+export function parsePpdbBirthInfo(birthInfo?: string | null): {
+  birthPlace: string;
+  birthDate: string;
+} {
+  const raw = (birthInfo || '').trim();
+  if (!raw) return { birthPlace: '', birthDate: '' };
+  const commaIdx = raw.indexOf(',');
+  if (commaIdx > 0) {
+    return {
+      birthPlace: raw.slice(0, commaIdx).trim(),
+      birthDate: raw.slice(commaIdx + 1).trim(),
+    };
+  }
+  return { birthPlace: '', birthDate: raw };
+}
+
+export function formatBiodataReligion(raw?: string | null): string {
+  const up = (raw || '').trim().toUpperCase();
+  if (!up) return 'Islam';
+  if (up === 'ISLAM') return 'Islam';
+  if (up === 'KRISTEN' || up === 'PROTESTAN') return 'Kristen';
+  if (up === 'KATOLIK') return 'Katolik';
+  if (up === 'HINDU') return 'Hindu';
+  if (up === 'BUDDHA' || up === 'BUDHA') return 'Buddha';
+  if (up === 'KHONGHUCU' || up === 'KONGHUCU') return 'Khonghucu';
+  return (raw || '').trim();
+}
+
+export function createEmptyStudentBiodata(defaults?: Partial<StudentBiodata>): StudentBiodata {
+  return {
+    nis: (defaults?.nis || '').trim(),
+    nisn: (defaults?.nisn || '').trim(),
+    fullName: (defaults?.fullName || '').trim(),
+    birthPlace: (defaults?.birthPlace || '').trim(),
+    birthDate: (defaults?.birthDate || '').trim(),
+    gender: normalizeStudentGender(defaults?.gender),
+    religion: formatBiodataReligion(defaults?.religion),
+    familyStatus: (defaults?.familyStatus || 'Anak Kandung').trim(),
+    childOrder: (defaults?.childOrder || '').trim(),
+    studentAddress: (defaults?.studentAddress || '').trim(),
+    studentPhone: (defaults?.studentPhone || '').trim(),
+    previousSchool: (defaults?.previousSchool || '').trim(),
+    acceptedInClass: (defaults?.acceptedInClass || '').trim(),
+    acceptedDate: (defaults?.acceptedDate || '').trim(),
+    fatherName: (defaults?.fatherName || '').trim(),
+    motherName: (defaults?.motherName || '').trim(),
+    parentsAddress: (defaults?.parentsAddress || '').trim(),
+    parentsPhone: (defaults?.parentsPhone || '').trim(),
+    fatherOccupation: (defaults?.fatherOccupation || '').trim(),
+    motherOccupation: (defaults?.motherOccupation || '').trim(),
+    guardianName: (defaults?.guardianName || '').trim(),
+    guardianAddress: (defaults?.guardianAddress || '').trim(),
+    guardianPhone: (defaults?.guardianPhone || '').trim(),
+    guardianOccupation: (defaults?.guardianOccupation || '').trim(),
+    photoUrl: (defaults?.photoUrl || '').trim(),
+    updatedBy: defaults?.updatedBy ?? null,
+    updatedAt: defaults?.updatedAt ?? null,
+  };
+}
+
+export function parseStudentBiodata(
+  raw?: string | null,
+  defaults?: Partial<StudentBiodata>
+): StudentBiodata {
+  if (!raw || !raw.trim()) {
+    return createEmptyStudentBiodata(defaults);
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<StudentBiodata>;
+    return createEmptyStudentBiodata({
+      ...defaults,
+      ...parsed,
+      nis: parsed.nis ?? defaults?.nis ?? '',
+      nisn: parsed.nisn || defaults?.nisn || '',
+      fullName: parsed.fullName || defaults?.fullName || '',
+      religion: parsed.religion || defaults?.religion || 'Islam',
+      familyStatus: parsed.familyStatus || defaults?.familyStatus || 'Anak Kandung',
+    });
+  } catch {
+    return createEmptyStudentBiodata(defaults);
+  }
+}
+
+export function computeBiodataCompletion(
+  b: StudentBiodata,
+  isSaved: boolean
+): StudentBiodataCompletion {
+  const requiredFields: string[] = [
+    b.fullName,
+    b.nis,
+    b.nisn,
+    b.birthPlace,
+    b.birthDate,
+    b.gender,
+    b.religion,
+    b.familyStatus,
+    b.childOrder,
+    b.studentAddress,
+    b.studentPhone,
+    b.previousSchool,
+    b.acceptedInClass,
+    b.acceptedDate,
+    b.fatherName,
+    b.motherName,
+    b.parentsAddress,
+    b.parentsPhone,
+    b.fatherOccupation,
+    b.motherOccupation,
+  ];
+  const filled = requiredFields.filter((v) => String(v || '').trim() !== '').length;
+  const total = requiredFields.length;
+  const percent = Math.round((filled / total) * 100);
+  return { filled, total, percent, isSaved };
+}
+
+export function formatStudentNisNisnLine(nis?: string | null, nisn?: string | null): string {
+  const cleanNis = (nis || '').trim();
+  const cleanNisn = (nisn || '').trim();
+  if (!cleanNis && !cleanNisn) return '-';
+  return `${cleanNis || '-'} / ${cleanNisn || '-'}`;
+}
+
+export interface BiodataCsvRowParsed {
+  rowNumber: number;
+  studentName: string;
+  nisn: string;
+  biodata: Partial<StudentBiodata>;
+}
+
+function splitDelimitedRow(line: string, delimiter: string): string[] {
+  const result: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      result.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  result.push(current.trim());
+  return result;
+}
+
+export function parseBiodataCsvContent(content: string): BiodataCsvRowParsed[] {
+  const lines = content
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return [];
+
+  const headerLine = lines[0];
+  const semiCount = (headerLine.match(/;/g) || []).length;
+  const tabCount = (headerLine.match(/\t/g) || []).length;
+  const commaCount = (headerLine.match(/,/g) || []).length;
+  const delimiter = tabCount >= semiCount && tabCount >= commaCount && tabCount > 0
+    ? '\t'
+    : semiCount >= commaCount && semiCount > 0
+    ? ';'
+    : ',';
+
+  const headers = splitDelimitedRow(headerLine, delimiter).map((h) =>
+    h.toLowerCase().replace(/[^a-z0-9]/g, '')
+  );
+
+  const findCol = (aliases: string[]): number => {
+    for (const alias of aliases) {
+      const idx = headers.findIndex((h) => h === alias || h.includes(alias));
+      if (idx !== -1) return idx;
+    }
+    return -1;
+  };
+
+  const colIdx = {
+    fullName: findCol(['namalengkap', 'namasiswa', 'nama']),
+    nis: findCol(['nis', 'nomorinduk']),
+    nisn: findCol(['nisn']),
+    birthPlace: findCol(['tempatlahir']),
+    birthDate: findCol(['tanggallahir', 'tgllahir']),
+    gender: findCol(['jeniskelamin', 'jk', 'kelamin']),
+    religion: findCol(['agama']),
+    familyStatus: findCol(['statusdalamkeluarga', 'statuskeluarga']),
+    childOrder: findCol(['anakke']),
+    studentAddress: findCol(['alamatsiswa', 'alamatpesertadidik']),
+    studentPhone: findCol(['teleponsiswa', 'hpsiswa', 'notelpsiswa']),
+    previousSchool: findCol(['sekolahasal', 'asalsekolah', 'smp']),
+    acceptedInClass: findCol(['diterimadikelas', 'kelasditerima']),
+    acceptedDate: findCol(['tanggalditerima', 'tglditerima']),
+    fatherName: findCol(['namaayah', 'ayah']),
+    motherName: findCol(['namaibu', 'ibu']),
+    parentsAddress: findCol(['alamatorangtua', 'alamatortu']),
+    parentsPhone: findCol(['teleponorangtua', 'hporangtua', 'hportu']),
+    fatherOccupation: findCol(['pekerjaanayah']),
+    motherOccupation: findCol(['pekerjaanibu']),
+    guardianName: findCol(['namawali', 'wali']),
+    guardianAddress: findCol(['alamatwali']),
+    guardianPhone: findCol(['teleponwali', 'hpwali']),
+    guardianOccupation: findCol(['pekerjaanwali']),
+  };
+
+  // Pastikan "nis" tidak salah mencocokkan "nisn"
+  const exactNisIdx = headers.findIndex((h) => h === 'nis' || h === 'nomorinduk' || h === 'noinduk');
+  if (exactNisIdx !== -1) {
+    colIdx.nis = exactNisIdx;
+  } else if (colIdx.nis === colIdx.nisn) {
+    colIdx.nis = -1;
+  }
+
+  const rows: BiodataCsvRowParsed[] = [];
+  for (let i = 1; i < lines.length; i++) {
+    const cells = splitDelimitedRow(lines[i], delimiter);
+    const get = (idx: number) => (idx >= 0 && idx < cells.length ? cells[idx].trim() : '');
+    const studentName = get(colIdx.fullName);
+    const nisn = get(colIdx.nisn);
+    if (!studentName && !nisn) continue;
+
+    rows.push({
+      rowNumber: i + 1,
+      studentName,
+      nisn,
+      biodata: {
+        ...(studentName ? { fullName: studentName } : {}),
+        ...(get(colIdx.nis) ? { nis: get(colIdx.nis) } : {}),
+        ...(nisn ? { nisn } : {}),
+        ...(get(colIdx.birthPlace) ? { birthPlace: get(colIdx.birthPlace) } : {}),
+        ...(get(colIdx.birthDate) ? { birthDate: get(colIdx.birthDate) } : {}),
+        ...(get(colIdx.gender) ? { gender: normalizeStudentGender(get(colIdx.gender)) } : {}),
+        ...(get(colIdx.religion) ? { religion: formatBiodataReligion(get(colIdx.religion)) } : {}),
+        ...(get(colIdx.familyStatus) ? { familyStatus: get(colIdx.familyStatus) } : {}),
+        ...(get(colIdx.childOrder) ? { childOrder: get(colIdx.childOrder) } : {}),
+        ...(get(colIdx.studentAddress) ? { studentAddress: get(colIdx.studentAddress) } : {}),
+        ...(get(colIdx.studentPhone) ? { studentPhone: get(colIdx.studentPhone) } : {}),
+        ...(get(colIdx.previousSchool) ? { previousSchool: get(colIdx.previousSchool) } : {}),
+        ...(get(colIdx.acceptedInClass) ? { acceptedInClass: get(colIdx.acceptedInClass) } : {}),
+        ...(get(colIdx.acceptedDate) ? { acceptedDate: get(colIdx.acceptedDate) } : {}),
+        ...(get(colIdx.fatherName) ? { fatherName: get(colIdx.fatherName) } : {}),
+        ...(get(colIdx.motherName) ? { motherName: get(colIdx.motherName) } : {}),
+        ...(get(colIdx.parentsAddress) ? { parentsAddress: get(colIdx.parentsAddress) } : {}),
+        ...(get(colIdx.parentsPhone) ? { parentsPhone: get(colIdx.parentsPhone) } : {}),
+        ...(get(colIdx.fatherOccupation) ? { fatherOccupation: get(colIdx.fatherOccupation) } : {}),
+        ...(get(colIdx.motherOccupation) ? { motherOccupation: get(colIdx.motherOccupation) } : {}),
+        ...(get(colIdx.guardianName) ? { guardianName: get(colIdx.guardianName) } : {}),
+        ...(get(colIdx.guardianAddress) ? { guardianAddress: get(colIdx.guardianAddress) } : {}),
+        ...(get(colIdx.guardianPhone) ? { guardianPhone: get(colIdx.guardianPhone) } : {}),
+        ...(get(colIdx.guardianOccupation) ? { guardianOccupation: get(colIdx.guardianOccupation) } : {}),
+      },
+    });
+  }
+  return rows;
+}
+
+export function buildBiodataCsvTemplate(students: EReportStudentRow[]): string {
+  const headers = [
+    'Nama Lengkap',
+    'NIS',
+    'NISN',
+    'Tempat Lahir',
+    'Tanggal Lahir',
+    'Jenis Kelamin',
+    'Agama',
+    'Status Dalam Keluarga',
+    'Anak Ke',
+    'Alamat Siswa',
+    'Telepon Siswa',
+    'Sekolah Asal',
+    'Diterima Di Kelas',
+    'Tanggal Diterima',
+    'Nama Ayah',
+    'Pekerjaan Ayah',
+    'Nama Ibu',
+    'Pekerjaan Ibu',
+    'Alamat Orang Tua',
+    'HP Orang Tua',
+    'Nama Wali',
+    'Pekerjaan Wali',
+    'Alamat Wali',
+    'HP Wali',
+  ];
+  const esc = (v?: string | null) => {
+    const s = String(v ?? '').replace(/\r?\n/g, ' ');
+    return `"${s.replace(/"/g, '""')}"`;
+  };
+  const lines = [headers.join(';')];
+  for (const st of students) {
+    const b = st.biodata;
+    lines.push(
+      [
+        b.fullName || st.studentName,
+        b.nis || st.studentSchoolNis,
+        b.nisn || st.studentNis,
+        b.birthPlace,
+        b.birthDate,
+        b.gender,
+        b.religion,
+        b.familyStatus,
+        b.childOrder,
+        b.studentAddress,
+        b.studentPhone,
+        b.previousSchool,
+        b.acceptedInClass,
+        b.acceptedDate,
+        b.fatherName,
+        b.fatherOccupation,
+        b.motherName,
+        b.motherOccupation,
+        b.parentsAddress,
+        b.parentsPhone,
+        b.guardianName,
+        b.guardianOccupation,
+        b.guardianAddress,
+        b.guardianPhone,
+      ]
+        .map(esc)
+        .join(';')
+    );
+  }
+  return '\uFEFF' + lines.join('\r\n');
 }

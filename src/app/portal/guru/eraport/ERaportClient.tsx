@@ -35,6 +35,7 @@ import {
   AchievementItem,
   PklItem,
   KokurikulerItem,
+  StudentBiodata,
   KOKURIKULER_ACTIVITY_TYPES,
   KOKURIKULER_DIMENSION_OPTIONS,
   KOKURIKULER_LEVEL_OPTIONS,
@@ -45,6 +46,7 @@ import {
   ExtracurricularItem,
   HOMEROOM_NOTE_TEMPLATES,
   PROMOTION_STATUS_OPTIONS,
+  computeBiodataCompletion,
   formatPromotionStatusLabel,
   generateKokurikulerDescription,
   normalizeKokurikulerLevel,
@@ -63,13 +65,17 @@ import type { TeacherEReportAccess } from '@/lib/eraport-service';
 import type { KopSuratConfig } from '@/app/admin/settings/types';
 import {
   SaveEReportInput,
+  SaveStudentBiodataInput,
+  batchSaveClassBiodataAction,
   batchSaveClassEReportsAction,
   saveEReportSettingsAction,
+  saveStudentBiodataAction,
   saveStudentEReportAction,
   syncClassCbtGradesToEReportAction,
   togglePublishClassEReportsAction,
 } from './actions';
 import ERaportDocumentView from '@/components/eraport/ERaportDocumentView';
+import StudentBiodataPanel from '@/components/eraport/StudentBiodataPanel';
 import {
   CbtOfficialKopSurat,
   CbtOfficialSignatures,
@@ -104,7 +110,7 @@ interface ERaportClientProps {
   selectedClass: string;
   selectedYear: string;
   selectedSemester: 'Ganjil' | 'Genap';
-  initialTab: 'leger' | 'input' | 'cetak' | 'pengaturan';
+  initialTab: 'leger' | 'input' | 'biodata' | 'cetak' | 'pengaturan';
 }
 
 const ACADEMIC_YEAR_OPTIONS = ['2024/2025', '2025/2026', '2026/2027', '2027/2028'];
@@ -121,7 +127,7 @@ export default function ERaportClient({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
-  const [activeTab, setActiveTab] = useState<'leger' | 'input' | 'cetak' | 'pengaturan'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'leger' | 'input' | 'biodata' | 'cetak' | 'pengaturan'>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
   const [legerGroupFilter, setLegerGroupFilter] = useState<'ALL' | 'A' | 'B'>('ALL');
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -267,6 +273,29 @@ export default function ERaportClient({
   const [showRaportPrintModal, setShowRaportPrintModal] = useState(false);
   const [printMode, setPrintMode] = useState<'single' | 'batch'>('single');
   const [showRankingOnRaport, setShowRankingOnRaport] = useState(false);
+  const [includeBiodataOnPrint, setIncludeBiodataOnPrint] = useState(true);
+
+  // Kunci otoritas mutlak: hanya Wali Kelas resmi kelas terpilih yang boleh edit Biodata & NIS
+  const canEditThisClassBiodata = useMemo(() => {
+    const targetUpper = (selectedClass || '').trim().toUpperCase();
+    if (!targetUpper) return false;
+    if (access.waliKelasTargets.some((c) => c.trim().toUpperCase() === targetUpper)) {
+      return true;
+    }
+    if (classData?.signatories?.waliKelasId && access.userId) {
+      if (classData.signatories.waliKelasId === access.userId) return true;
+    }
+    if (
+      classData?.signatories?.waliKelasName &&
+      classData.signatories.waliKelasName !== 'Belum Ditentukan' &&
+      access.userName &&
+      classData.signatories.waliKelasName.trim().toLowerCase() ===
+        access.userName.trim().toLowerCase()
+    ) {
+      return true;
+    }
+    return false;
+  }, [selectedClass, access, classData]);
 
   const jurusanName = useMemo(() => {
     if (!classData) return 'Program Keahlian Terpadu';
@@ -308,6 +337,95 @@ export default function ERaportClient({
           [field]: value,
         },
       };
+    });
+  };
+
+  const handleUpdateBiodata = (studentKey: string, nextBiodata: StudentBiodata) => {
+    setStudentEdits((prev) => {
+      const existing = prev[studentKey] || mergedStudents.find((s) => s.studentKey === studentKey);
+      if (!existing) return prev;
+      return {
+        ...prev,
+        [studentKey]: {
+          ...existing,
+          studentSchoolNis: nextBiodata.nis || '',
+          biodata: nextBiodata,
+          biodataCompletion: computeBiodataCompletion(
+            nextBiodata,
+            existing.biodataCompletion?.isSaved || false
+          ),
+        },
+      };
+    });
+  };
+
+  const handleUpdateAllStudentsBiodata = (
+    updater: (list: EReportStudentRow[]) => EReportStudentRow[]
+  ) => {
+    const updatedList = updater(mergedStudents);
+    setStudentEdits((prev) => {
+      const next = { ...prev };
+      updatedList.forEach((st) => {
+        next[st.studentKey] = st;
+      });
+      return next;
+    });
+  };
+
+  const toSaveBiodataInput = (st: EReportStudentRow): SaveStudentBiodataInput => ({
+    studentId: st.studentId,
+    studentName: st.studentName,
+    studentNis: st.biodata?.nisn || st.studentNis,
+    studentClass: st.studentClass,
+    biodata: st.biodata,
+  });
+
+  const handleSaveSingleBiodata = (st: EReportStudentRow) => {
+    startTransition(async () => {
+      const res = await saveStudentBiodataAction(toSaveBiodataInput(st));
+      if (res.error) {
+        showFeedback('error', res.error);
+      } else {
+        if (res.biodata) {
+          setStudentEdits((prev) => ({
+            ...prev,
+            [st.studentKey]: {
+              ...st,
+              studentSchoolNis: res.biodata!.nis || '',
+              biodata: res.biodata!,
+              biodataCompletion: computeBiodataCompletion(res.biodata!, true),
+            },
+          }));
+        }
+        showFeedback('success', res.message || `Biodata ${st.studentName} berhasil disimpan.`);
+        router.refresh();
+      }
+    });
+  };
+
+  const handleSaveAllBiodata = () => {
+    if (!selectedClass || mergedStudents.length === 0) return;
+    startTransition(async () => {
+      const res = await batchSaveClassBiodataAction({
+        className: selectedClass,
+        rows: mergedStudents.map(toSaveBiodataInput),
+      });
+      if (res.error) {
+        showFeedback('error', res.error);
+      } else {
+        setStudentEdits((prev) => {
+          const next = { ...prev };
+          mergedStudents.forEach((st) => {
+            next[st.studentKey] = {
+              ...st,
+              biodataCompletion: computeBiodataCompletion(st.biodata, true),
+            };
+          });
+          return next;
+        });
+        showFeedback('success', res.message || `Biodata seluruh siswa kelas ${selectedClass} berhasil disimpan.`);
+        router.refresh();
+      }
     });
   };
 
@@ -772,8 +890,9 @@ export default function ERaportClient({
         {[
           { id: 'leger', label: '1. Leger Nilai Kelas', icon: FileSpreadsheet },
           { id: 'input', label: '2. Input Wali Kelas / BK / Ekskul', icon: Layers },
-          { id: 'cetak', label: '3. Pratinjau & Cetak E-Raport Resmi', icon: Printer },
-          { id: 'pengaturan', label: '4. Pengaturan Semester & Penandatangan', icon: Settings },
+          { id: 'biodata', label: '3. Biodata & NIS Siswa (Wali Kelas)', icon: UserCheck },
+          { id: 'cetak', label: '4. Pratinjau & Cetak E-Raport Resmi', icon: Printer },
+          { id: 'pengaturan', label: '5. Pengaturan Semester & Penandatangan', icon: Settings },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -2054,7 +2173,25 @@ export default function ERaportClient({
         </div>
       )}
 
-      {/* TAB 3: PRATINJAU & CETAK E-RAPORT RESMI */}
+      {/* TAB 3: BIODATA LENGKAP & NIS SISWA (KHUSUS WALI KELAS) */}
+      {activeTab === 'biodata' && classData && (
+        <StudentBiodataPanel
+          selectedClass={selectedClass}
+          waliKelasName={classData.signatories.waliKelasName}
+          canEditBiodata={canEditThisClassBiodata}
+          students={mergedStudents}
+          activeStudent={activeStudent}
+          onSelectStudent={setSelectedStudentKey}
+          onUpdateBiodata={handleUpdateBiodata}
+          onUpdateAllStudentsBiodata={handleUpdateAllStudentsBiodata}
+          onSaveSingleBiodata={handleSaveSingleBiodata}
+          onSaveAllBiodata={handleSaveAllBiodata}
+          onShowFeedback={showFeedback}
+          isPending={isPending}
+        />
+      )}
+
+      {/* TAB 4: PRATINJAU & CETAK E-RAPORT RESMI */}
       {activeTab === 'cetak' && classData && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
@@ -2119,6 +2256,16 @@ export default function ERaportClient({
                   <CheckCircle2 size={13} /> Format Resmi Kurikulum Merdeka
                 </span>
               )}
+
+              <label className="inline-flex items-center gap-1.5 ml-2 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/50 text-xs font-bold text-indigo-800 dark:text-indigo-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeBiodataOnPrint}
+                  onChange={(e) => setIncludeBiodataOnPrint(e.target.checked)}
+                  className="accent-indigo-600"
+                />
+                <span>Sertakan Lembar Biodata &amp; Identitas (Hal. Pembuka)</span>
+              </label>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -2158,6 +2305,7 @@ export default function ERaportClient({
               kopSuratConfig={classData.kopSuratConfig}
               jurusanName={jurusanName}
               showRanking={showRankingOnRaport}
+              includeBiodata={includeBiodataOnPrint}
             />
           ) : (
             <div className="p-8 text-center text-sm text-slate-500 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
@@ -2517,6 +2665,7 @@ export default function ERaportClient({
                   kopSuratConfig={classData.kopSuratConfig}
                   jurusanName={jurusanName}
                   showRanking={showRankingOnRaport}
+                  includeBiodata={includeBiodataOnPrint}
                   pageBreakAfter={idx < mergedStudents.length - 1}
                 />
               ))
@@ -2528,6 +2677,7 @@ export default function ERaportClient({
                 kopSuratConfig={classData.kopSuratConfig}
                 jurusanName={jurusanName}
                 showRanking={showRankingOnRaport}
+                includeBiodata={includeBiodataOnPrint}
               />
             ) : null}
           </div>

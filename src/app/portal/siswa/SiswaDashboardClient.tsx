@@ -13,7 +13,6 @@ import {
   Clock, 
   User, 
   MapPin, 
-  Bell, 
   CheckCircle2, 
   Award, 
   BookOpen, 
@@ -22,21 +21,16 @@ import {
   Menu, 
   Printer, 
   Check, 
-  ExternalLink,
-  ChevronRight,
   ArrowRight,
-  TrendingUp,
   MapPinCheck,
   ShieldCheck,
   Camera,
   Key,
   Search,
-  Filter,
-  Layers,
   Lock,
   Trophy
 } from 'lucide-react';
-import { formatExamScheduleRange, getExamScheduleDetails, getExamScheduleState } from '@/lib/cbt-schedule';
+import { getExamScheduleDetails, getExamScheduleState } from '@/lib/cbt-schedule';
 import { formatTeacherIdentityPrint } from '@/lib/teacher-positions';
 import { computeSmartReportScore } from '@/lib/subject-seed';
 import type {
@@ -138,6 +132,7 @@ export default function SiswaDashboardClient({
   const [activeTab, setActiveTab] = useState<'dashboard' | 'jadwal' | 'nilai' | 'eraport'>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isEReportPrintOpen, setIsEReportPrintOpen] = useState(false);
+  const [includeBiodataInRaport, setIncludeBiodataInRaport] = useState(true);
 
   // Absensi Modal State
   const [isAbsensiModalOpen, setIsAbsensiModalOpen] = useState(false);
@@ -1260,13 +1255,24 @@ export default function SiswaDashboardClient({
                       <strong>{eReportData.signatories.waliKelasName}</strong>.
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsEReportPrintOpen(true)}
-                    className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Printer size={13} /> Buka Mode Cetak / Simpan PDF
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={includeBiodataInRaport}
+                        onChange={(e) => setIncludeBiodataInRaport(e.target.checked)}
+                        className="accent-emerald-600"
+                      />
+                      <span>Sertakan Lembar Biodata (Hal. Pembuka)</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setIsEReportPrintOpen(true)}
+                      className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Printer size={13} /> Buka Mode Cetak / Simpan PDF
+                    </button>
+                  </div>
                 </div>
 
                 <ERaportDocumentView
@@ -1276,6 +1282,7 @@ export default function SiswaDashboardClient({
                   kopSuratConfig={eReportData.kopSuratConfig}
                   jurusanName={eReportData.jurusanName}
                   showRanking={true}
+                  includeBiodata={includeBiodataInRaport}
                 />
               </div>
             )}
@@ -1300,6 +1307,7 @@ export default function SiswaDashboardClient({
             kopSuratConfig={eReportData.kopSuratConfig}
             jurusanName={eReportData.jurusanName}
             showRanking={true}
+            includeBiodata={includeBiodataInRaport}
           />
         </CbtPrintModalWrapper>
       )}

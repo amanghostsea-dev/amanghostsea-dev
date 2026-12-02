@@ -10,16 +10,19 @@ import {
   resolveSchoolHeadmaster,
   resolveClassWaliKelas,
   getEReportSettings,
+  canAccessBiodataEditForClass,
 } from '@/lib/eraport-service';
 import {
   ExtracurricularItem,
   AchievementItem,
   PklItem,
   P5ProjectItem,
+  StudentBiodata,
   EReportSettingsConfig,
   inferFaseFromClass,
   serializePklItems,
   normalizeKokurikulerLevel,
+  createEmptyStudentBiodata,
 } from '@/lib/eraport-types';
 import { isClassTargetMatch } from '@/lib/cbt-schedule';
 import { findBestSubjectMatch, isUasExamTitle, isUtsExamTitle } from '@/lib/subject-code';
@@ -444,5 +447,216 @@ export async function syncClassCbtGradesToEReportAction(className: string) {
     };
   } catch (error: unknown) {
     return { error: getEReportActionErrorMessage(error, 'Gagal menyinkronkan nilai CBT.') };
+  }
+}
+
+export interface SaveStudentBiodataInput {
+  studentId?: string | null;
+  studentName: string;
+  studentNis?: string;
+  studentClass: string;
+  biodata: StudentBiodata;
+}
+
+function resolveBiodataStorageKey(params: {
+  studentId?: string | null;
+  studentNis?: string;
+  studentName: string;
+}): string {
+  const cleanId = (params.studentId || '').trim();
+  if (cleanId) return `student_biodata_uid_${cleanId}`;
+  const cleanNisn = (params.studentNis || '').trim().toLowerCase();
+  if (cleanNisn) return `student_biodata_nisn_${cleanNisn}`;
+  return `student_biodata_name_${params.studentName.trim().toLowerCase().replace(/\s+/g, '_')}`;
+}
+
+function sanitizeBiodataPhotoUrl(raw?: string | null): string {
+  const clean = (raw || '').trim();
+  if (!clean) return '';
+  if (clean.startsWith('data:image/')) {
+    return clean.length <= 450_000 ? clean : '';
+  }
+  if (/^https?:\/\//i.test(clean) || clean.startsWith('/')) {
+    return clean.slice(0, 1000);
+  }
+  return '';
+}
+
+async function verifyStrictWaliKelasForBiodata(className: string) {
+  const auth = await getCurrentAuthParams();
+  if (!auth.authRole) {
+    return { allowed: false as const, error: 'Sesi login tidak valid. Silakan login ulang.' };
+  }
+
+  const cleanClass = (className || '').trim();
+  if (!cleanClass) {
+    return { allowed: false as const, error: 'Kelas siswa belum ditentukan.' };
+  }
+
+  const [access, wali] = await Promise.all([
+    getTeacherEReportAccess(auth),
+    resolveClassWaliKelas(cleanClass),
+  ]);
+
+  if (!canAccessBiodataEditForClass(access, cleanClass, wali)) {
+    const waliInfo =
+      wali.waliKelasName && wali.waliKelasName !== 'Belum Ditentukan'
+        ? ` (${wali.waliKelasName})`
+        : '';
+    return {
+      allowed: false as const,
+      error: `Akses ditolak: Hanya Wali Kelas resmi kelas ${cleanClass}${waliInfo} yang berwenang mengisi dan mengubah Biodata serta NIS siswa.`,
+    };
+  }
+
+  return { allowed: true as const, access, cleanClass };
+}
+
+export async function saveStudentBiodataAction(input: SaveStudentBiodataInput) {
+  try {
+    const guard = await verifyStrictWaliKelasForBiodata(input.studentClass);
+    if (!guard.allowed) {
+      return { error: guard.error };
+    }
+
+    if (input.studentId) {
+      const targetUser = await prisma.user.findUnique({
+        where: { id: input.studentId },
+        select: { id: true, studentClass: true },
+      });
+      if (
+        targetUser?.studentClass &&
+        targetUser.studentClass.trim().toUpperCase() !== guard.cleanClass.toUpperCase()
+      ) {
+        return {
+          error: `Akses ditolak: Siswa ini terdaftar di kelas ${targetUser.studentClass}, bukan kelas binaan Anda (${guard.cleanClass}).`,
+        };
+      }
+    }
+
+    const sanitized = createEmptyStudentBiodata({
+      ...input.biodata,
+      fullName: input.biodata.fullName || input.studentName,
+      nisn: input.biodata.nisn || input.studentNis || '',
+      photoUrl: sanitizeBiodataPhotoUrl(input.biodata.photoUrl),
+      updatedBy: `Wali Kelas ${guard.cleanClass} (${guard.access.userName})`,
+      updatedAt: new Date().toISOString(),
+    });
+
+    const storageKey = resolveBiodataStorageKey({
+      studentId: input.studentId,
+      studentNis: sanitized.nisn || input.studentNis,
+      studentName: input.studentName,
+    });
+
+    await prisma.setting.upsert({
+      where: { key: storageKey },
+      update: {
+        value: JSON.stringify(sanitized),
+        description: `Biodata Resmi Rapor Siswa: ${sanitized.fullName} (${guard.cleanClass})`,
+      },
+      create: {
+        key: storageKey,
+        value: JSON.stringify(sanitized),
+        description: `Biodata Resmi Rapor Siswa: ${sanitized.fullName} (${guard.cleanClass})`,
+      },
+    });
+
+    revalidatePath('/portal/guru/eraport');
+    revalidatePath('/portal/siswa');
+
+    return {
+      success: true,
+      biodata: sanitized,
+      message: `Biodata & NIS siswa ${sanitized.fullName} berhasil disimpan oleh Wali Kelas ${guard.cleanClass}.`,
+    };
+  } catch (error: unknown) {
+    return { error: getEReportActionErrorMessage(error, 'Gagal menyimpan biodata siswa.') };
+  }
+}
+
+export async function batchSaveClassBiodataAction(params: {
+  className: string;
+  rows: SaveStudentBiodataInput[];
+}) {
+  try {
+    const guard = await verifyStrictWaliKelasForBiodata(params.className);
+    if (!guard.allowed) {
+      return { error: guard.error };
+    }
+
+    const validRows = (params.rows || []).filter((r) => (r.studentName || '').trim() !== '');
+    if (validRows.length === 0) {
+      return { error: 'Tidak ada data biodata siswa untuk disimpan.' };
+    }
+
+    // Verifikasi semua studentId yang dikirim benar-benar berada pada kelas wali bersangkutan
+    const studentIds = validRows
+      .map((r) => (r.studentId || '').trim())
+      .filter(Boolean);
+    if (studentIds.length > 0) {
+      const dbStudents = await prisma.user.findMany({
+        where: { id: { in: studentIds } },
+        select: { id: true, studentClass: true },
+      });
+      const wrongClass = dbStudents.find(
+        (u) => u.studentClass && u.studentClass.trim().toUpperCase() !== guard.cleanClass.toUpperCase()
+      );
+      if (wrongClass) {
+        return {
+          error: `Akses ditolak: Ditemukan siswa dari kelas ${wrongClass.studentClass} yang bukan kelas binaan Anda.`,
+        };
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const updaterTag = `Wali Kelas ${guard.cleanClass} (${guard.access.userName})`;
+
+    const CHUNK_SIZE = 10;
+    let savedCount = 0;
+    for (let i = 0; i < validRows.length; i += CHUNK_SIZE) {
+      const chunk = validRows.slice(i, i + CHUNK_SIZE);
+      await Promise.all(
+        chunk.map((row) => {
+          const sanitized = createEmptyStudentBiodata({
+            ...row.biodata,
+            fullName: row.biodata.fullName || row.studentName,
+            nisn: row.biodata.nisn || row.studentNis || '',
+            photoUrl: sanitizeBiodataPhotoUrl(row.biodata.photoUrl),
+            updatedBy: updaterTag,
+            updatedAt: nowIso,
+          });
+          const storageKey = resolveBiodataStorageKey({
+            studentId: row.studentId,
+            studentNis: sanitized.nisn || row.studentNis,
+            studentName: row.studentName,
+          });
+          return prisma.setting.upsert({
+            where: { key: storageKey },
+            update: {
+              value: JSON.stringify(sanitized),
+              description: `Biodata Resmi Rapor Siswa: ${sanitized.fullName} (${guard.cleanClass})`,
+            },
+            create: {
+              key: storageKey,
+              value: JSON.stringify(sanitized),
+              description: `Biodata Resmi Rapor Siswa: ${sanitized.fullName} (${guard.cleanClass})`,
+            },
+          });
+        })
+      );
+      savedCount += chunk.length;
+    }
+
+    revalidatePath('/portal/guru/eraport');
+    revalidatePath('/portal/siswa');
+
+    return {
+      success: true,
+      count: savedCount,
+      message: `Berhasil menyimpan Biodata & NIS untuk ${savedCount} siswa kelas ${guard.cleanClass}.`,
+    };
+  } catch (error: unknown) {
+    return { error: getEReportActionErrorMessage(error, 'Gagal menyimpan massal biodata siswa.') };
   }
 }

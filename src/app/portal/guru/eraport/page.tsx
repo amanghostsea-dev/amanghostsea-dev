@@ -69,6 +69,7 @@ export default async function GuruERaportPage({
 
   const initialTab =
     resolvedParams.tab === 'input' ||
+    resolvedParams.tab === 'biodata' ||
     resolvedParams.tab === 'cetak' ||
     resolvedParams.tab === 'pengaturan'
       ? resolvedParams.tab
