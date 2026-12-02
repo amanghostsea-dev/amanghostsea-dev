@@ -276,8 +276,9 @@ export default function ERaportClient({
   const [showRankingOnRaport, setShowRankingOnRaport] = useState(false);
   const [includeBiodataOnPrint, setIncludeBiodataOnPrint] = useState(true);
 
-  // Kunci otoritas mutlak: hanya Wali Kelas resmi kelas terpilih yang boleh edit Biodata & NIS
+  // Hak edit Biodata & NIS: Admin Utama dan Wali Kelas resmi kelas terpilih
   const canEditThisClassBiodata = useMemo(() => {
+    if (access.isSuperAdmin) return true;
     const targetUpper = (selectedClass || '').trim().toUpperCase();
     if (!targetUpper) return false;
     if (access.waliKelasTargets.some((c) => c.trim().toUpperCase() === targetUpper)) {
@@ -640,8 +641,8 @@ export default function ERaportClient({
     };
   }, [mergedStudents]);
 
-  // Empty Access Guard
-  if (classOptions.length === 0) {
+  // Empty / Restricted Access Guard (Khusus Admin Utama & Wali Kelas)
+  if ((!access.isSuperAdmin && !access.isWaliKelas) || classOptions.length === 0) {
     return (
       <div className="p-6 max-w-4xl mx-auto">
         <div className="rounded-2xl border border-amber-200 dark:border-amber-800/60 bg-white dark:bg-slate-900 p-8 shadow-sm text-center space-y-4">
@@ -649,16 +650,11 @@ export default function ERaportClient({
             <Lock size={30} />
           </div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-white">
-            Akses Modul E-Raport Memerlukan Jabatan Tugas Tambahan
+            Modul E-Raport Khusus Admin Utama &amp; Wali Kelas
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-300 max-w-xl mx-auto leading-relaxed">
             Saat ini akun Anda (<span className="font-semibold">{access.userName}</span>
-            {formatTeacherIdentityBadge(access.nip) ? ` • ${formatTeacherIdentityBadge(access.nip)}` : ''}) belum memiliki penugasan jabatan E-Raport (
-            <span className="font-semibold">
-              Wali Kelas, Kepala Program Keahlian, Guru BK, Pembina Ekstrakurikuler, Wakil
-              Kurikulum/Kesiswaan, atau Kepala Sekolah
-            </span>
-            ). Hubungi Admin Utama pada menu <strong>Data Akun &amp; Jabatan</strong> untuk menugaskan jabatan Anda.
+            {formatTeacherIdentityBadge(access.nip) ? ` • ${formatTeacherIdentityBadge(access.nip)}` : ''}) terdaftar sebagai Guru Mata Pelajaran dan belum memiliki penugasan <span className="font-semibold">Wali Kelas</span> aktif. Untuk pengisian nilai mata pelajaran, gunakan menu <strong>Penilaian Siswa</strong>.
           </p>
           <div className="flex flex-wrap justify-center gap-3 pt-2">
             <Link
@@ -754,7 +750,7 @@ export default function ERaportClient({
                             </option>
                           ))}
                         </optgroup>
-                        <optgroup label="Akses Lintas Kelas (Pimpinan / Kaprog / BK / Ekskul)">
+                        <optgroup label="Daftar Kelas Lainnya (Akses Admin Utama)">
                           {otherClasses.map((cls) => (
                             <option key={cls} value={cls}>
                               {cls}
@@ -918,7 +914,7 @@ export default function ERaportClient({
                 ? `${
                     mergedStudents.filter((s) => s.biodataCompletion?.isSaved).length
                   }/${mergedStudents.length} Tersimpan`
-                : 'Baca Saja (Khusus Wali)',
+                : 'Baca Saja (Khusus Wali / Admin)',
               icon: UserCheck,
               locked: Boolean(classData) && !canEditThisClassBiodata,
             },

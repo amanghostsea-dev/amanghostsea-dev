@@ -40,11 +40,16 @@ export default async function GuruERaportPage({
     getEReportSettings(),
   ]);
 
+  const canAccessERaport = access.isSuperAdmin || access.isWaliKelas;
   const requestedClass = (resolvedParams.kelas || '').trim();
-  const availableClasses = access.isFullSchoolAccess ? access.allClasses : access.allowedClasses;
+  const availableClasses = canAccessERaport
+    ? access.isFullSchoolAccess
+      ? access.allClasses
+      : access.allowedClasses
+    : [];
 
   let selectedClass = '';
-  if (requestedClass) {
+  if (canAccessERaport && requestedClass) {
     const matched = availableClasses.find(
       (c) => c.trim().toUpperCase() === requestedClass.toUpperCase()
     );
@@ -54,7 +59,7 @@ export default async function GuruERaportPage({
       selectedClass = requestedClass;
     }
   }
-  if (!selectedClass) {
+  if (canAccessERaport && !selectedClass) {
     selectedClass = access.waliKelasTargets[0] || availableClasses[0] || '';
   }
 

@@ -213,10 +213,13 @@ export interface TeacherEReportAccess {
 }
 
 export function canAccessBiodataEditForClass(
-  access: Pick<TeacherEReportAccess, 'userId' | 'userName' | 'waliKelasTargets'>,
+  access: Pick<TeacherEReportAccess, 'userId' | 'userName' | 'waliKelasTargets'> & {
+    isSuperAdmin?: boolean;
+  },
   className: string,
   resolvedWali?: { waliKelasId?: string | null; waliKelasName?: string | null } | null
 ): boolean {
+  if (access.isSuperAdmin) return true;
   const targetUpper = (className || '').trim().toUpperCase();
   if (!targetUpper) return false;
   if (access.waliKelasTargets.some((c) => c.trim().toUpperCase() === targetUpper)) {
@@ -323,27 +326,24 @@ export async function getTeacherEReportAccess(params: {
   const isGuruBK = jabatans.some((j) => j.toLowerCase() === 'guru bk');
   const isPembinaEkskul = jabatans.some((j) => j.toLowerCase() === 'pembina ekstrakurikuler');
 
-  const isFullSchoolAccess = isSuperAdmin || isKepsek || isWakasek || isGuruBK || isPembinaEkskul;
+  // Modul E-Raport & Leger hanya aktif dan dapat diakses oleh Admin Utama dan Wali Kelas
+  const isFullSchoolAccess = isSuperAdmin;
 
   let allowedClasses: string[] = [];
-  if (isFullSchoolAccess) {
+  if (isSuperAdmin) {
     allowedClasses = allSpecificClasses;
-  } else {
-    const allowedSet = new Set<string>(waliKelasTargets);
-    if (isKaprog && kaprogTarget) {
-      const code = kaprogTarget.trim().toUpperCase();
-      allSpecificClasses.forEach((cls) => {
-        if (cls.toUpperCase().includes(code)) {
-          allowedSet.add(cls);
-        }
-      });
-    }
-    allowedClasses = allSpecificClasses.filter((c) => allowedSet.has(c));
+  } else if (isWaliKelas && waliKelasTargets.length > 0) {
+    const allowedSet = new Set<string>(waliKelasTargets.map((wt) => wt.trim().toUpperCase()));
+    allowedClasses = allSpecificClasses.filter((c) => allowedSet.has(c.trim().toUpperCase()));
     // Tambahkan kelas wali target jika belum masuk allSpecificClasses
     waliKelasTargets.forEach((wt) => {
-      if (!allowedClasses.includes(wt)) allowedClasses.push(wt);
+      if (!allowedClasses.some((c) => c.trim().toUpperCase() === wt.trim().toUpperCase())) {
+        allowedClasses.push(wt);
+      }
     });
   }
+
+  const hasEReportRole = isSuperAdmin || isWaliKelas;
 
   return {
     userId,
@@ -361,11 +361,11 @@ export async function getTeacherEReportAccess(params: {
     isGuruBK,
     isPembinaEkskul,
     isFullSchoolAccess,
-    canEditWaliFields: isSuperAdmin || isWakasek || isWaliKelas,
-    canEditBKFields: isSuperAdmin || isWakasek || isWaliKelas || isGuruBK,
-    canEditEkskulFields: isSuperAdmin || isWakasek || isWaliKelas || isPembinaEkskul,
-    canEditSettings: isSuperAdmin || isKepsek || isWakasek,
-    editableBiodataClasses: waliKelasTargets,
+    canEditWaliFields: hasEReportRole,
+    canEditBKFields: hasEReportRole,
+    canEditEkskulFields: hasEReportRole,
+    canEditSettings: isSuperAdmin,
+    editableBiodataClasses: isSuperAdmin ? allSpecificClasses : waliKelasTargets,
     allowedClasses,
     allClasses: allSpecificClasses,
   };

@@ -30,7 +30,6 @@ export default function KelasClient({
   teacherJabatan = [],
   teacherNip = null,
   classTargets = ['Semua Kelas', 'X TJKT 1', 'XI TJKT 1', 'XII TJKT 1', 'X DKV 1', 'XI DKV 1', 'XII DKV 1', 'X MPLB 1', 'XI MPLB 1', 'XII MPLB 1'],
-  jurusans = [],
   scopeMode = 'WALI_KELAS',
 }: {
   students: StudentItem[];
@@ -189,24 +188,26 @@ export default function KelasClient({
           </p>
         </div>
 
-        {/* Info Sinkronisasi Admin Utama & Link E-Raport */}
+        {/* Info Sinkronisasi Admin Utama & Link E-Raport (Khusus Admin Utama & Wali Kelas) */}
         <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href={
-              selectedClass &&
-              selectedClass !== 'ALL' &&
-              selectedClass !== 'Semua Kelas' &&
-              !selectedClass.toLowerCase().startsWith('semua')
-                ? `/portal/guru/eraport?kelas=${encodeURIComponent(selectedClass)}`
-                : effectiveWaliClasses[0]
-                ? `/portal/guru/eraport?kelas=${encodeURIComponent(effectiveWaliClasses[0])}`
-                : '/portal/guru/eraport'
-            }
-            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-2 shadow-sm transition-all"
-          >
-            <GraduationCap size={16} />
-            <span>Buka E-Raport &amp; Leger Nilai</span>
-          </Link>
+          {(scopeMode === 'ADMIN' || scopeMode === 'WALI_KELAS' || effectiveWaliClasses.length > 0) && (
+            <Link
+              href={
+                selectedClass &&
+                selectedClass !== 'ALL' &&
+                selectedClass !== 'Semua Kelas' &&
+                !selectedClass.toLowerCase().startsWith('semua')
+                  ? `/portal/guru/eraport?kelas=${encodeURIComponent(selectedClass)}`
+                  : effectiveWaliClasses[0]
+                  ? `/portal/guru/eraport?kelas=${encodeURIComponent(effectiveWaliClasses[0])}`
+                  : '/portal/guru/eraport'
+              }
+              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-2 shadow-sm transition-all"
+            >
+              <GraduationCap size={16} />
+              <span>Buka E-Raport &amp; Leger Nilai</span>
+            </Link>
+          )}
           <div className="px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 text-xs text-slate-600 dark:text-slate-300 font-medium flex items-center gap-2 shadow-sm">
             <ShieldCheck size={16} className="text-emerald-500 shrink-0" />
             <span>

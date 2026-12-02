@@ -354,41 +354,6 @@ export default async function PortalGuru() {
         </div>
       )}
 
-      {/* 🎓 BANNER KHUSUS JABATAN E-RAPORT (Kepsek / Wakasek / Kaprog / Guru BK / Ekskul) */}
-      {waliKelasList.length === 0 &&
-        teacherJabatans.some((j) =>
-          [
-            'Kepala Sekolah',
-            'Wakil Kurikulum',
-            'Wakil Kesiswaan',
-            'Kepala Program Keahlian',
-            'Guru BK',
-            'Pembina Ekstrakurikuler',
-          ].includes(j)
-        ) && (
-          <div className="mb-8 p-5 rounded-3xl bg-gradient-to-r from-indigo-500/15 via-sky-500/10 to-emerald-500/10 dark:from-indigo-950/50 dark:via-sky-950/30 dark:to-emerald-950/30 border border-indigo-300/70 dark:border-indigo-700/60 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-200 text-[11px] font-bold border border-indigo-300 dark:border-indigo-700">
-                <GraduationCap size={12} /> Otorisasi E-Raport: {teacherJabatans.join(', ')}
-              </div>
-              <h3 className="text-lg font-extrabold text-gray-900 dark:text-white">
-                Akses Leger Nilai &amp; Modul E-Raport Terpadu
-              </h3>
-              <p className="text-xs text-gray-600 dark:text-gray-300 max-w-2xl">
-                Sesuai jabatan Anda (<strong className="text-indigo-700 dark:text-indigo-300">{teacherJabatans.join(', ')}</strong>), Anda dapat memantau Leger Nilai, menginput presensi/konseling/ekstrakurikuler, atau mencetak dokumen E-Raport resmi.
-              </p>
-            </div>
-            <Link
-              href="/portal/guru/eraport"
-              className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-md shadow-indigo-600/25 transition-all inline-flex items-center justify-center gap-2 shrink-0"
-            >
-              <GraduationCap size={15} />
-              <span>Buka Modul E-Raport</span>
-              <ArrowRight size={14} />
-            </Link>
-          </div>
-        )}
-
       {/* 🌟 PROMINENT CBT EXAM & TOKEN RELEASE WIDGET */}
       <div className="mb-8">
         {activeExams.length > 0 ? (

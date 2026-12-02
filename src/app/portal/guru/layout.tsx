@@ -3,6 +3,8 @@ import { getWebSettings } from '@/app/admin/settings/actions';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import prisma from '@/lib/prisma';
+import { getManagedClasses } from '@/lib/kelas-service';
+import { parseJabatanList, parseWaliKelasTargets } from '@/lib/teacher-positions';
 
 export default async function GuruPortalLayout({ children }: { children: React.ReactNode }) {
   const cookieStore = await cookies();
@@ -15,6 +17,7 @@ export default async function GuruPortalLayout({ children }: { children: React.R
     redirect('/login');
   }
 
+  let resolvedId = '';
   let resolvedName = userName;
   let userJabatan: string | null = null;
   let userWaliKelas: string | null = null;
@@ -27,12 +30,36 @@ export default async function GuruPortalLayout({ children }: { children: React.R
           ...(userName ? [{ name: userName }] : []),
         ],
       },
-      select: { name: true, jabatan: true, waliKelasTarget: true },
+      select: { id: true, name: true, jabatan: true, waliKelasTarget: true },
     });
     if (dbUser) {
+      resolvedId = dbUser.id;
       resolvedName = dbUser.name || resolvedName;
       userJabatan = dbUser.jabatan;
       userWaliKelas = dbUser.waliKelasTarget;
+    }
+  } catch {}
+
+  try {
+    const managedClasses = await getManagedClasses();
+    const managedWali = managedClasses
+      .filter(
+        (c) =>
+          (resolvedId && c.waliKelasId === resolvedId) ||
+          (resolvedName &&
+            c.waliKelas &&
+            c.waliKelas.trim().toLowerCase() === resolvedName.trim().toLowerCase())
+      )
+      .map((c) => c.name);
+    if (managedWali.length > 0) {
+      const mergedWali = Array.from(
+        new Set([...parseWaliKelasTargets(userWaliKelas), ...managedWali])
+      );
+      userWaliKelas = mergedWali.join(', ');
+      const mergedJabatans = parseJabatanList(userJabatan);
+      if (!mergedJabatans.some((j) => j.toLowerCase() === 'wali kelas')) {
+        userJabatan = ['Wali Kelas', ...mergedJabatans].join(', ');
+      }
     }
   } catch {}
 

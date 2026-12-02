@@ -73,16 +73,29 @@ export default function AdminSidebar({
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const pathname = usePathname();
-  const [jurusanDropdownOpen, setJurusanDropdownOpen] = useState(false);
+  const [jurusanDropdownOpen, setJurusanDropdownOpen] = useState(() =>
+    Boolean(pathname?.startsWith('/admin/jurusan'))
+  );
   const [activeTab, setActiveTab] = useState<string>('jurusan');
+  const [syncedPathname, setSyncedPathname] = useState(pathname);
+
+  if (pathname !== syncedPathname) {
+    setSyncedPathname(pathname);
+    if (pathname?.startsWith('/admin/jurusan')) {
+      setJurusanDropdownOpen(true);
+    }
+  }
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem('admin_sidebar_collapsed');
-      if (saved !== null) {
-        setIsCollapsed(saved === 'true');
-      }
-    } catch {}
+    const timer = window.setTimeout(() => {
+      try {
+        const saved = localStorage.getItem('admin_sidebar_collapsed');
+        if (saved !== null) {
+          setIsCollapsed(saved === 'true');
+        }
+      } catch {}
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const toggleCollapse = () => {
@@ -94,15 +107,13 @@ export default function AdminSidebar({
   };
 
   useEffect(() => {
-    if (pathname?.startsWith('/admin/jurusan')) {
-      setJurusanDropdownOpen(true);
-      if (typeof window !== 'undefined') {
-        const params = new URLSearchParams(window.location.search);
-        const tab = params.get('tab');
-        if (tab === 'kelas') setActiveTab('kelas');
-        else setActiveTab('jurusan');
-      }
-    }
+    if (!pathname?.startsWith('/admin/jurusan')) return;
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams(window.location.search);
+      const tab = params.get('tab');
+      setActiveTab(tab === 'kelas' ? 'kelas' : 'jurusan');
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [pathname]);
 
   const isPPDBPanitia = userRole === 'Panitia PPDB' || userRole === 'Verifikator PPDB';
@@ -172,7 +183,17 @@ export default function AdminSidebar({
     { name: 'Tugas Siswa', path: '/admin/tugas', icon: <FileText size={18} />, category: 'Pembelajaran & CBT' },
     { name: 'Penilaian Siswa', path: '/portal/guru/nilai', icon: <Award size={18} />, category: 'Kelas & Penilaian' },
     { name: 'Kelas & Siswa', path: '/portal/guru/kelas', icon: <Users size={18} />, category: 'Kelas & Penilaian', badge: isWaliKelasUser ? 'Wali Kelas' : null },
-    { name: 'E-Raport & Leger', path: '/portal/guru/eraport', icon: <GraduationCap size={18} />, category: 'Kelas & Penilaian', badge: isWaliKelasUser ? 'Raport' : null },
+    ...(isWaliKelasUser
+      ? [
+          {
+            name: 'E-Raport & Leger',
+            path: '/portal/guru/eraport',
+            icon: <GraduationCap size={18} />,
+            category: 'Kelas & Penilaian',
+            badge: 'Raport',
+          },
+        ]
+      : []),
     { name: 'Presensi Siswa', path: '/portal/guru/presensi', icon: <CheckSquare size={18} />, category: 'Kelas & Penilaian' },
   ];
 

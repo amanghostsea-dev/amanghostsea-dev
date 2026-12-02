@@ -78,6 +78,10 @@ export async function saveStudentEReportAction(input: SaveEReportInput) {
     }
 
     const access = await getTeacherEReportAccess(auth);
+    if (!access.isSuperAdmin && !access.isWaliKelas) {
+      return { error: 'Akses ditolak: Modul E-Raport hanya aktif untuk Admin Utama dan Wali Kelas.' };
+    }
+
     const isAllowedClass =
       access.isFullSchoolAccess ||
       access.allowedClasses.some((c) => c.toUpperCase() === input.studentClass.trim().toUpperCase());
@@ -87,7 +91,7 @@ export async function saveStudentEReportAction(input: SaveEReportInput) {
     }
 
     if (!access.canEditBKFields && !access.canEditEkskulFields && !access.canEditWaliFields) {
-      return { error: 'Jabatan Anda saat ini hanya memiliki akses lihat (read-only) untuk E-Raport.' };
+      return { error: 'Akun Anda tidak memiliki akses edit untuk E-Raport.' };
     }
 
     const [settings, headmaster, wali] = await Promise.all([
@@ -229,6 +233,10 @@ export async function batchSaveClassEReportsAction(
     }
 
     const access = await getTeacherEReportAccess(auth);
+    if (!access.isSuperAdmin && !access.isWaliKelas) {
+      return { error: 'Akses ditolak: Modul E-Raport hanya aktif untuk Admin Utama dan Wali Kelas.' };
+    }
+
     const isAllowedClass =
       access.isFullSchoolAccess ||
       access.allowedClasses.some((c) => c.toUpperCase() === className.trim().toUpperCase());
@@ -271,11 +279,12 @@ export async function togglePublishClassEReportsAction(params: {
     const auth = await getCurrentAuthParams();
     const access = await getTeacherEReportAccess(auth);
     const isAllowedClass =
-      access.isFullSchoolAccess ||
-      access.allowedClasses.some((c) => c.toUpperCase() === params.className.trim().toUpperCase());
+      (access.isSuperAdmin || access.isWaliKelas) &&
+      (access.isFullSchoolAccess ||
+        access.allowedClasses.some((c) => c.toUpperCase() === params.className.trim().toUpperCase()));
 
     if (!isAllowedClass || !access.canEditWaliFields) {
-      return { error: 'Hanya Wali Kelas terkait, Wakasek, atau Admin Utama yang berwenang menerbitkan E-Raport.' };
+      return { error: 'Hanya Wali Kelas terkait atau Admin Utama yang berwenang menerbitkan E-Raport.' };
     }
 
     let count = 0;
@@ -308,8 +317,8 @@ export async function saveEReportSettingsAction(input: Partial<EReportSettingsCo
   try {
     const auth = await getCurrentAuthParams();
     const access = await getTeacherEReportAccess(auth);
-    if (!access.canEditSettings && !access.isWaliKelas) {
-      return { error: 'Akses ditolak: Pengaturan semester hanya dapat diubah oleh Admin / Kepsek / Wakasek.' };
+    if (!access.isSuperAdmin && !access.isWaliKelas) {
+      return { error: 'Akses ditolak: Pengaturan E-Raport hanya dapat diubah oleh Admin Utama atau Wali Kelas.' };
     }
     const updated = await saveEReportSettingsToDb(input);
     revalidatePath('/portal/guru/eraport');
@@ -325,8 +334,9 @@ export async function syncClassCbtGradesToEReportAction(className: string) {
     const auth = await getCurrentAuthParams();
     const access = await getTeacherEReportAccess(auth);
     const isAllowed =
-      access.isFullSchoolAccess ||
-      access.allowedClasses.some((c) => c.toUpperCase() === className.trim().toUpperCase());
+      (access.isSuperAdmin || access.isWaliKelas) &&
+      (access.isFullSchoolAccess ||
+        access.allowedClasses.some((c) => c.toUpperCase() === className.trim().toUpperCase()));
 
     if (!isAllowed) {
       return { error: `Anda tidak memiliki akses sinkronisasi CBT untuk kelas ${className}.` };
@@ -430,7 +440,7 @@ async function verifyStrictWaliKelasForBiodata(className: string) {
         : '';
     return {
       allowed: false as const,
-      error: `Akses ditolak: Hanya Wali Kelas resmi kelas ${cleanClass}${waliInfo} yang berwenang mengisi dan mengubah Biodata serta NIS siswa.`,
+      error: `Akses ditolak: Hanya Admin Utama atau Wali Kelas resmi kelas ${cleanClass}${waliInfo} yang berwenang mengisi dan mengubah Biodata serta NIS siswa.`,
     };
   }
 
@@ -459,12 +469,16 @@ export async function saveStudentBiodataAction(input: SaveStudentBiodataInput) {
       }
     }
 
+    const updaterTag = guard.access.isSuperAdmin
+      ? `Admin Utama (${guard.access.userName})`
+      : `Wali Kelas ${guard.cleanClass} (${guard.access.userName})`;
+
     const sanitized = createEmptyStudentBiodata({
       ...input.biodata,
       fullName: input.biodata.fullName || input.studentName,
       nisn: input.biodata.nisn || input.studentNis || '',
       photoUrl: sanitizeBiodataPhotoUrl(input.biodata.photoUrl),
-      updatedBy: `Wali Kelas ${guard.cleanClass} (${guard.access.userName})`,
+      updatedBy: updaterTag,
       updatedAt: new Date().toISOString(),
     });
 
@@ -535,7 +549,9 @@ export async function batchSaveClassBiodataAction(params: {
     }
 
     const nowIso = new Date().toISOString();
-    const updaterTag = `Wali Kelas ${guard.cleanClass} (${guard.access.userName})`;
+    const updaterTag = guard.access.isSuperAdmin
+      ? `Admin Utama (${guard.access.userName})`
+      : `Wali Kelas ${guard.cleanClass} (${guard.access.userName})`;
 
     const CHUNK_SIZE = 10;
     let savedCount = 0;
