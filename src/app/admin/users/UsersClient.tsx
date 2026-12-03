@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import type { User } from '@prisma/client';
 import { 
@@ -38,7 +38,9 @@ import {
 } from 'lucide-react';
 import { createUser, updateUser, deleteUser, deleteBulkUsers, createBulkStudents, updateStudentClass, updateBulkStudentsClass, BulkStudentItem } from './actions';
 import ConfirmModal from '@/components/ConfirmModal';
+import { useNotification } from '@/components/NotificationProvider';
 import { normalizeReligion, RELIGION_OPTIONS } from '@/lib/cbt-religion';
+import { parseBulkStudentsInput, type ParsedBulkStudent } from '@/lib/bulk-student-parser';
 import {
   TEACHER_POSITION_OPTIONS,
   TEACHER_ID_TYPE_OPTIONS,
@@ -72,110 +74,6 @@ function generateCleanRandomPassword(key: string, seed: number = 0): string {
   return result;
 }
 
-interface ParsedBulkStudent {
-  name: string;
-  nisn: string;
-  studentClass?: string;
-  isClassRecognized?: boolean;
-  religion?: string;
-  username: string;
-  password?: string;
-  isValid: boolean;
-  error?: string;
-}
-
-// Helper: Parser baris CSV / TSV yang mendukung tanda kutip dan aneka delimiter (tab, koma, titik koma)
-function parseDelimitedLine(line: string): string[] {
-  const trimmed = line.trim();
-  if (!trimmed) return [];
-
-  // Prioritas pemisah tab jika hasil copy-paste dari spreadsheet (Excel / Google Sheets)
-  if (trimmed.includes('\t')) {
-    return trimmed.split('\t').map((c) => c.trim().replace(/^["']|["']$/g, ''));
-  }
-
-  // Tentukan pemisah (titik koma atau koma)
-  const sep = trimmed.includes(';') ? ';' : ',';
-  const tokens: string[] = [];
-  let current = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < trimmed.length; i++) {
-    const char = trimmed[i];
-    if (char === '"' || char === "'") {
-      inQuotes = !inQuotes;
-    } else if (char === sep && !inQuotes) {
-      tokens.push(current.trim().replace(/^["']|["']$/g, ''));
-      current = '';
-    } else {
-      current += char;
-    }
-  }
-  tokens.push(current.trim().replace(/^["']|["']$/g, ''));
-  return tokens;
-}
-
-// Helper: Normalisasi penulisan kelas & jurusan agar kebal typo (misal: "10 rpl 1" -> "X RPL 1", "x-tjkt-1" -> "X TJKT 1", dll.)
-function normalizeStudentClass(
-  rawClass: string,
-  validClasses: string[],
-  jurusans: JurusanOption[]
-): { normalized: string; isRecognized: boolean } {
-  if (!rawClass || !rawClass.trim()) {
-    return { normalized: '', isRecognized: false };
-  }
-
-  const cleaned = rawClass.trim();
-
-  // 1. Cek pencocokan langsung (case-insensitive)
-  const exactMatch = validClasses.find((c) => c.toLowerCase() === cleaned.toLowerCase());
-  if (exactMatch) {
-    return { normalized: exactMatch, isRecognized: true };
-  }
-
-  // 2. Normalisasi format: ubah angka 10/11/12 ke Romawi X/XI/XII, ganti pemisah strip/titik dengan spasi
-  let formatted = cleaned.toUpperCase().replace(/[-_.]+/g, ' ');
-
-  // Ubah 10 -> X, 11 -> XI, 12 -> XII jika di awal kata
-  formatted = formatted.replace(/^10\b/i, 'X');
-  formatted = formatted.replace(/^11\b/i, 'XI');
-  formatted = formatted.replace(/^12\b/i, 'XII');
-
-  // Pisahkan jika huruf tingkat menempel dengan kode jurusan: "XRPL" -> "X RPL", "XIIRPL" -> "XII RPL"
-  formatted = formatted.replace(/\b(XII|XI|X)([A-Z]+)\b/i, '$1 $2');
-  // Pisahkan jika kode jurusan menempel dengan angka rombel: "RPL1" -> "RPL 1"
-  formatted = formatted.replace(/\b([A-Z]+)(\d+)\b/i, '$1 $2');
-  formatted = formatted.replace(/\s+/g, ' ').trim();
-
-  // Cek apakah hasil perbaikan cocok dengan kelas resmi
-  const reformattedMatch = validClasses.find((c) => c.toUpperCase() === formatted);
-  if (reformattedMatch) {
-    return { normalized: reformattedMatch, isRecognized: true };
-  }
-
-  // 3. Jika hanya kode jurusan dan rombel (misal "RPL 1" atau "TJKT 1"), cocokkan dengan kelas yang ada
-  const parts = formatted.split(' ');
-  if (parts.length === 2 && /^\d+$/.test(parts[1])) {
-    const code = parts[0];
-    const rombel = parts[1];
-    const foundWithLevel = validClasses.find((c) => c.toUpperCase().includes(`${code} ${rombel}`));
-    if (foundWithLevel) {
-      return { normalized: foundWithLevel, isRecognized: true };
-    }
-  }
-
-  // 4. Cek apakah ada kode jurusan yang cocok
-  const matchedJurusan = jurusans.find((j) => {
-    const code = (j.code || '').trim().toUpperCase();
-    return code && formatted.includes(code);
-  });
-
-  return {
-    normalized: formatted,
-    isRecognized: !!matchedJurusan,
-  };
-}
-
 export interface JurusanOption {
   id: string;
   name: string;
@@ -198,7 +96,14 @@ export default function UsersCRUD({
   studentClassMap = {},
 }: UsersCRUDProps) {
   const router = useRouter();
+  const { success: notifySuccess, error: notifyError, warning: notifyWarning, notify } = useNotification();
   const [users, setUsers] = useState<User[]>(initialUsers || []);
+  const isSubmittingRef = useRef(false);
+  const isBulkSubmittingRef = useRef(false);
+
+  useEffect(() => {
+    setUsers(initialUsers || []);
+  }, [initialUsers]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [formData, setFormData] = useState({ 
     id: '', 
@@ -254,13 +159,21 @@ export default function UsersCRUD({
         setSelectedUserIds(new Set());
         setIsBulkDeleteModalOpen(false);
         if (res.skippedSelf) {
-          alert(`Berhasil menghapus ${res.deletedCount} akun pengguna.\nCatatan: Akun Super Admin yang sedang aktif Anda gunakan tidak ikut dihapus demi keamanan.`);
+          notifyWarning(
+            `${res.deletedCount} Akun Dihapus`,
+            'Akun Super Admin yang sedang aktif Anda gunakan tidak ikut dihapus demi keamanan.'
+          );
+        } else {
+          notifySuccess(
+            'Hapus Kolektif Selesai',
+            `Berhasil menghapus ${res.deletedCount} akun pengguna.`
+          );
         }
       } else {
-        alert(res?.error || 'Gagal menghapus akun terpilih.');
+        notifyError('Gagal Menghapus Akun', res?.error || 'Gagal menghapus akun terpilih.');
       }
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Terjadi kesalahan sistem saat menghapus data massal.');
+      notifyError('Terjadi Kesalahan', err instanceof Error ? err.message : 'Terjadi kesalahan sistem saat menghapus data massal.');
     } finally {
       setIsBulkDeleting(false);
     }
@@ -289,12 +202,15 @@ export default function UsersCRUD({
         }
         setIsBulkClassModalOpen(false);
         setSelectedUserIds(new Set());
-        alert(`Berhasil memperbarui kelas & jurusan untuk ${res.count} siswa ke "${bulkTargetClass}".`);
+        notifySuccess(
+          'Kelas Siswa Diperbarui',
+          `Berhasil memperbarui kelas & jurusan untuk ${res.count} siswa ke "${bulkTargetClass}".`
+        );
       } else {
-        alert(res?.error || 'Gagal memperbarui kelas siswa.');
+        notifyError('Gagal Memperbarui Kelas', res?.error || 'Gagal memperbarui kelas siswa.');
       }
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
+      notifyError('Terjadi Kesalahan', err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
     } finally {
       setIsBulkClassUpdating(false);
     }
@@ -409,18 +325,20 @@ export default function UsersCRUD({
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
+    const deletedName = deleteTarget.name;
     setIsDeleting(true);
     try {
       const res = await deleteUser(deleteTarget.id);
       if (res?.success) {
         setUsers(users.filter(u => u.id !== deleteTarget.id));
         setDeleteTarget(null);
+        notifySuccess('Pengguna Dihapus', `Akun "${deletedName}" telah dihapus dari sistem.`);
         router.refresh();
       } else {
-        alert(res?.error || 'Gagal menghapus pengguna.');
+        notifyError('Gagal Menghapus Pengguna', res?.error || 'Gagal menghapus pengguna.');
       }
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Gagal menghapus pengguna.');
+      notifyError('Gagal Menghapus Pengguna', err instanceof Error ? err.message : 'Gagal menghapus pengguna.');
     } finally {
       setIsDeleting(false);
     }
@@ -428,6 +346,8 @@ export default function UsersCRUD({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current || loading) return;
+    isSubmittingRef.current = true;
     setLoading(true);
     try {
       const isGuru = formData.role === 'Guru' || formData.role === 'Super Admin';
@@ -477,9 +397,13 @@ export default function UsersCRUD({
             if (formData.nisn) studentClassMap[formData.nisn] = formData.studentClass;
           }
           setIsModalOpen(false);
+          notifySuccess(
+            'Data Pengguna Diperbarui',
+            `Perubahan akun "${newSaved.name}" (${newSaved.role}) berhasil disimpan.`
+          );
           router.refresh();
-        } else if (res?.error) {
-          alert(res.error);
+        } else {
+          notifyError('Gagal Memperbarui Pengguna', res?.error || 'Terjadi kesalahan saat memperbarui data.');
           return;
         }
       } else {
@@ -507,208 +431,39 @@ export default function UsersCRUD({
             if (formData.nisn) studentClassMap[formData.nisn] = formData.studentClass;
           }
           setIsModalOpen(false);
+          notifySuccess(
+            'Pengguna Berhasil Ditambahkan',
+            `Akun "${newSaved.name}" (${newSaved.role}) berhasil disimpan dan siap digunakan.`
+          );
           router.refresh();
-        } else if (res?.error) {
-          alert(res.error);
+        } else {
+          notifyError('Gagal Menambah Pengguna', res?.error || 'Terjadi kesalahan saat menyimpan data pengguna.');
           return;
         }
       }
+    } catch (err: unknown) {
+      notifyError(
+        'Terjadi Kesalahan Sistem',
+        err instanceof Error ? err.message : 'Gagal memproses permintaan data pengguna.'
+      );
     } finally {
       setLoading(false);
+      isSubmittingRef.current = false;
     }
   };
 
   // Parse bulk raw text into parsed student preview list
   const parsedBulkStudents = useMemo<ParsedBulkStudent[]>(() => {
-    if (!bulkText.trim()) return [];
-
-    const lines = bulkText.split(/\r?\n/).map(l => l.trim()).filter(Boolean).filter(l => !l.toLowerCase().startsWith('sep='));
-    if (lines.length === 0) return [];
-
-    const results: ParsedBulkStudent[] = [];
-    const seenNisns = new Set<string>();
-    const seenUsernames = new Set<string>();
-
-    let nisnCol = -1;
-    let nameCol = -1;
-    let classCol = -1;
-    let religionCol = -1;
-    let userCol = -1;
-    let passCol = -1;
-    let startIndex = 0;
-
-    // Deteksi jika baris pertama adalah baris header (NISN, Nama, Kelas, Agama, Username, Password)
-    const line0Tokens = parseDelimitedLine(lines[0]);
-    const lowerTokens = line0Tokens.map(t => t.toLowerCase());
-
-    const hasHeaderNisn = lowerTokens.some(t => t.includes('nisn'));
-    const hasHeaderName = lowerTokens.some(t => t.includes('nama') || t.includes('name'));
-
-    if (hasHeaderNisn || hasHeaderName) {
-      startIndex = 1;
-      nisnCol = lowerTokens.findIndex(t => t.includes('nisn'));
-      nameCol = lowerTokens.findIndex(t => t.includes('nama') || t.includes('name'));
-      classCol = lowerTokens.findIndex(t => t.includes('kelas') || t.includes('class') || t.includes('rombel'));
-      religionCol = lowerTokens.findIndex(t => t.includes('agama') || t.includes('relig'));
-      userCol = lowerTokens.findIndex(t => t.includes('user'));
-      passCol = lowerTokens.findIndex(t => t.includes('pass'));
-    }
-
-    for (let index = startIndex; index < lines.length; index++) {
-      const line = lines[index];
-      // Abaikan baris komentar panduan yang diawali #, //, ===, ---
-      if (line.startsWith('#') || line.startsWith('//') || line.startsWith('===') || line.startsWith('---')) {
-        continue;
-      }
-
-      const parts = parseDelimitedLine(line);
-      if (parts.length === 0 || (parts.length === 1 && !parts[0])) continue;
-
-      let nisn = '';
-      let name = '';
-      let studentClass = '';
-      let religion = '';
-      let username = '';
-      let password = '';
-
-      if (startIndex === 1) {
-        // Ambil data berdasarkan indeks kolom header yang terdeteksi
-        if (nisnCol !== -1 && parts[nisnCol]) nisn = parts[nisnCol];
-        if (nameCol !== -1 && parts[nameCol]) name = parts[nameCol];
-        if (classCol !== -1 && parts[classCol]) studentClass = parts[classCol];
-        if (religionCol !== -1 && parts[religionCol]) religion = parts[religionCol];
-        if (userCol !== -1 && parts[userCol]) username = parts[userCol];
-        if (passCol !== -1 && parts[passCol]) password = parts[passCol];
-      } else {
-        // Pemetaan posisi jika tanpa baris header
-        if (parts.length >= 6) {
-          nisn = parts[0];
-          name = parts[1];
-          studentClass = parts[2];
-          religion = parts[3];
-          username = parts[4];
-          password = parts[5];
-        } else if (parts.length === 5) {
-          // Cek apakah kolom 3 adalah agama (Islam, Kristen, dll.) atau username
-          const p3Upper = (parts[3] || '').toUpperCase();
-          const isP3Religion = ['ISLAM', 'KRISTEN', 'KATOLIK', 'HINDU', 'BUDDHA', 'KHONGHUCU', 'PROTESTAN'].some(r => p3Upper.includes(r));
-          if (isP3Religion) {
-            nisn = parts[0];
-            name = parts[1];
-            studentClass = parts[2];
-            religion = parts[3];
-            password = parts[4];
-          } else {
-            nisn = parts[0];
-            name = parts[1];
-            studentClass = parts[2];
-            username = parts[3];
-            password = parts[4];
-          }
-        } else if (parts.length === 4) {
-          const p3Upper = (parts[3] || '').toUpperCase();
-          const isP3Religion = ['ISLAM', 'KRISTEN', 'KATOLIK', 'HINDU', 'BUDDHA', 'KHONGHUCU', 'PROTESTAN'].some(r => p3Upper.includes(r));
-          if (isP3Religion) {
-            nisn = parts[0];
-            name = parts[1];
-            studentClass = parts[2];
-            religion = parts[3];
-          } else {
-            nisn = parts[0];
-            name = parts[1];
-            studentClass = parts[2];
-            username = parts[3];
-          }
-        } else if (parts.length === 3) {
-          nisn = parts[0];
-          name = parts[1];
-          studentClass = parts[2];
-        } else if (parts.length === 2) {
-          if (/^\d+$/.test(parts[0])) {
-            nisn = parts[0];
-            name = parts[1];
-          } else if (/^\d+$/.test(parts[1])) {
-            nisn = parts[1];
-            name = parts[0];
-          } else {
-            nisn = parts[0];
-            name = parts[1];
-          }
-        } else if (parts.length === 1) {
-          const match = parts[0].match(/^(\d{8,12})\s+(.+)$/);
-          if (match) {
-            nisn = match[1];
-            name = match[2];
-          } else {
-            name = parts[0];
-          }
-        }
-      }
-
-      // Bersihkan dan normalisasi nama kelas dengan auto-corrector anti typo
-      nisn = nisn.replace(/[^\d]/g, '');
-      let isClassRecognized = true;
-      if (studentClass && studentClass.trim()) {
-        const norm = normalizeStudentClass(studentClass, classTargets, jurusans);
-        studentClass = norm.normalized || studentClass.trim();
-        isClassRecognized = norm.isRecognized;
-      } else {
-        studentClass = bulkClass;
-      }
-
-      // Normalisasi Agama Siswa
-      const rawRel = religion?.trim() || bulkReligion || 'ISLAM';
-      const normRel = normalizeReligion(rawRel);
-      const assignedReligion = normRel !== 'ALL' ? normRel : (bulkReligion || 'ISLAM');
-
-      if (!username) username = nisn || name.toLowerCase().replace(/\s+/g, '');
-      if (!password) {
-        if (bulkPasswordMode === 'random') {
-          password = generateCleanRandomPassword(nisn || name || `row_${index}`, randomSeed);
-        } else if (bulkPasswordMode === 'nisn') {
-          password = nisn || 'siswa123';
-        } else {
-          password = bulkDefaultPassword;
-        }
-      }
-
-      let isValid = true;
-      let error = '';
-
-      if (!name) {
-        isValid = false;
-        error = 'Nama tidak boleh kosong';
-      } else if (!nisn) {
-        isValid = false;
-        error = 'NISN tidak boleh kosong';
-      } else if (!/^\d{8,12}$/.test(nisn)) {
-        isValid = false;
-        error = 'NISN harus 8-12 angka';
-      } else if (seenNisns.has(nisn)) {
-        isValid = false;
-        error = 'Duplikat NISN dalam daftar impor';
-      } else if (seenUsernames.has(username.toLowerCase())) {
-        isValid = false;
-        error = `Username "${username}" duplikat dalam daftar`;
-      }
-
-      if (nisn) seenNisns.add(nisn);
-      if (username) seenUsernames.add(username.toLowerCase());
-
-      results.push({
-        name,
-        nisn,
-        studentClass,
-        isClassRecognized,
-        religion: assignedReligion,
-        username,
-        password,
-        isValid,
-        error,
-      });
-    }
-
-    return results;
+    return parseBulkStudentsInput(bulkText, {
+      fallbackClass: bulkClass,
+      fallbackReligion: bulkReligion,
+      passwordMode: bulkPasswordMode,
+      defaultPassword: bulkDefaultPassword,
+      randomSeed,
+      classTargets,
+      jurusans,
+      generateRandomPassword: generateCleanRandomPassword,
+    });
   }, [bulkText, bulkClass, bulkReligion, bulkPasswordMode, bulkDefaultPassword, randomSeed, classTargets, jurusans]);
 
   const validStudentsCount = parsedBulkStudents.filter(s => s.isValid).length;
@@ -903,16 +658,26 @@ export default function UsersCRUD({
   };
 
   // Helper: Unduh kredensial dalam bentuk CSV
-  const handleDownloadCredentialsCsv = () => {
-    if (!bulkResult?.createdUsers || bulkResult.createdUsers.length === 0) return;
+  const downloadCredentialsCsvFile = (
+    createdList: Array<{
+      name: string;
+      nisn?: string | null;
+      username: string;
+      password?: string | null;
+      studentClass?: string | null;
+      religion?: string | null;
+      role: string;
+    }>
+  ) => {
+    if (!createdList || createdList.length === 0) return;
 
     const headers = ['No', 'NISN', 'Nama Lengkap', 'Kelas', 'Agama', 'Username', 'Password', 'Peran', 'Status'];
-    const rows = bulkResult.createdUsers.map((u, i) => [
+    const rows = createdList.map((u, i) => [
       String(i + 1),
       `"${u.nisn || ''}"`,
       `"${u.name.replace(/"/g, '""')}"`,
       `"${(u.studentClass || '').replace(/"/g, '""')}"`,
-      `"${((u as any).religion || '').replace(/"/g, '""')}"`,
+      `"${(u.religion || '').replace(/"/g, '""')}"`,
       `"${(u.username || '').replace(/"/g, '""')}"`,
       `"${(u.password || '').replace(/"/g, '""')}"`,
       `"${u.role}"`,
@@ -929,6 +694,11 @@ export default function UsersCRUD({
     document.body.removeChild(link);
   };
 
+  const handleDownloadCredentialsCsv = () => {
+    if (!bulkResult?.createdUsers || bulkResult.createdUsers.length === 0) return;
+    downloadCredentialsCsvFile(bulkResult.createdUsers);
+  };
+
   const handleCopySingleCredential = (u: any, idx: number) => {
     const text = `Akun Siswa: ${u.name} | Kelas: ${u.studentClass || '-'} | Agama: ${(u as any).religion || '-'} | NISN: ${u.nisn || u.username} | Password: ${u.password || '-'}`;
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
@@ -940,12 +710,14 @@ export default function UsersCRUD({
 
   // Process Bulk Submit
   const handleBulkSubmit = async () => {
+    if (isBulkSubmittingRef.current || bulkLoading) return;
     const validStudents = parsedBulkStudents.filter(s => s.isValid);
     if (validStudents.length === 0) {
-      alert('Tidak ada data siswa yang valid untuk diimpor.');
+      notifyWarning('Data Belum Valid', 'Tidak ada data siswa yang valid untuk diimpor.');
       return;
     }
 
+    isBulkSubmittingRef.current = true;
     setBulkLoading(true);
     setBulkResult(null);
 
@@ -975,29 +747,60 @@ export default function UsersCRUD({
       });
 
       if (res?.success) {
-        setBulkResult({
-          success: true,
-          createdCount: res.createdCount || 0,
-          skippedCount: res.skippedCount || 0,
-          skipped: res.skipped || [],
-          errors: res.errors || [],
-          createdUsers: res.createdUsers || [],
-        });
-        if (res.createdUsers && res.createdUsers.length > 0) {
-          setUsers(prev => [...(res.createdUsers as unknown as User[]), ...prev]);
-          for (const u of res.createdUsers) {
+        const createdCount = res.createdCount || 0;
+        const skippedCount = res.skippedCount || 0;
+        const createdUsers = res.createdUsers || [];
+
+        if (createdUsers.length > 0) {
+          setUsers(prev => [...(createdUsers as unknown as User[]), ...prev]);
+          for (const u of createdUsers) {
             const assignedClass = (u as any).studentClass || bulkClass;
             studentClassMap[u.name] = assignedClass;
             if (u.nisn) studentClassMap[u.nisn] = assignedClass;
           }
         }
+
+        if (createdCount > 0) {
+          handleCloseBulkModal();
+          notify({
+            type: 'success',
+            title: `Import Kolektif Selesai (${createdCount} Siswa)`,
+            message:
+              skippedCount > 0
+                ? `${createdCount} akun siswa berhasil ditambahkan, ${skippedCount} baris dilewati (NISN/Username sudah terdaftar).`
+                : `Sebanyak ${createdCount} akun siswa baru berhasil ditambahkan & disinkronkan ke kelas.`,
+            duration: 9000,
+            action:
+              createdUsers.length > 0
+                ? {
+                    label: 'Unduh CSV Kredensial',
+                    onClick: () => downloadCredentialsCsvFile(createdUsers),
+                  }
+                : undefined,
+          });
+          router.refresh();
+        } else {
+          setBulkResult({
+            success: true,
+            createdCount,
+            skippedCount,
+            skipped: res.skipped || [],
+            errors: res.errors || [],
+            createdUsers,
+          });
+          notifyWarning(
+            'Tidak Ada Akun Baru Dibuat',
+            `${skippedCount} baris dilewati karena NISN atau Username sudah terdaftar di sistem.`
+          );
+        }
       } else {
-        alert(res?.error || 'Gagal melakukan import siswa.');
+        notifyError('Gagal Import Siswa', res?.error || 'Gagal melakukan import siswa.');
       }
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
+      notifyError('Terjadi Kesalahan Sistem', err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
     } finally {
       setBulkLoading(false);
+      isBulkSubmittingRef.current = false;
     }
   };
 

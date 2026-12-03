@@ -118,36 +118,40 @@ export async function createUser(data: {
       try {
         const activeSubjects = await prisma.subject.findMany({
           where: { status: 'ACTIVE' },
-          select: { id: true, classTarget: true, teacherName: true },
+          select: { id: true },
         });
 
         if (activeSubjects.length > 0) {
-          for (const subj of activeSubjects) {
-            await prisma.studentGrade.upsert({
-              where: {
-                subjectId_studentName: {
-                  subjectId: subj.id,
-                  studentName: data.name.trim(),
-                },
-              },
-              update: {
-                studentNis: nisn || username,
-                studentClass: data.studentClass,
-              },
-              create: {
-                subjectId: subj.id,
-                studentName: data.name.trim(),
-                studentNis: nisn || username,
-                studentClass: data.studentClass,
-                assignment: 0,
-                midExam: 0,
-                finalExam: 0,
-                finalGrade: '-',
-                notes: '',
-                updatedBy: 'Admin Utama',
-              },
-            });
-          }
+          const subjectIds = activeSubjects.map((s) => s.id);
+          const studentNameTrimmed = data.name.trim();
+          const studentNisValue = nisn || username;
+
+          await prisma.studentGrade.createMany({
+            data: subjectIds.map((subjectId) => ({
+              subjectId,
+              studentName: studentNameTrimmed,
+              studentNis: studentNisValue,
+              studentClass: data.studentClass!,
+              assignment: 0,
+              midExam: 0,
+              finalExam: 0,
+              finalGrade: '-',
+              notes: '',
+              updatedBy: 'Admin Utama',
+            })),
+            skipDuplicates: true,
+          });
+
+          await prisma.studentGrade.updateMany({
+            where: {
+              subjectId: { in: subjectIds },
+              studentName: studentNameTrimmed,
+            },
+            data: {
+              studentNis: studentNisValue,
+              studentClass: data.studentClass,
+            },
+          });
         }
       } catch (gradeErr) {
         console.error('Error linking student class to StudentGrade in createUser:', gradeErr);
