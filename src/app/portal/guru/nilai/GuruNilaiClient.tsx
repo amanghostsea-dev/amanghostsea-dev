@@ -30,6 +30,7 @@ import {
   saveSubjectCompetencyConfigAction,
   resetDummyGradesAction,
   resetTaskAndMidGradesAction,
+  syncSubjectCbtToUasAction,
 } from './actions';
 import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 import { parseSusulanGradeNote } from '@/lib/cbt-susulan';
@@ -104,6 +105,23 @@ function isLegacyDummyRow(g: GradeRecord): boolean {
   return LEGACY_DUMMY_NOTE_SET.has(normalizedNote);
 }
 
+function isMisplacedCbtRow(g: GradeRecord): boolean {
+  const raw = (g.notes || '').trim();
+  if (!raw.startsWith('Sinkronisasi Otomatis CBT:')) return false;
+  const m =
+    raw.match(/Final\s*\([A-Z_]+\):\s*(\d+)/i) ||
+    raw.match(/Susulan Murni:\s*(\d+)/i) ||
+    raw.match(/Skor:\s*(\d+)/i);
+  if (!m) return false;
+  const synced = Number(m[1]);
+  const hasDummyPair = g.midExam === 80 && g.finalExam === 85;
+  return (
+    (Math.round(g.assignment) === synced && (Math.round(g.finalExam) !== synced || hasDummyPair)) ||
+    (Math.round(g.midExam) === synced &&
+      (Math.round(g.finalExam) !== synced || (g.assignment === 85 && g.finalExam === 85)))
+  );
+}
+
 export default function GuruNilaiClient({
   subjects,
   activeSubject,
@@ -125,12 +143,14 @@ export default function GuruNilaiClient({
   const [searchTerm, setSearchTerm] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
+  const [repairOnSync, setRepairOnSync] = useState(true);
   const [rowSavingId, setRowSavingId] = useState<string | null>(null);
   const [confirmResetModal, setConfirmResetModal] = useState<
     | null
     | { kind: 'dummy' }
     | { kind: 'reset-all-task-mid' }
     | { kind: 'reset-row-task-mid'; row: GradeRecord }
+    | { kind: 'sync-cbt-uas' }
   >(null);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -451,6 +471,7 @@ export default function GuruNilaiClient({
   const hasUnsavedChanges = dirtyRows.length > 0 || isTpListDirty;
   const legacyDummyCount = grades.filter((g) => isLegacyDummyRow(g)).length;
   const taskMidFilledCount = grades.filter((g) => g.assignment > 0 || g.midExam > 0).length;
+  const misplacedCbtCount = grades.filter((g) => isMisplacedCbtRow(g)).length;
 
   useEffect(() => {
     if (!hasUnsavedChanges) return;
@@ -648,9 +669,43 @@ export default function GuruNilaiClient({
             `Tugas & UTS ${targetRow.studentName} berhasil direset ke 0 (UAS tetap utuh).`
           );
         }
+      } else if (confirmResetModal.kind === 'sync-cbt-uas') {
+        const res = await syncSubjectCbtToUasAction(currentSubject.id, {
+          repairMisplacedAndDummy: repairOnSync,
+        });
+        if (res.error) {
+          showNotify('error', res.error);
+        } else if (res.grades) {
+          const fresh = res.grades as GradeRecord[];
+          setGrades(fresh);
+          setBaselineGrades(fresh);
+          gradesCacheRef.current[currentSubject.id] = fresh;
+          baselineGradesCacheRef.current[currentSubject.id] = fresh;
+          dirtySubjectIdsRef.current.delete(currentSubject.id);
+          if ((res.matchedExamCount || 0) === 0 && (res.repairedCount || 0) === 0) {
+            showNotify(
+              'error',
+              'Belum ada ujian CBT berstatus PUBLISHED/ACTIVE/CLOSED dengan hasil siswa untuk mapel & kelas ini.'
+            );
+          } else {
+            const parts: string[] = [];
+            if ((res.syncedCount || 0) > 0) {
+              parts.push(`${res.syncedCount} nilai ujian CBT tersinkron ke kolom UAS (40%)`);
+            }
+            if ((res.repairedCount || 0) > 0) {
+              parts.push(`${res.repairedCount} baris dummy/CBT nyasar dirapikan`);
+            }
+            showNotify(
+              'success',
+              parts.length > 0
+                ? `${parts.join(' • ')}. Nilai tertinggi Reguler/Susulan kini masuk kolom UAS!`
+                : 'Semua nilai CBT sudah sinkron dengan kolom UAS.'
+            );
+          }
+        }
       }
     } catch {
-      showNotify('error', 'Terjadi kesalahan saat mereset nilai.');
+      showNotify('error', 'Terjadi kesalahan saat memproses nilai.');
     } finally {
       setIsResetting(false);
       setConfirmResetModal(null);
@@ -1072,6 +1127,28 @@ export default function GuruNilaiClient({
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap print:hidden">
+            <button
+              type="button"
+              onClick={() => {
+                setRepairOnSync(true);
+                setConfirmResetModal({ kind: 'sync-cbt-uas' });
+              }}
+              disabled={isResetting || isSaving || isSubjectTransitioning}
+              title="Tarik nilai CBT Reguler & Susulan tertinggi langsung ke kolom UAS (40%)"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50 border ${
+                misplacedCbtCount > 0
+                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-500 shadow-sm shadow-indigo-500/25'
+                  : 'bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800/60'
+              }`}
+            >
+              <RefreshCw size={13} className={isResetting ? 'animate-spin' : ''} />
+              <span>
+                {misplacedCbtCount > 0
+                  ? `Pindahkan CBT ke UAS (${misplacedCbtCount})`
+                  : 'Sinkronkan CBT → UAS'}
+              </span>
+            </button>
+
             {legacyDummyCount > 0 && (
               <button
                 type="button"
@@ -1179,6 +1256,7 @@ export default function GuruNilaiClient({
                 const isRowSaving = rowSavingId === g.id;
                 const isDirty = isGradeRowDirty(g);
                 const isDummy = isLegacyDummyRow(g);
+                const isMisplacedCbt = isMisplacedCbtRow(g);
                 const susulanInfo = parseSusulanGradeNote(g.notes);
                 const compOverride = resolveStudentCompetencyOverride(compConfig, g.studentId, g.studentName);
                 const isManualMode = compOverride?.mode === 'manual';
@@ -1223,6 +1301,14 @@ export default function GuruNilaiClient({
                               className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[9.5px] font-bold"
                             >
                               Dummy Bawaan
+                            </span>
+                          )}
+                          {!isDirty && isMisplacedCbt && (
+                            <span
+                              title="Nilai CBT lama masih berada di kolom Tugas/UTS. Klik Pindahkan CBT ke UAS untuk merapikan."
+                              className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[9.5px] font-bold"
+                            >
+                              CBT Nyasar di Tugas/UTS
                             </span>
                           )}
                         </div>
@@ -1454,7 +1540,7 @@ export default function GuruNilaiClient({
         </div>
       </div>
 
-      {/* Modal Konfirmasi Reset Nilai */}
+      {/* Modal Konfirmasi Reset / Sinkron CBT → UAS */}
       {confirmResetModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 print:hidden">
           <div className="w-full max-w-md rounded-3xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 shadow-2xl p-6 space-y-4">
@@ -1463,11 +1549,15 @@ export default function GuruNilaiClient({
                 className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
                   confirmResetModal.kind === 'dummy'
                     ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                    : confirmResetModal.kind === 'sync-cbt-uas'
+                    ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
                     : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
                 }`}
               >
                 {confirmResetModal.kind === 'dummy' ? (
                   <Sparkles size={20} />
+                ) : confirmResetModal.kind === 'sync-cbt-uas' ? (
+                  <RefreshCw size={20} />
                 ) : (
                   <RotateCcw size={20} />
                 )}
@@ -1478,6 +1568,8 @@ export default function GuruNilaiClient({
                     ? `Bersihkan ${legacyDummyCount} Nilai Dummy Bawaan → 0?`
                     : confirmResetModal.kind === 'reset-all-task-mid'
                     ? 'Reset Semua Tugas & UTS Menjadi 0?'
+                    : confirmResetModal.kind === 'sync-cbt-uas'
+                    ? 'Sinkronkan Nilai Ujian CBT ke Kolom UAS (40%)?'
                     : `Reset Tugas & UTS ${confirmResetModal.row.studentName}?`}
                 </h3>
                 <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
@@ -1485,10 +1577,32 @@ export default function GuruNilaiClient({
                     ? 'Hanya baris dengan nilai bawaan sistem (Tugas 85 / UTS 80 / UAS 85, bukan hasil input guru atau CBT) yang akan direset ke 0.'
                     : confirmResetModal.kind === 'reset-all-task-mid'
                     ? 'Semua kolom Tugas (30%) dan UTS (30%) pada mata pelajaran ini akan direset ke 0. Nilai UAS (40%) hasil sinkron CBT maupun info susulan TIDAK akan diubah.'
+                    : confirmResetModal.kind === 'sync-cbt-uas'
+                    ? 'Nilai Ujian CBT (mengambil nilai tertinggi antara Reguler & Susulan) untuk mata pelajaran ini akan dimasukkan langsung ke kolom UAS (40%).'
                     : `Kolom Tugas (30%) dan UTS (30%) milik ${confirmResetModal.row.studentName} akan direset ke 0, sedangkan nilai UAS (${confirmResetModal.row.finalExam}) tetap aman.`}
                 </p>
               </div>
             </div>
+
+            {confirmResetModal.kind === 'sync-cbt-uas' && (
+              <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/50 cursor-pointer text-xs">
+                <input
+                  type="checkbox"
+                  checked={repairOnSync}
+                  onChange={(e) => setRepairOnSync(e.target.checked)}
+                  className="mt-0.5 rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span className="text-gray-700 dark:text-gray-200 leading-relaxed">
+                  <strong>Sekaligus bersihkan dummy (85/80/85) &amp; nilai CBT lama yang nyasar ke Tugas/UTS</strong>
+                  {misplacedCbtCount > 0 || legacyDummyCount > 0 ? (
+                    <>
+                      {' '}
+                      ({misplacedCbtCount} CBT nyasar • {legacyDummyCount} dummy terdeteksi)
+                    </>
+                  ) : null}
+                </span>
+              </label>
+            )}
 
             <div className="flex items-center justify-end gap-2.5 pt-2">
               <button
@@ -1506,11 +1620,21 @@ export default function GuruNilaiClient({
                 className={`px-4 py-2 rounded-xl text-white text-xs font-bold shadow-sm transition cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5 ${
                   confirmResetModal.kind === 'dummy'
                     ? 'bg-amber-600 hover:bg-amber-700'
+                    : confirmResetModal.kind === 'sync-cbt-uas'
+                    ? 'bg-indigo-600 hover:bg-indigo-700'
                     : 'bg-rose-600 hover:bg-rose-700'
                 }`}
               >
                 {isResetting && <Loader2 size={14} className="animate-spin" />}
-                <span>{isResetting ? 'Mereset...' : 'Ya, Reset Sekarang'}</span>
+                <span>
+                  {isResetting
+                    ? confirmResetModal.kind === 'sync-cbt-uas'
+                      ? 'Menyinkronkan...'
+                      : 'Mereset...'
+                    : confirmResetModal.kind === 'sync-cbt-uas'
+                    ? 'Sinkronkan ke UAS'
+                    : 'Ya, Reset Sekarang'}
+                </span>
               </button>
             </div>
           </div>

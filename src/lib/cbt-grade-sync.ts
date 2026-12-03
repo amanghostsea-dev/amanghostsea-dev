@@ -365,7 +365,7 @@ export async function syncExamAttemptsBatchToGrades(params: {
       filterUpper &&
       representative.studentClass &&
       representative.studentClass.trim().toUpperCase() !== filterUpper &&
-      !isClassTargetMatch(representative.studentClass, params.filterClassName || '')
+      !isClassTargetMatch(params.filterClassName || '', representative.studentClass)
     ) {
       continue;
     }

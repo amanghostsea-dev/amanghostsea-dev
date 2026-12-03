@@ -5,6 +5,8 @@ import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 import { isClassTargetMatch } from '@/lib/cbt-schedule';
+import { syncExamAttemptsBatchToGrades } from '@/lib/cbt-grade-sync';
+import { findBestSubjectMatch } from '@/lib/subject-code';
 import {
   EMPTY_COMPETENCY_CONFIG,
   SubjectCompetencyConfig,
@@ -634,5 +636,184 @@ export async function resetTaskAndMidGradesAction(subjectId: string, targetGrade
   } catch (error) {
     console.error('Error resetting Tugas & UTS grades:', error);
     return { error: 'Gagal mereset nilai Tugas & UTS.' };
+  }
+}
+
+function extractCbtSyncedScoreFromNotes(notes?: string | null): number | null {
+  const raw = (notes || '').trim();
+  if (!raw.startsWith('Sinkronisasi Otomatis CBT:')) return null;
+  const dualMatch = raw.match(/Final\s*\([A-Z_]+\):\s*(\d+)/i);
+  if (dualMatch) return Number(dualMatch[1]);
+  const pureMatch = raw.match(/Susulan Murni:\s*(\d+)/i);
+  if (pureMatch) return Number(pureMatch[1]);
+  const singleMatch = raw.match(/Skor:\s*(\d+)/i);
+  if (singleMatch) return Number(singleMatch[1]);
+  return null;
+}
+
+export async function syncSubjectCbtToUasAction(
+  subjectId: string,
+  options?: { repairMisplacedAndDummy?: boolean }
+) {
+  try {
+    const auth = await verifySubjectGradingAuth(subjectId);
+    if (!auth.ok) {
+      return { error: auth.error };
+    }
+
+    const shouldRepair = options?.repairMisplacedAndDummy ?? true;
+    let repairedCount = 0;
+
+    if (shouldRepair) {
+      const currentRows = await prisma.studentGrade.findMany({
+        where: { subjectId },
+        orderBy: { studentName: 'asc' },
+      });
+
+      const repairUpdates: Array<{
+        id: string;
+        assignment: number;
+        midExam: number;
+        finalExam: number;
+        finalGrade: string;
+        notes: string | null;
+      }> = [];
+
+      for (const row of currentRows) {
+        if (isLegacyDummyGradeRow(row)) {
+          repairUpdates.push({
+            id: row.id,
+            assignment: 0,
+            midExam: 0,
+            finalExam: 0,
+            finalGrade: '-',
+            notes: '',
+          });
+          continue;
+        }
+
+        const syncedCbtScore = extractCbtSyncedScoreFromNotes(row.notes);
+        if (syncedCbtScore === null) continue;
+
+        const hasDummyPair = row.midExam === 80 && row.finalExam === 85;
+        const misplacedInAssignment =
+          Math.round(row.assignment) === syncedCbtScore &&
+          (Math.round(row.finalExam) !== syncedCbtScore || hasDummyPair);
+        const misplacedInMidExam =
+          !misplacedInAssignment &&
+          Math.round(row.midExam) === syncedCbtScore &&
+          (Math.round(row.finalExam) !== syncedCbtScore ||
+            (row.assignment === 85 && row.finalExam === 85));
+
+        if (misplacedInAssignment || misplacedInMidExam) {
+          const nextAssignment =
+            misplacedInAssignment || (misplacedInMidExam && row.assignment === 85)
+              ? 0
+              : row.assignment;
+          const nextMidExam =
+            misplacedInMidExam || (misplacedInAssignment && row.midExam === 80)
+              ? 0
+              : row.midExam;
+          const nextFinalExam = row.finalExam === 85 ? 0 : row.finalExam;
+          const nextNumeric = computeSmartReportScore(nextAssignment, nextMidExam, nextFinalExam);
+          repairUpdates.push({
+            id: row.id,
+            assignment: nextAssignment,
+            midExam: nextMidExam,
+            finalExam: nextFinalExam,
+            finalGrade: computeGradePredicate(nextNumeric),
+            notes: row.notes,
+          });
+        }
+      }
+
+      const CHUNK_SIZE = 15;
+      for (let i = 0; i < repairUpdates.length; i += CHUNK_SIZE) {
+        const chunk = repairUpdates.slice(i, i + CHUNK_SIZE);
+        await Promise.all(
+          chunk.map((u) =>
+            prisma.studentGrade.update({
+              where: { id: u.id },
+              data: {
+                assignment: u.assignment,
+                midExam: u.midExam,
+                finalExam: u.finalExam,
+                finalGrade: u.finalGrade,
+                notes: u.notes,
+                updatedBy: auth.updaterName,
+              },
+            })
+          )
+        );
+      }
+      repairedCount = repairUpdates.length;
+    }
+
+    const [allActiveSubjects, exams] = await Promise.all([
+      prisma.subject.findMany({
+        where: { status: 'ACTIVE' },
+        select: { id: true, code: true, name: true, classTarget: true, status: true, kkm: true },
+      }),
+      prisma.exam.findMany({
+        where: {
+          status: { in: ['PUBLISHED', 'ACTIVE', 'CLOSED'] },
+        },
+        include: {
+          attempts: {
+            where: { status: 'SUBMITTED' },
+            orderBy: { startedAt: 'desc' },
+          },
+        },
+      }),
+    ]);
+
+    const matchedExams = exams.filter((ex) => {
+      if (!ex.attempts || ex.attempts.length === 0) return false;
+      const classOverlap =
+        isClassTargetMatch(ex.classTarget, auth.subject.classTarget) ||
+        isClassTargetMatch(auth.subject.classTarget, ex.classTarget);
+      if (!classOverlap) return false;
+
+      const bestForTarget = findBestSubjectMatch(
+        allActiveSubjects,
+        ex.subject,
+        auth.subject.classTarget
+      );
+      if (bestForTarget) {
+        return bestForTarget.id === auth.subject.id;
+      }
+      return Boolean(findBestSubjectMatch([auth.subject], ex.subject, auth.subject.classTarget));
+    });
+
+    let syncedCount = 0;
+    for (const exam of matchedExams) {
+      const countForExam = await syncExamAttemptsBatchToGrades({
+        exam,
+        attempts: exam.attempts,
+        allActiveSubjects: [auth.subject],
+        fallbackSubject: auth.subject,
+        customSubjectId: auth.subject.id,
+        filterClassName: auth.subject.classTarget,
+        updatedByLabel: `Sinkron CBT Guru (${auth.updaterName})`,
+      });
+      syncedCount += countForExam;
+    }
+
+    if (repairedCount > 0 || syncedCount > 0) {
+      revalidateGradePaths();
+    }
+
+    const { grades } = await resolveFastGradesForSubject(auth.subject, auth.updaterName);
+
+    return {
+      success: true,
+      syncedCount,
+      repairedCount,
+      matchedExamCount: matchedExams.length,
+      grades,
+    };
+  } catch (error) {
+    console.error('Error syncing subject CBT to UAS:', error);
+    return { error: 'Gagal menyinkronkan nilai CBT ke kolom UAS.' };
   }
 }
