@@ -1,8 +1,7 @@
 'use client';
 
-import React, { useMemo, useState, useTransition } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import {
   Award,
   BookOpen,
@@ -15,6 +14,7 @@ import {
   FileText,
   GraduationCap,
   Layers,
+  Loader2,
   Lock,
   Plus,
   Printer,
@@ -69,6 +69,7 @@ import {
   SaveStudentBiodataInput,
   batchSaveClassBiodataAction,
   batchSaveClassEReportsAction,
+  getClassEReportFast,
   saveEReportSettingsAction,
   saveStudentBiodataAction,
   saveStudentEReportAction,
@@ -118,32 +119,41 @@ const ACADEMIC_YEAR_OPTIONS = ['2024/2025', '2025/2026', '2026/2027', '2027/2028
 
 export default function ERaportClient({
   access,
-  classData,
+  classData: initialClassData,
   defaultSettings,
-  selectedClass,
-  selectedYear,
-  selectedSemester,
+  selectedClass: initialClass,
+  selectedYear: initialYear,
+  selectedSemester: initialSemester,
   initialTab,
 }: ERaportClientProps) {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
+
+  const [classData, setClassData] = useState<ClassEReportData | null>(initialClassData);
+  const [selectedClass, setSelectedClass] = useState(initialClass);
+  const [selectedYear, setSelectedYear] = useState(initialYear);
+  const [selectedSemester, setSelectedSemester] = useState<'Ganjil' | 'Genap'>(initialSemester);
+  const [isLoadingClass, setIsLoadingClass] = useState(false);
+  const [isRefreshingCached, setIsRefreshingCached] = useState(false);
 
   const [activeTab, setActiveTab] = useState<'leger' | 'input' | 'biodata' | 'cetak' | 'pengaturan'>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
   const [legerGroupFilter, setLegerGroupFilter] = useState<'ALL' | 'A' | 'B'>('ALL');
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  const classCacheRef = useRef<Record<string, ClassEReportData>>({});
+  const latestNavReqRef = useRef<number>(0);
+
   // State editable draft untuk setiap siswa
   const [studentEdits, setStudentEdits] = useState<Record<string, EReportStudentRow>>(() => {
     const map: Record<string, EReportStudentRow> = {};
-    (classData?.students || []).forEach((st) => {
+    (initialClassData?.students || []).forEach((st) => {
       map[st.studentKey] = st;
     });
     return map;
   });
 
   const [selectedStudentKey, setSelectedStudentKey] = useState<string>(
-    classData?.students[0]?.studentKey || ''
+    initialClassData?.students[0]?.studentKey || ''
   );
 
   // Pengaturan Semester Form State
@@ -155,20 +165,69 @@ export default function ERaportClient({
     reportMode: defaultSettings.reportMode === 'hybrid' ? 'hybrid' : 'kurmer',
   });
 
-  // Sinkronkan draft map & pengaturan saat server mengirim classData/defaultSettings terbaru
-  const [syncedClassData, setSyncedClassData] = useState(classData);
-  if (classData !== syncedClassData) {
-    setSyncedClassData(classData);
+  // Sinkronkan draft map & pengaturan saat props SSR dari server berubah
+  const [syncedInitialClassData, setSyncedInitialClassData] = useState(initialClassData);
+  if (initialClassData !== syncedInitialClassData) {
+    setSyncedInitialClassData(initialClassData);
+    setClassData(initialClassData);
+    setSelectedClass(initialClass);
+    setSelectedYear(initialYear);
+    setSelectedSemester(initialSemester);
+    setIsLoadingClass(false);
+    setIsRefreshingCached(false);
     const fresh: Record<string, EReportStudentRow> = {};
-    (classData?.students || []).forEach((st) => {
+    (initialClassData?.students || []).forEach((st) => {
       fresh[st.studentKey] = st;
     });
     setStudentEdits(fresh);
     setSelectedStudentKey((prev) => {
       if (prev && fresh[prev]) return prev;
-      return classData?.students[0]?.studentKey || '';
+      return initialClassData?.students[0]?.studentKey || '';
     });
   }
+
+  // Simpan kelas aktif ke cache memori sesi & preload 1-2 kelas lain di background agar pindah kelas instan 0ms
+  const buildCacheKey = (cls: string, yr: string, sem: 'Ganjil' | 'Genap') =>
+    `${cls.trim().toUpperCase()}::${yr.trim()}::${sem}`;
+
+  useEffect(() => {
+    if (classData && selectedClass) {
+      classCacheRef.current[buildCacheKey(selectedClass, selectedYear, selectedSemester)] = classData;
+    }
+  }, [classData, selectedClass, selectedYear, selectedSemester]);
+
+  const classOptions = useMemo(() => {
+    return access.isFullSchoolAccess ? access.allClasses : access.allowedClasses;
+  }, [access]);
+
+  useEffect(() => {
+    if (!selectedClass || classOptions.length <= 1) return;
+    const idx = classOptions.findIndex(
+      (c) => c.trim().toUpperCase() === selectedClass.trim().toUpperCase()
+    );
+    const orderedCandidates =
+      idx >= 0
+        ? [classOptions[idx + 1], classOptions[idx + 2], classOptions[idx - 1]]
+        : classOptions.slice(0, 2);
+    const nextCandidates = Array.from(new Set(orderedCandidates.filter(Boolean))).slice(0, 2);
+
+    const timer = setTimeout(() => {
+      nextCandidates.forEach(async (cand) => {
+        const key = buildCacheKey(cand, selectedYear, selectedSemester);
+        if (classCacheRef.current[key]) return;
+        const res = await getClassEReportFast({
+          className: cand,
+          academicYear: selectedYear,
+          semester: selectedSemester,
+        });
+        if (res?.success && res.classData && !classCacheRef.current[key]) {
+          classCacheRef.current[key] = res.classData as ClassEReportData;
+        }
+      });
+    }, 350);
+
+    return () => clearTimeout(timer);
+  }, [selectedClass, selectedYear, selectedSemester, classOptions]);
 
   const [syncedDefaultSettings, setSyncedDefaultSettings] = useState(defaultSettings);
   if (defaultSettings !== syncedDefaultSettings) {
@@ -304,9 +363,7 @@ export default function ERaportClient({
     return resolveJurusanNameForClass(classData.className, classData.jurusans);
   }, [classData]);
 
-  const classOptions = useMemo(() => {
-    return access.isFullSchoolAccess ? access.allClasses : access.allowedClasses;
-  }, [access]);
+  const dirtyDraftKeysRef = useRef<Set<string>>(new Set());
 
   const showFeedback = (type: 'success' | 'error', text: string) => {
     setToast({ type, text });
@@ -315,13 +372,128 @@ export default function ERaportClient({
     }, 5500);
   };
 
-  const navigateWithParams = (nextClass: string, nextYear: string, nextSem: 'Ganjil' | 'Genap', nextTab?: string) => {
-    const params = new URLSearchParams();
-    if (nextClass) params.set('kelas', nextClass);
-    if (nextYear) params.set('tahun', nextYear);
-    if (nextSem) params.set('semester', nextSem);
-    if (nextTab || activeTab) params.set('tab', nextTab || activeTab);
-    router.push(`/portal/guru/eraport?${params.toString()}`);
+  const applyClassSnapshot = (data: ClassEReportData) => {
+    setClassData(data);
+    const fresh: Record<string, EReportStudentRow> = {};
+    (data.students || []).forEach((st) => {
+      fresh[st.studentKey] = st;
+    });
+    setStudentEdits(fresh);
+    setSelectedStudentKey((prev) => {
+      if (prev && fresh[prev]) return prev;
+      return data.students[0]?.studentKey || '';
+    });
+  };
+
+  const reloadActiveClassData = async (
+    targetCls = selectedClass,
+    targetYr = selectedYear,
+    targetSem = selectedSemester
+  ) => {
+    if (!targetCls) return;
+    const key = buildCacheKey(targetCls, targetYr, targetSem);
+    const res = await getClassEReportFast({
+      className: targetCls,
+      academicYear: targetYr,
+      semester: targetSem,
+    });
+    if (res?.success && res.classData) {
+      const freshData = res.classData as ClassEReportData;
+      classCacheRef.current[key] = freshData;
+      dirtyDraftKeysRef.current.delete(key);
+      if (
+        buildCacheKey(selectedClass, selectedYear, selectedSemester) === key
+      ) {
+        applyClassSnapshot(freshData);
+      }
+    }
+  };
+
+  const navigateWithParams = async (
+    nextClass: string,
+    nextYear: string,
+    nextSem: 'Ganjil' | 'Genap',
+    nextTab?: string
+  ) => {
+    const cleanClass = nextClass.trim();
+    if (nextTab) {
+      setActiveTab(nextTab as typeof activeTab);
+    }
+
+    if (
+      cleanClass === selectedClass &&
+      nextYear === selectedYear &&
+      nextSem === selectedSemester
+    ) {
+      return;
+    }
+
+    // Simpan draft yang belum tersimpan untuk kelas sebelumnya di cache memori sesi
+    if (classData && selectedClass) {
+      const prevKey = buildCacheKey(selectedClass, selectedYear, selectedSemester);
+      classCacheRef.current[prevKey] = {
+        ...classData,
+        students: (classData.students || []).map((st) => studentEdits[st.studentKey] || st),
+      };
+    }
+
+    const reqId = ++latestNavReqRef.current;
+    setSelectedClass(cleanClass);
+    setSelectedYear(nextYear);
+    setSelectedSemester(nextSem);
+
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams();
+      if (cleanClass) params.set('kelas', cleanClass);
+      if (nextYear) params.set('tahun', nextYear);
+      if (nextSem) params.set('semester', nextSem);
+      if (nextTab || activeTab) params.set('tab', nextTab || activeTab);
+      window.history.replaceState(null, '', `/portal/guru/eraport?${params.toString()}`);
+    }
+
+    if (!cleanClass) return;
+
+    const targetKey = buildCacheKey(cleanClass, nextYear, nextSem);
+    const cached = classCacheRef.current[targetKey];
+    if (cached) {
+      applyClassSnapshot(cached);
+      setIsLoadingClass(false);
+      setIsRefreshingCached(true);
+    } else {
+      setClassData(null);
+      setStudentEdits({});
+      setSelectedStudentKey('');
+      setIsLoadingClass(true);
+      setIsRefreshingCached(false);
+    }
+
+    try {
+      const res = await getClassEReportFast({
+        className: cleanClass,
+        academicYear: nextYear,
+        semester: nextSem,
+      });
+      if (latestNavReqRef.current !== reqId) return;
+
+      if (res?.error) {
+        showFeedback('error', res.error);
+      } else if (res?.classData) {
+        const freshData = res.classData as ClassEReportData;
+        classCacheRef.current[targetKey] = freshData;
+        if (!cached || !dirtyDraftKeysRef.current.has(targetKey)) {
+          applyClassSnapshot(freshData);
+        }
+      }
+    } catch {
+      if (latestNavReqRef.current === reqId) {
+        showFeedback('error', `Gagal memuat data E-Raport kelas ${cleanClass}.`);
+      }
+    } finally {
+      if (latestNavReqRef.current === reqId) {
+        setIsLoadingClass(false);
+        setIsRefreshingCached(false);
+      }
+    }
   };
 
   const updateStudentField = <K extends keyof EReportStudentRow>(
@@ -329,6 +501,9 @@ export default function ERaportClient({
     field: K,
     value: EReportStudentRow[K]
   ) => {
+    if (selectedClass) {
+      dirtyDraftKeysRef.current.add(buildCacheKey(selectedClass, selectedYear, selectedSemester));
+    }
     setStudentEdits((prev) => {
       const existing = prev[studentKey] || mergedStudents.find((s) => s.studentKey === studentKey);
       if (!existing) return prev;
@@ -343,6 +518,9 @@ export default function ERaportClient({
   };
 
   const handleUpdateBiodata = (studentKey: string, nextBiodata: StudentBiodata) => {
+    if (selectedClass) {
+      dirtyDraftKeysRef.current.add(buildCacheKey(selectedClass, selectedYear, selectedSemester));
+    }
     setStudentEdits((prev) => {
       const existing = prev[studentKey] || mergedStudents.find((s) => s.studentKey === studentKey);
       if (!existing) return prev;
@@ -400,7 +578,7 @@ export default function ERaportClient({
           }));
         }
         showFeedback('success', res.message || `Biodata ${st.studentName} berhasil disimpan.`);
-        router.refresh();
+        void reloadActiveClassData();
       }
     });
   };
@@ -426,7 +604,7 @@ export default function ERaportClient({
           return next;
         });
         showFeedback('success', res.message || `Biodata seluruh siswa kelas ${selectedClass} berhasil disimpan.`);
-        router.refresh();
+        void reloadActiveClassData();
       }
     });
   };
@@ -456,6 +634,9 @@ export default function ERaportClient({
 
   const handleApplyKokurikulerTemplateToClass = () => {
     if (!mergedStudents.length) return;
+    if (selectedClass) {
+      dirtyDraftKeysRef.current.add(buildCacheKey(selectedClass, selectedYear, selectedSemester));
+    }
     setStudentEdits((prev) => {
       const next = { ...prev };
       mergedStudents.forEach((st) => {
@@ -483,7 +664,7 @@ export default function ERaportClient({
         showFeedback('error', res.error);
       } else {
         showFeedback('success', `Data E-Raport ${st.studentName} berhasil disimpan.`);
-        router.refresh();
+        void reloadActiveClassData();
       }
     });
   };
@@ -501,7 +682,7 @@ export default function ERaportClient({
         showFeedback('error', res.error);
       } else {
         showFeedback('success', res.message || 'Semua data E-Raport kelas berhasil disimpan.');
-        router.refresh();
+        void reloadActiveClassData();
       }
     });
   };
@@ -527,7 +708,7 @@ export default function ERaportClient({
           return next;
         });
         showFeedback('success', res.message || 'Status publikasi diperbarui.');
-        router.refresh();
+        void reloadActiveClassData();
       }
     });
   };
@@ -540,7 +721,7 @@ export default function ERaportClient({
         showFeedback('error', res.error);
       } else {
         showFeedback('success', res.message || 'Sinkronisasi nilai CBT selesai.');
-        router.refresh();
+        void reloadActiveClassData();
       }
     });
   };
@@ -553,7 +734,19 @@ export default function ERaportClient({
         showFeedback('error', res.error);
       } else {
         showFeedback('success', 'Pengaturan semester & penanggalan E-Raport berhasil diperbarui.');
-        navigateWithParams(selectedClass, settingsForm.academicYear, settingsForm.semester, 'pengaturan');
+        if (
+          settingsForm.academicYear === selectedYear &&
+          settingsForm.semester === selectedSemester
+        ) {
+          void reloadActiveClassData(selectedClass, selectedYear, selectedSemester);
+        } else {
+          void navigateWithParams(
+            selectedClass,
+            settingsForm.academicYear,
+            settingsForm.semester,
+            'pengaturan'
+          );
+        }
       }
     });
   };
@@ -815,8 +1008,41 @@ export default function ERaportClient({
         </div>
       </div>
 
+      {/* Loading / Background Refresh Status Bar & Skeleton */}
+      {isRefreshingCached && !isLoadingClass && (
+        <div className="flex items-center justify-end -mt-3">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-3 py-1 rounded-full bg-sky-50 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300 border border-sky-200/70 dark:border-sky-800/50">
+            <RefreshCw size={11} className="animate-spin" />
+            Menyegarkan data terbaru kelas {selectedClass}...
+          </span>
+        </div>
+      )}
+
+      {isLoadingClass && (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/80 dark:bg-indigo-950/30 px-4 py-3 flex items-center gap-2.5 text-xs font-bold text-indigo-800 dark:text-indigo-200">
+            <Loader2 size={15} className="animate-spin shrink-0" />
+            <span>
+              Sedang memuat data E-Raport &amp; Leger kelas {selectedClass} ({selectedSemester} • {selectedYear})...
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 animate-pulse">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div
+                key={`kpi-skel-${i}`}
+                className="h-24 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5"
+              >
+                <div className="h-3 w-28 bg-slate-200 dark:bg-slate-800 rounded" />
+                <div className="h-6 w-20 bg-slate-200 dark:bg-slate-800 rounded" />
+                <div className="h-2.5 w-36 bg-slate-100 dark:bg-slate-800/70 rounded" />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* KPI Strip */}
-      {classData && (
+      {classData && !isLoadingClass && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
             <div className="flex items-center justify-between">
