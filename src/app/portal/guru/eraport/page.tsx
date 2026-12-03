@@ -80,11 +80,12 @@ export default async function GuruERaportPage({
       ? resolvedParams.tab
       : 'leger';
 
-  const classData = selectedClass
+  const classData = canAccessERaport && selectedClass
     ? await buildClassEReportData({
         className: selectedClass,
         academicYear: selectedYear,
         semester: selectedSemester,
+        preloadedSettings: defaultSettings,
       })
     : null;
 

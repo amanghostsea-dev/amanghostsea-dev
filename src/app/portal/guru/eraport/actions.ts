@@ -11,6 +11,7 @@ import {
   resolveClassWaliKelas,
   getEReportSettings,
   canAccessBiodataEditForClass,
+  buildClassEReportData,
 } from '@/lib/eraport-service';
 import {
   ExtracurricularItem,
@@ -68,6 +69,44 @@ export interface SaveEReportInput {
   p5Projects?: P5ProjectItem[];
   promotionStatus: string;
   isPublishedToStudent: boolean;
+}
+
+export async function getClassEReportFast(params: {
+  className: string;
+  academicYear: string;
+  semester: 'Ganjil' | 'Genap';
+}) {
+  try {
+    const auth = await getCurrentAuthParams();
+    if (!auth.authRole) {
+      return { error: 'Sesi login tidak valid. Silakan login kembali.' };
+    }
+
+    const cleanClass = (params.className || '').trim();
+    if (!cleanClass) {
+      return { error: 'Kelas belum dipilih.' };
+    }
+
+    const access = await getTeacherEReportAccess(auth);
+    const isAllowedClass =
+      (access.isSuperAdmin || access.isWaliKelas) &&
+      (access.isFullSchoolAccess ||
+        access.allowedClasses.some((c) => c.trim().toUpperCase() === cleanClass.toUpperCase()));
+
+    if (!isAllowedClass) {
+      return { error: `Anda tidak memiliki otorisasi E-Raport untuk kelas ${cleanClass}.` };
+    }
+
+    const classData = await buildClassEReportData({
+      className: cleanClass,
+      academicYear: params.academicYear,
+      semester: params.semester,
+    });
+
+    return { success: true, classData };
+  } catch (error: unknown) {
+    return { error: getEReportActionErrorMessage(error, 'Gagal memuat data E-Raport kelas.') };
+  }
 }
 
 export async function saveStudentEReportAction(input: SaveEReportInput) {

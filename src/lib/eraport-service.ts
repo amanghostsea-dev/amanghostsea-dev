@@ -403,32 +403,37 @@ export async function buildClassEReportData(params: {
   className: string;
   academicYear?: string;
   semester?: 'Ganjil' | 'Genap';
+  preloadedSettings?: EReportSettingsConfig;
   onlyBiodataFor?: {
     studentId?: string;
     studentName?: string;
     studentNis?: string;
   };
 }) {
-  const settings = await getEReportSettings();
-  const academicYear = params.academicYear || settings.academicYear;
-  const semester = params.semester || settings.semester;
   const targetClass = (params.className || '').trim();
   const targetUpper = targetClass.toUpperCase();
 
+  // Batch 1: metadata kelas, siswa kelas ini, mapel aktif, kop, jurusan & penandatangan
   const [
-    rawStudents,
+    settings,
+    candidateStudents,
     allActiveSubjects,
-    allGrades,
-    savedReports,
-    attemptClassRows,
-    headmaster,
-    wali,
+    managedClasses,
+    staffUsers,
     kopSuratConfig,
     jurusans,
-    competencySettings,
   ] = await Promise.all([
+    params.preloadedSettings ? Promise.resolve(params.preloadedSettings) : getEReportSettings(),
     prisma.user.findMany({
-      where: { role: 'Siswa', status: 'Aktif' },
+      where: {
+        role: 'Siswa',
+        status: 'Aktif',
+        OR: [
+          { studentClass: { equals: targetClass, mode: 'insensitive' } },
+          { studentClass: null },
+          { studentClass: '' },
+        ],
+      },
       select: {
         id: true,
         name: true,
@@ -443,52 +448,102 @@ export async function buildClassEReportData(params: {
       where: { status: 'ACTIVE' },
       orderBy: [{ code: 'asc' }, { name: 'asc' }],
     }),
-    prisma.studentGrade.findMany(),
-    prisma.studentEReport.findMany({
+    getManagedClasses(),
+    prisma.user.findMany({
       where: {
-        academicYear,
-        semester,
+        role: { in: ['Guru', 'Super Admin', 'Admin Utama', 'ADMIN', 'Admin'] },
+        status: 'Aktif',
+      },
+      select: {
+        id: true,
+        name: true,
+        nip: true,
+        jabatan: true,
+        waliKelasTarget: true,
       },
     }),
-    prisma.examAttempt.findMany({
-      where: { studentClass: { not: null } },
-      select: { studentName: true, studentNis: true, studentClass: true },
-      orderBy: { startedAt: 'desc' },
-    }),
-    resolveSchoolHeadmaster(),
-    resolveClassWaliKelas(targetClass),
     getKopSuratConfig(),
     ensureDefaultJurusans(),
-    prisma.setting.findMany({
-      where: { key: { startsWith: 'subject_competency_' } },
-      select: { key: true, value: true },
-    }),
   ]);
 
-  const competencyBySubjectId = new Map<string, SubjectCompetencyConfig>();
-  for (const row of competencySettings) {
-    const subjId = row.key.replace(/^subject_competency_/, '');
-    if (subjId) {
-      competencyBySubjectId.set(subjId, parseCompetencyConfig(row.value));
+  const academicYear = params.academicYear || settings.academicYear;
+  const semester = params.semester || settings.semester;
+
+  // Resolusi Kepsek & Wali Kelas dari 1 query staffUsers + managedClasses tanpa query ulang
+  const kepsekUser = staffUsers.find((u) => hasJabatan(u.jabatan, 'Kepala Sekolah'));
+  const headmaster = kepsekUser
+    ? { name: kepsekUser.name, nip: kepsekUser.nip || kopSuratConfig.headmasterNip || '' }
+    : { name: kopSuratConfig.headmasterName, nip: kopSuratConfig.headmasterNip };
+
+  let wali: { waliKelasId: string | null; waliKelasName: string; waliKelasNip: string | null } = {
+    waliKelasId: null,
+    waliKelasName: 'Belum Ditentukan',
+    waliKelasNip: null,
+  };
+  const explicitWali = staffUsers.find(
+    (g) =>
+      parseWaliKelasTargets(g.waliKelasTarget).some((t) => t.toUpperCase() === targetUpper) &&
+      (hasJabatan(g.jabatan, 'Wali Kelas') || parseWaliKelasTargets(g.waliKelasTarget).length > 0)
+  );
+  if (explicitWali) {
+    wali = {
+      waliKelasId: explicitWali.id,
+      waliKelasName: explicitWali.name,
+      waliKelasNip: explicitWali.nip || null,
+    };
+  } else {
+    const cls = managedClasses.find((c) => c.name.trim().toUpperCase() === targetUpper);
+    if (cls && (cls.waliKelasId || (cls.waliKelas && cls.waliKelas !== 'Belum Ditentukan'))) {
+      const matchedGuru = staffUsers.find(
+        (g) =>
+          (cls.waliKelasId && g.id === cls.waliKelasId) ||
+          (cls.waliKelas && g.name.trim().toLowerCase() === cls.waliKelas.trim().toLowerCase())
+      );
+      wali = matchedGuru
+        ? {
+            waliKelasId: matchedGuru.id,
+            waliKelasName: matchedGuru.name,
+            waliKelasNip: matchedGuru.nip || null,
+          }
+        : {
+            waliKelasId: cls.waliKelasId || null,
+            waliKelasName: cls.waliKelas || 'Belum Ditentukan',
+            waliKelasNip: null,
+          };
     }
   }
 
-  // Resolusi kelas aktual siswa (konsisten dengan KelasClient)
+  // Fallback kelas HANYA jika ada siswa yang User.studentClass-nya kosong (umumnya 0 siswa)
+  const unclassifiedStudents = candidateStudents.filter((st) => !(st.studentClass || '').trim());
   const fallbackClassMap: Record<string, string> = {};
-  for (const ea of attemptClassRows) {
-    if (ea.studentClass) {
-      if (ea.studentName && !fallbackClassMap[ea.studentName]) fallbackClassMap[ea.studentName] = ea.studentClass;
-      if (ea.studentNis && !fallbackClassMap[ea.studentNis]) fallbackClassMap[ea.studentNis] = ea.studentClass;
+  if (unclassifiedStudents.length > 0) {
+    const unclassifiedNames = unclassifiedStudents.map((s) => s.name);
+    const [attemptFallback, gradeFallback] = await Promise.all([
+      prisma.examAttempt.findMany({
+        where: { studentClass: { not: null }, studentName: { in: unclassifiedNames } },
+        select: { studentName: true, studentNis: true, studentClass: true },
+        orderBy: { startedAt: 'desc' },
+      }),
+      prisma.studentGrade.findMany({
+        where: { studentName: { in: unclassifiedNames } },
+        select: { studentName: true, studentNis: true, studentClass: true },
+      }),
+    ]);
+    for (const ea of attemptFallback) {
+      if (ea.studentClass) {
+        if (ea.studentName && !fallbackClassMap[ea.studentName]) fallbackClassMap[ea.studentName] = ea.studentClass;
+        if (ea.studentNis && !fallbackClassMap[ea.studentNis]) fallbackClassMap[ea.studentNis] = ea.studentClass;
+      }
     }
-  }
-  for (const sg of allGrades) {
-    if (sg.studentClass) {
-      if (sg.studentName && !fallbackClassMap[sg.studentName]) fallbackClassMap[sg.studentName] = sg.studentClass;
-      if (sg.studentNis && !fallbackClassMap[sg.studentNis]) fallbackClassMap[sg.studentNis] = sg.studentClass;
+    for (const sg of gradeFallback) {
+      if (sg.studentClass) {
+        if (sg.studentName && !fallbackClassMap[sg.studentName]) fallbackClassMap[sg.studentName] = sg.studentClass;
+        if (sg.studentNis && !fallbackClassMap[sg.studentNis]) fallbackClassMap[sg.studentNis] = sg.studentClass;
+      }
     }
   }
 
-  const classStudents = rawStudents.filter((st) => {
+  const classStudents = candidateStudents.filter((st) => {
     const resolvedClass =
       st.studentClass ||
       fallbackClassMap[st.name] ||
@@ -497,6 +552,16 @@ export async function buildClassEReportData(params: {
       '';
     return resolvedClass.trim().toUpperCase() === targetUpper;
   });
+
+  // Saring mata pelajaran yang relevan untuk kelas ini & urutkan sesuai struktur Kurikulum Merdeka SMK
+  const classSubjects = allActiveSubjects
+    .filter((s) => isClassTargetMatch(s.classTarget, targetClass))
+    .sort((a, b) => {
+      const grpA = classifyKurmerSubjectGroup(a.name, a.category);
+      const grpB = classifyKurmerSubjectGroup(b.name, b.category);
+      if (grpA.sortOrder !== grpB.sortOrder) return grpA.sortOrder - grpB.sortOrder;
+      return (a.name || a.code).localeCompare(b.name || b.code);
+    });
 
   // Optimasi Hemat Kuota DB: tarik biodata & PPDB HANYA untuk siswa kelas ini (atau 1 siswa di Portal Siswa)
   const biodataScopeStudents = params.onlyBiodataFor
@@ -542,7 +607,58 @@ export async function buildClassEReportData(params: {
     )
   );
 
-  const [biodataSettings, ppdbApplicants] = await Promise.all([
+  const classSubjectIds = classSubjects.map((s) => s.id);
+  const classStudentIds = classStudents.map((s) => s.id);
+  const classStudentNames = classStudents.map((s) => s.name);
+  const classStudentNisList = Array.from(
+    new Set(
+      classStudents
+        .flatMap((s) => [s.nisn, s.username])
+        .filter((v): v is string => Boolean(v && v.trim()))
+    )
+  );
+  const competencySettingKeys = classSubjectIds.map((id) => `subject_competency_${id}`);
+
+  // Batch 2: tarik nilai, rapor, TP/capaian kompetensi, biodata & PPDB HANYA untuk siswa & mapel kelas ini
+  const [
+    allGrades,
+    savedReports,
+    competencySettings,
+    biodataSettings,
+    ppdbApplicants,
+  ] = await Promise.all([
+    classSubjectIds.length > 0 && classStudents.length > 0
+      ? prisma.studentGrade.findMany({
+          where: {
+            subjectId: { in: classSubjectIds },
+            OR: [
+              { studentClass: { equals: targetClass, mode: 'insensitive' } },
+              ...(classStudentIds.length > 0 ? [{ studentId: { in: classStudentIds } }] : []),
+              ...(classStudentNames.length > 0 ? [{ studentName: { in: classStudentNames } }] : []),
+              ...(classStudentNisList.length > 0 ? [{ studentNis: { in: classStudentNisList } }] : []),
+            ],
+          },
+        })
+      : Promise.resolve([]),
+    classStudents.length > 0
+      ? prisma.studentEReport.findMany({
+          where: {
+            academicYear,
+            semester,
+            OR: [
+              { studentClass: { equals: targetClass, mode: 'insensitive' } },
+              ...(classStudentIds.length > 0 ? [{ studentId: { in: classStudentIds } }] : []),
+              ...(classStudentNames.length > 0 ? [{ studentName: { in: classStudentNames } }] : []),
+            ],
+          },
+        })
+      : Promise.resolve([]),
+    competencySettingKeys.length > 0
+      ? prisma.setting.findMany({
+          where: { key: { in: competencySettingKeys } },
+          select: { key: true, value: true },
+        })
+      : Promise.resolve([]),
     candidateBiodataKeys.length > 0
       ? prisma.setting.findMany({
           where: { key: { in: candidateBiodataKeys } },
@@ -572,6 +688,14 @@ export async function buildClassEReportData(params: {
       : Promise.resolve([]),
   ]);
 
+  const competencyBySubjectId = new Map<string, SubjectCompetencyConfig>();
+  for (const row of competencySettings) {
+    const subjId = row.key.replace(/^subject_competency_/, '');
+    if (subjId) {
+      competencyBySubjectId.set(subjId, parseCompetencyConfig(row.value));
+    }
+  }
+
   const biodataRawByKey = new Map<string, string>();
   for (const row of biodataSettings) {
     biodataRawByKey.set(row.key, row.value);
@@ -583,16 +707,6 @@ export async function buildClassEReportData(params: {
     if (p.nisn) ppdbByNisn.set(p.nisn.trim().toLowerCase(), p);
     if (p.fullName) ppdbByName.set(p.fullName.trim().toLowerCase(), p);
   }
-
-  // Saring mata pelajaran yang relevan untuk kelas ini & urutkan sesuai struktur Kurikulum Merdeka SMK
-  const classSubjects = allActiveSubjects
-    .filter((s) => isClassTargetMatch(s.classTarget, targetClass))
-    .sort((a, b) => {
-      const grpA = classifyKurmerSubjectGroup(a.name, a.category);
-      const grpB = classifyKurmerSubjectGroup(b.name, b.category);
-      if (grpA.sortOrder !== grpB.sortOrder) return grpA.sortOrder - grpB.sortOrder;
-      return (a.name || a.code).localeCompare(b.name || b.code);
-    });
 
   // Peta StudentGrade: subjectId -> list of grades
   const gradesBySubject = new Map<string, typeof allGrades>();
