@@ -14,7 +14,7 @@ import {
   syncExamAttemptsBatchToGrades,
   syncSingleStudentExamToGrade,
 } from '@/lib/cbt-grade-sync';
-import { findBestSubjectMatch, generateSmartSubjectCode, isUasExamTitle, isUtsExamTitle } from '@/lib/subject-code';
+import { findBestSubjectMatch, generateSmartSubjectCode } from '@/lib/subject-code';
 import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 import { isReligiousVariantParallel, normalizeReligion } from '@/lib/cbt-religion';
 import { getKopSuratConfig, getWebSettings, getCbtTimezone } from '@/lib/settings';
@@ -1491,6 +1491,7 @@ export async function importExamAttemptScoresAction(params: {
           subject: true,
           classTarget: true,
           authorName: true,
+          susulanGradePolicy: true,
           _count: { select: { questions: true } },
         },
       }),
@@ -1733,9 +1734,6 @@ export async function importExamAttemptScoresAction(params: {
         allActiveSubjects.push(fallbackSubject);
       }
 
-      const isUTS = isUtsExamTitle(exam.title);
-      const isUAS = isUasExamTitle(exam.title);
-
       const resolvedSyncItems = Array.from(affectedForSync.values())
         .map((item) => {
           const targetSubject =
@@ -1785,21 +1783,19 @@ export async function importExamAttemptScoresAction(params: {
         const key = `${item.subjectId}::${item.studentName.trim().toLowerCase()}`;
         const existingGrade = existingGradeMap.get(key);
 
-        let assignment = existingGrade && existingGrade.assignment > 0 ? existingGrade.assignment : 0;
-        let midExam = existingGrade && existingGrade.midExam > 0 ? existingGrade.midExam : 0;
-        let finalExam = existingGrade && existingGrade.finalExam > 0 ? existingGrade.finalExam : 0;
-
-        if (isUTS) {
-          midExam = item.score;
-        } else if (isUAS) {
-          finalExam = item.score;
-        } else {
-          assignment = item.score;
-        }
+        // Tugas dan UTS murni input manual guru; nilai CBT selalu masuk ke UAS (finalExam, 40%)
+        const assignment = existingGrade && existingGrade.assignment > 0 ? existingGrade.assignment : 0;
+        const midExam = existingGrade && existingGrade.midExam > 0 ? existingGrade.midExam : 0;
+        const prevFinal = existingGrade && existingGrade.finalExam > 0 ? existingGrade.finalExam : 0;
+        const importedScore = Math.round(item.score);
+        const finalExam =
+          normalizeSusulanGradePolicy(exam.susulanGradePolicy) === 'MAX' && prevFinal > 0
+            ? Math.max(prevFinal, importedScore)
+            : importedScore;
 
         const finalNumeric = computeSmartReportScore(assignment, midExam, finalExam);
         const finalGradeLetter = computeGradePredicate(finalNumeric);
-        const notes = `Sinkronisasi Otomatis CBT: ${exam.title} (Skor: ${item.score})`;
+        const notes = `Sinkronisasi Otomatis CBT: ${exam.title} (Skor: ${finalExam})`;
 
         if (existingGrade) {
           gradesToUpdate.push({
