@@ -452,3 +452,111 @@ export async function syncExamAttemptsBatchToGrades(params: {
 
   return syncedCount;
 }
+
+export function extractCbtSyncedScoreFromNotes(notes?: string | null): number | null {
+  const raw = (notes || '').trim();
+  if (!raw.startsWith('Sinkronisasi Otomatis CBT:')) return null;
+  const dualMatch = raw.match(/Final\s*\([A-Z_]+\):\s*(\d+)/i);
+  if (dualMatch) return Number(dualMatch[1]);
+  const pureMatch = raw.match(/Susulan Murni:\s*(\d+)/i);
+  if (pureMatch) return Number(pureMatch[1]);
+  const singleMatch = raw.match(/Skor:\s*(\d+)/i);
+  if (singleMatch) return Number(singleMatch[1]);
+  return null;
+}
+
+export interface GradeRowForCbtRepair {
+  id: string;
+  assignment: number;
+  midExam: number;
+  finalExam: number;
+  finalGrade: string;
+  notes: string | null;
+}
+
+/**
+ * Automatically repair legacy StudentGrade rows whose CBT regular/susulan score was previously
+ * stored in Tugas (`assignment`) or UTS (`midExam`), moving that score to UAS (`finalExam`)
+ * and clearing untouched legacy dummy (`85 / 80 / 85`) values.
+ */
+export async function repairMisplacedCbtGradesInPlace<T extends GradeRowForCbtRepair>(
+  rows: T[],
+  updatedByLabel = 'Auto-Repair CBT → UAS'
+): Promise<{ rows: T[]; repairedCount: number }> {
+  const updates: Array<{
+    id: string;
+    assignment: number;
+    midExam: number;
+    finalExam: number;
+    finalGrade: string;
+  }> = [];
+  const updateMap = new Map<string, (typeof updates)[number]>();
+
+  for (const row of rows) {
+    const syncedCbtScore = extractCbtSyncedScoreFromNotes(row.notes);
+    if (syncedCbtScore === null) continue;
+
+    const hasDummyPair = row.midExam === 80 && row.finalExam === 85;
+    const misplacedInAssignment =
+      Math.round(row.assignment) === syncedCbtScore &&
+      (Math.round(row.finalExam) !== syncedCbtScore || hasDummyPair);
+    const misplacedInMidExam =
+      !misplacedInAssignment &&
+      Math.round(row.midExam) === syncedCbtScore &&
+      (Math.round(row.finalExam) !== syncedCbtScore ||
+        (row.assignment === 85 && row.finalExam === 85));
+
+    if (!misplacedInAssignment && !misplacedInMidExam) continue;
+
+    const nextAssignment =
+      misplacedInAssignment || (misplacedInMidExam && row.assignment === 85)
+        ? 0
+        : row.assignment;
+    const nextMidExam =
+      misplacedInMidExam || (misplacedInAssignment && row.midExam === 80)
+        ? 0
+        : row.midExam;
+    const nextFinalExam = syncedCbtScore;
+    const nextNumeric = computeSmartReportScore(nextAssignment, nextMidExam, nextFinalExam);
+
+    const patch = {
+      id: row.id,
+      assignment: nextAssignment,
+      midExam: nextMidExam,
+      finalExam: nextFinalExam,
+      finalGrade: computeGradePredicate(nextNumeric),
+    };
+    updates.push(patch);
+    updateMap.set(row.id, patch);
+  }
+
+  if (updates.length === 0) {
+    return { rows, repairedCount: 0 };
+  }
+
+  const CHUNK_SIZE = 15;
+  for (let i = 0; i < updates.length; i += CHUNK_SIZE) {
+    const chunk = updates.slice(i, i + CHUNK_SIZE);
+    await Promise.all(
+      chunk.map((u) =>
+        prisma.studentGrade.update({
+          where: { id: u.id },
+          data: {
+            assignment: u.assignment,
+            midExam: u.midExam,
+            finalExam: u.finalExam,
+            finalGrade: u.finalGrade,
+            updatedBy: updatedByLabel,
+          },
+        })
+      )
+    );
+  }
+
+  const patchedRows = rows.map((row) => {
+    const patch = updateMap.get(row.id);
+    return patch ? { ...row, ...patch } : row;
+  });
+
+  return { rows: patchedRows, repairedCount: updates.length };
+}

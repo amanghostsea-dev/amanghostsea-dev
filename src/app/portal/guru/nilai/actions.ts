@@ -5,7 +5,7 @@ import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 import { isClassTargetMatch } from '@/lib/cbt-schedule';
-import { syncExamAttemptsBatchToGrades } from '@/lib/cbt-grade-sync';
+import { syncExamAttemptsBatchToGrades, repairMisplacedCbtGradesInPlace } from '@/lib/cbt-grade-sync';
 import { findBestSubjectMatch } from '@/lib/subject-code';
 import {
   EMPTY_COMPETENCY_CONFIG,
@@ -86,7 +86,7 @@ async function resolveFastGradesForSubject(
       .map((v) => String(v).trim().toLowerCase())
   );
 
-  const grades = allGrades.filter((g) => {
+  const filteredGrades = allGrades.filter((g) => {
     const matchedStudent = studentByName.get(g.studentName.trim().toLowerCase());
     const effectiveClass = matchedStudent?.studentClass || g.studentClass;
     const matchesClass = isClassTargetMatch(activeSubject.classTarget, effectiveClass);
@@ -96,6 +96,9 @@ async function resolveFastGradesForSubject(
       (g.studentNis && validStudentNisSet.has(g.studentNis.trim().toLowerCase()));
     return Boolean(isRealStudentRow);
   });
+
+  // Otomatis pindahkan nilai CBT lama yang nyasar di kolom Tugas/UTS ke kolom UAS (40%) saat halaman dibuka
+  const { rows: grades } = await repairMisplacedCbtGradesInPlace(filteredGrades, teacherName);
 
   return {
     grades,
@@ -639,18 +642,6 @@ export async function resetTaskAndMidGradesAction(subjectId: string, targetGrade
   }
 }
 
-function extractCbtSyncedScoreFromNotes(notes?: string | null): number | null {
-  const raw = (notes || '').trim();
-  if (!raw.startsWith('Sinkronisasi Otomatis CBT:')) return null;
-  const dualMatch = raw.match(/Final\s*\([A-Z_]+\):\s*(\d+)/i);
-  if (dualMatch) return Number(dualMatch[1]);
-  const pureMatch = raw.match(/Susulan Murni:\s*(\d+)/i);
-  if (pureMatch) return Number(pureMatch[1]);
-  const singleMatch = raw.match(/Skor:\s*(\d+)/i);
-  if (singleMatch) return Number(singleMatch[1]);
-  return null;
-}
-
 export async function syncSubjectCbtToUasAction(
   subjectId: string,
   options?: { repairMisplacedAndDummy?: boolean }
@@ -670,83 +661,27 @@ export async function syncSubjectCbtToUasAction(
         orderBy: { studentName: 'asc' },
       });
 
-      const repairUpdates: Array<{
-        id: string;
-        assignment: number;
-        midExam: number;
-        finalExam: number;
-        finalGrade: string;
-        notes: string | null;
-      }> = [];
+      const misplacedRes = await repairMisplacedCbtGradesInPlace(currentRows, auth.updaterName);
+      repairedCount += misplacedRes.repairedCount;
 
-      for (const row of currentRows) {
-        if (isLegacyDummyGradeRow(row)) {
-          repairUpdates.push({
-            id: row.id,
+      const dummyIds = misplacedRes.rows
+        .filter((r) => isLegacyDummyGradeRow(r))
+        .map((r) => r.id);
+
+      if (dummyIds.length > 0) {
+        await prisma.studentGrade.updateMany({
+          where: { id: { in: dummyIds } },
+          data: {
             assignment: 0,
             midExam: 0,
             finalExam: 0,
             finalGrade: '-',
             notes: '',
-          });
-          continue;
-        }
-
-        const syncedCbtScore = extractCbtSyncedScoreFromNotes(row.notes);
-        if (syncedCbtScore === null) continue;
-
-        const hasDummyPair = row.midExam === 80 && row.finalExam === 85;
-        const misplacedInAssignment =
-          Math.round(row.assignment) === syncedCbtScore &&
-          (Math.round(row.finalExam) !== syncedCbtScore || hasDummyPair);
-        const misplacedInMidExam =
-          !misplacedInAssignment &&
-          Math.round(row.midExam) === syncedCbtScore &&
-          (Math.round(row.finalExam) !== syncedCbtScore ||
-            (row.assignment === 85 && row.finalExam === 85));
-
-        if (misplacedInAssignment || misplacedInMidExam) {
-          const nextAssignment =
-            misplacedInAssignment || (misplacedInMidExam && row.assignment === 85)
-              ? 0
-              : row.assignment;
-          const nextMidExam =
-            misplacedInMidExam || (misplacedInAssignment && row.midExam === 80)
-              ? 0
-              : row.midExam;
-          const nextFinalExam = row.finalExam === 85 ? 0 : row.finalExam;
-          const nextNumeric = computeSmartReportScore(nextAssignment, nextMidExam, nextFinalExam);
-          repairUpdates.push({
-            id: row.id,
-            assignment: nextAssignment,
-            midExam: nextMidExam,
-            finalExam: nextFinalExam,
-            finalGrade: computeGradePredicate(nextNumeric),
-            notes: row.notes,
-          });
-        }
+            updatedBy: auth.updaterName,
+          },
+        });
+        repairedCount += dummyIds.length;
       }
-
-      const CHUNK_SIZE = 15;
-      for (let i = 0; i < repairUpdates.length; i += CHUNK_SIZE) {
-        const chunk = repairUpdates.slice(i, i + CHUNK_SIZE);
-        await Promise.all(
-          chunk.map((u) =>
-            prisma.studentGrade.update({
-              where: { id: u.id },
-              data: {
-                assignment: u.assignment,
-                midExam: u.midExam,
-                finalExam: u.finalExam,
-                finalGrade: u.finalGrade,
-                notes: u.notes,
-                updatedBy: auth.updaterName,
-              },
-            })
-          )
-        );
-      }
-      repairedCount = repairUpdates.length;
     }
 
     const [allActiveSubjects, exams] = await Promise.all([

@@ -4,6 +4,7 @@ import { ensureDefaultJurusans, getDynamicClassTargets } from './jurusan-service
 import { getKopSuratConfig } from './settings';
 import { computeSmartReportScore, computeGradePredicate } from './subject-seed';
 import { isClassTargetMatch } from './cbt-schedule';
+import { repairMisplacedCbtGradesInPlace } from './cbt-grade-sync';
 import { normalizeReligion } from './cbt-religion';
 import {
   parseJabatanList,
@@ -621,7 +622,7 @@ export async function buildClassEReportData(params: {
 
   // Batch 2: tarik nilai, rapor, TP/capaian kompetensi, biodata & PPDB HANYA untuk siswa & mapel kelas ini
   const [
-    allGrades,
+    rawAllGrades,
     savedReports,
     competencySettings,
     biodataSettings,
@@ -687,6 +688,11 @@ export async function buildClassEReportData(params: {
         })
       : Promise.resolve([]),
   ]);
+
+  const { rows: allGrades } = await repairMisplacedCbtGradesInPlace(
+    rawAllGrades,
+    'Auto-Repair CBT → UAS'
+  );
 
   const competencyBySubjectId = new Map<string, SubjectCompetencyConfig>();
   for (const row of competencySettings) {

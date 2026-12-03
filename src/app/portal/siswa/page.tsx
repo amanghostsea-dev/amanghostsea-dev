@@ -6,6 +6,7 @@ import SiswaDashboardClient from "./SiswaDashboardClient";
 import { ensureDefaultSubjectsAndGrades, computeGradePredicate, computeSmartReportScore, DUMMY_TEACHER_KEYWORDS } from "@/lib/subject-seed";
 import { isClassTargetMatch } from "@/lib/cbt-schedule";
 import { buildSingleStudentEReport } from "@/lib/eraport-service";
+import { repairMisplacedCbtGradesInPlace } from "@/lib/cbt-grade-sync";
 
 export const dynamic = 'force-dynamic';
 
@@ -153,9 +154,8 @@ export default async function PortalSiswa() {
   }
 
   // Ambil daftar ujian CBT aktif / terjadwal
-  let rawUpcomingExams: any[] = [];
-  try {
-    rawUpcomingExams = await prisma.exam.findMany({
+  const rawUpcomingExams = await prisma.exam
+    .findMany({
       where: {
         status: { in: ['PUBLISHED', 'ACTIVE'] },
       },
@@ -176,11 +176,11 @@ export default async function PortalSiswa() {
         { createdAt: 'desc' },
       ],
       take: 12,
+    })
+    .catch((err) => {
+      console.error('Error querying rawUpcomingExams:', err);
+      return [];
     });
-  } catch (err) {
-    console.error('Error querying rawUpcomingExams:', err);
-    rawUpcomingExams = [];
-  }
 
   // Filter ujian yang relevan dengan kelas siswa (atau siswa telah memiliki attempt)
   const upcomingExams = rawUpcomingExams
@@ -191,9 +191,8 @@ export default async function PortalSiswa() {
     .slice(0, 6);
 
   // 1. Ambil seluruh data Mata Pelajaran Aktif dari Database Sekolah
-  let allActiveSubjects: any[] = [];
-  try {
-    allActiveSubjects = await prisma.subject.findMany({
+  const allActiveSubjects = await prisma.subject
+    .findMany({
       where: { status: 'ACTIVE' },
       include: {
         grades: {
@@ -207,14 +206,24 @@ export default async function PortalSiswa() {
         },
       },
       orderBy: [{ classTarget: 'asc' }, { code: 'asc' }],
+    })
+    .catch((err) => {
+      console.error('Error querying active subjects:', err);
+      return [];
     });
-  } catch (err) {
-    console.error('Error querying active subjects:', err);
-    allActiveSubjects = [];
-  }
 
   // 2. Filter HANYA mata pelajaran yang diperuntukkan bagi kelas siswa ini
   const classSubjects = allActiveSubjects.filter((s) => isClassTargetMatch(s.classTarget, studentClass));
+
+  // Otomatis rapikan nilai CBT lama yang nyasar ke kolom Tugas/UTS agar masuk murni ke kolom UAS
+  const rawStudentGradeRows = classSubjects
+    .map((s) => (s.grades && s.grades.length > 0 ? s.grades[0] : null))
+    .filter((row): row is NonNullable<typeof row> => Boolean(row));
+  const { rows: repairedStudentGrades } = await repairMisplacedCbtGradesInPlace(
+    rawStudentGradeRows,
+    'Auto-Repair CBT → UAS'
+  );
+  const repairedGradeById = new Map(repairedStudentGrades.map((r) => [r.id, r]));
 
   // 3. Susun Jadwal Pelajaran (Schedule) secara kronologis Senin - Jumat
   const dayOrder: Record<string, number> = {
@@ -248,7 +257,8 @@ export default async function PortalSiswa() {
 
   // 4. Susun Transkrip & Capaian Nilai Siswa per Mapel
   const grades = classSubjects.map((s) => {
-    const g = s.grades && s.grades.length > 0 ? s.grades[0] : null;
+    const rawG = s.grades && s.grades.length > 0 ? s.grades[0] : null;
+    const g = rawG ? repairedGradeById.get(rawG.id) || rawG : null;
     const assignment = Number(g?.assignment) || 0;
     const midExam = Number(g?.midExam) || 0;
     const finalExam = Number(g?.finalExam) || 0;
