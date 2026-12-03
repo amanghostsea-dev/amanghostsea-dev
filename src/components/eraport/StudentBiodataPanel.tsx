@@ -5,8 +5,12 @@ import {
   AlertCircle,
   Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
+  Loader2,
   Lock,
   Save,
   Search,
@@ -15,6 +19,7 @@ import {
   Upload,
   UserCheck,
   Users,
+  X,
 } from 'lucide-react';
 import {
   EReportStudentRow,
@@ -166,7 +171,7 @@ export default function StudentBiodataPanel({
     );
     onShowFeedback(
       'success',
-      `Data PPDB & akun otomatis diterapkan ke ${updatedCount} siswa kelas ${selectedClass}. Klik "Simpan Semua Biodata Kelas" untuk menyimpan permanen.`
+      `Data PPDB & akun otomatis diterapkan ke ${updatedCount} siswa kelas ${selectedClass}. Klik "Simpan Semua" untuk menyimpan permanen.`
     );
   };
 
@@ -198,7 +203,7 @@ export default function StudentBiodataPanel({
     setShowBatchAcceptedBar(false);
     onShowFeedback(
       'success',
-      `Data penerimaan diterapkan ke seluruh siswa kelas ${selectedClass}. Jangan lupa klik "Simpan Semua Biodata Kelas".`
+      `Data penerimaan diterapkan ke seluruh siswa kelas ${selectedClass}. Jangan lupa klik "Simpan Semua".`
     );
   };
 
@@ -260,7 +265,7 @@ export default function StudentBiodataPanel({
       onShowFeedback(
         matchedCount > 0 ? 'success' : 'error',
         matchedCount > 0
-          ? `Berhasil mengimpor biodata & NIS untuk ${matchedCount} dari ${parsedRows.length} baris! Klik "Simpan Semua Biodata Kelas" untuk menyimpan permanen.`
+          ? `Berhasil mengimpor biodata & NIS untuk ${matchedCount} dari ${parsedRows.length} baris! Klik "Simpan Semua" untuk menyimpan permanen.`
           : 'Tidak ada baris CSV yang cocok dengan NISN atau Nama Lengkap siswa di kelas ini.'
       );
     } catch {
@@ -270,41 +275,220 @@ export default function StudentBiodataPanel({
 
   return (
     <div className="space-y-4">
-      {/* Banner Status Otoritas Mutlak Wali Kelas */}
+      {/* Unified Command Deck: Otoritas Wali Kelas + Telemetry Progres + 5 Aksi Simetris */}
       {canEditBiodata ? (
-        <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/80 dark:bg-emerald-950/30 p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="p-2 rounded-lg bg-emerald-600 text-white shrink-0">
-              <UserCheck size={18} />
+        <div className="rounded-2xl border border-emerald-200/90 dark:border-emerald-800/60 bg-white dark:bg-slate-900 shadow-sm overflow-hidden">
+          {/* Header & Telemetry Bar */}
+          <div className="bg-gradient-to-r from-emerald-50/90 via-teal-50/50 to-indigo-50/60 dark:from-emerald-950/35 dark:via-slate-900 dark:to-indigo-950/25 p-4 border-b border-emerald-100 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-600 text-white flex items-center justify-center shrink-0 shadow-sm shadow-emerald-600/20">
+                <UserCheck size={19} />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-xs sm:text-sm font-extrabold text-emerald-950 dark:text-emerald-200">
+                    Akses Wali Kelas Resmi Terverifikasi — Kelas {selectedClass}
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 text-[10px] font-extrabold uppercase tracking-wider">
+                    Aktif
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                  Kelola, sinkronkan PPDB, impor CSV/Excel, dan simpan permanen <strong>Biodata Lengkap &amp; NIS</strong> siswa lintas semester.
+                </p>
+              </div>
             </div>
-            <div>
-              <h3 className="text-xs sm:text-sm font-extrabold text-emerald-900 dark:text-emerald-200">
-                Akses Wali Kelas Resmi Terverifikasi — Kelas {selectedClass}
-              </h3>
-              <p className="text-[11px] text-emerald-800/90 dark:text-emerald-300/90 mt-0.5">
-                Anda berwenang penuh mengisi, mengimpor, dan memperbarui <strong>Biodata Lengkap &amp; NIS</strong> siswa kelas{' '}
-                <strong>{selectedClass}</strong> secara permanen lintas semester.
-              </p>
+
+            {/* Live Progress Telemetry */}
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold shrink-0">
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-700 shadow-2xs">
+                <div className="w-16 h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-emerald-500 transition-all duration-300"
+                    style={{ width: `${Math.min(100, Math.max(0, classProgress.avgPercent))}%` }}
+                  />
+                </div>
+                <span className="text-indigo-700 dark:text-indigo-300 font-extrabold">
+                  {classProgress.avgPercent}% Lengkap
+                </span>
+              </div>
+
+              <span className="px-2.5 py-1.5 rounded-xl bg-white/95 dark:bg-slate-900/90 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 shadow-2xs">
+                Tersimpan: {classProgress.savedCount}/{students.length}
+              </span>
+
+              {classProgress.missingNisCount > 0 && (
+                <span className="px-2.5 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                  {classProgress.missingNisCount} Belum NIS
+                </span>
+              )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-            <span className="px-2.5 py-1 rounded-full bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200">
-              Tersimpan: {classProgress.savedCount}/{students.length}
-            </span>
-            <span className="px-2.5 py-1 rounded-full bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-indigo-700 dark:text-indigo-300">
-              Kelengkapan Rata-rata: {classProgress.avgPercent}%
-            </span>
-            {classProgress.missingNisCount > 0 && (
-              <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
-                {classProgress.missingNisCount} siswa belum isi NIS
-              </span>
+          {/* Grid 5 Aksi Simetris Rata Penuh Kiri-Kanan */}
+          <div className="p-3 sm:p-3.5 bg-slate-50/50 dark:bg-slate-900/60 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+              {/* 1. Tarik Data PPDB */}
+              <button
+                type="button"
+                disabled={isPending || students.length === 0}
+                onClick={handleApplyPpdbPrefillClass}
+                title={`Tarik data otomatis dari PPDB & akun untuk semua siswa kelas ${selectedClass}`}
+                className="group flex items-center gap-2 p-2 xl:p-2.5 rounded-xl bg-gradient-to-br from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 active:scale-[0.98] text-white shadow-sm shadow-sky-600/15 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed text-left h-full"
+              >
+                <div className="w-7 h-7 xl:w-8 xl:h-8 rounded-lg bg-white/15 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                  <Sparkles size={14} />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11.5px] xl:text-xs font-extrabold leading-tight truncate">Tarik Data PPDB</div>
+                  <div className="text-[10px] text-sky-100/90 truncate mt-0.5">Otomatis 1 Kelas</div>
+                </div>
+              </button>
+
+              {/* 2. Set Kolektif Diterima */}
+              <button
+                type="button"
+                disabled={isPending || students.length === 0}
+                onClick={() => setShowBatchAcceptedBar((v) => !v)}
+                title={`Atur kelas dan tanggal diterima secara kolektif untuk kelas ${selectedClass}`}
+                className={`group flex items-center justify-between gap-1.5 p-2 xl:p-2.5 rounded-xl border transition-all cursor-pointer active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-left h-full ${
+                  showBatchAcceptedBar
+                    ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm shadow-indigo-600/20'
+                    : 'bg-slate-900 hover:bg-slate-800 border-slate-900 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-700 text-white shadow-xs'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-7 h-7 xl:w-8 xl:h-8 rounded-lg bg-white/12 flex items-center justify-center shrink-0">
+                    <Users size={14} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[11.5px] xl:text-xs font-extrabold leading-tight truncate">Set Diterima</div>
+                    <div className="text-[10px] text-slate-300 truncate mt-0.5">Kolektif 1 Kelas</div>
+                  </div>
+                </div>
+                <ChevronDown
+                  size={13}
+                  className={`shrink-0 transition-transform duration-200 ${showBatchAcceptedBar ? 'rotate-180' : ''}`}
+                />
+              </button>
+
+              {/* 3. Unduh Template CSV */}
+              <button
+                type="button"
+                disabled={students.length === 0}
+                onClick={handleDownloadCsvTemplate}
+                title="Unduh template CSV resmi biodata & NIS siswa"
+                className="group flex items-center gap-2 p-2 xl:p-2.5 rounded-xl bg-white dark:bg-slate-800/90 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 shadow-2xs transition-all cursor-pointer active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-left h-full"
+              >
+                <div className="w-7 h-7 xl:w-8 xl:h-8 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 group-hover:bg-slate-200/70 transition-colors">
+                  <Download size={14} />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11.5px] xl:text-xs font-extrabold leading-tight truncate">Template CSV</div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">Format Baku</div>
+                </div>
+              </button>
+
+              {/* 4. Impor CSV / Excel */}
+              <button
+                type="button"
+                disabled={isPending || students.length === 0}
+                onClick={() => csvInputRef.current?.click()}
+                title="Impor file CSV atau Excel (.csv, .tsv, .txt) berisi biodata & NIS siswa"
+                className="group flex items-center gap-2 p-2 xl:p-2.5 rounded-xl bg-indigo-50/90 dark:bg-indigo-950/50 hover:bg-indigo-100/90 dark:hover:bg-indigo-900/60 border border-indigo-200 dark:border-indigo-800 text-indigo-900 dark:text-indigo-200 shadow-2xs transition-all cursor-pointer active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-left h-full"
+              >
+                <div className="w-7 h-7 xl:w-8 xl:h-8 rounded-lg bg-indigo-600/10 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                  <Upload size={14} />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11.5px] xl:text-xs font-extrabold leading-tight truncate">Impor Excel/CSV</div>
+                  <div className="text-[10px] text-indigo-600/80 dark:text-indigo-300/80 truncate mt-0.5">Biodata &amp; NIS</div>
+                </div>
+              </button>
+              <input
+                ref={csvInputRef}
+                type="file"
+                accept=".csv,.txt,.tsv"
+                onChange={handleImportCsvFile}
+                className="hidden"
+              />
+
+              {/* 5. Simpan Semua Biodata Kelas */}
+              <button
+                type="button"
+                disabled={isPending || students.length === 0}
+                onClick={onSaveAllBiodata}
+                className="group sm:col-span-2 lg:col-span-1 flex items-center gap-2 p-2 xl:p-2.5 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-[0.98] text-white shadow-md shadow-emerald-600/20 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed text-left h-full"
+              >
+                <div className="w-7 h-7 xl:w-8 xl:h-8 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+                  {isPending ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Save size={14} />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11.5px] xl:text-xs font-extrabold leading-tight truncate">
+                    Simpan Semua ({students.length})
+                  </div>
+                  <div className="text-[10px] text-emerald-100/90 truncate mt-0.5">
+                    {isPending ? 'Menyimpan...' : 'Simpan Permanen'}
+                  </div>
+                </div>
+              </button>
+            </div>
+
+            {showBatchAcceptedBar && (
+              <div className="p-3.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/35 border border-indigo-200/80 dark:border-indigo-800/60 flex flex-wrap items-end justify-between gap-3 animate-in fade-in slide-in-from-top-2 duration-200">
+                <div className="flex flex-wrap items-end gap-3 flex-1">
+                  <div className="min-w-[180px] flex-1 sm:flex-initial">
+                    <label className="block text-[11px] font-bold text-indigo-950 dark:text-indigo-200 mb-1">
+                      Diterima di Kelas (Kolektif)
+                    </label>
+                    <input
+                      type="text"
+                      value={batchAcceptedClass}
+                      onChange={(e) => setBatchAcceptedClass(e.target.value)}
+                      placeholder="Contoh: X TJKT 1"
+                      className="w-full px-3 py-1.5 text-xs rounded-lg border border-indigo-200 dark:border-indigo-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+                  <div className="min-w-[180px] flex-1 sm:flex-initial">
+                    <label className="block text-[11px] font-bold text-indigo-950 dark:text-indigo-200 mb-1">
+                      Pada Tanggal Diterima (Kolektif)
+                    </label>
+                    <input
+                      type="text"
+                      value={batchAcceptedDate}
+                      onChange={(e) => setBatchAcceptedDate(e.target.value)}
+                      placeholder="Contoh: 14 Juli 2025"
+                      className="w-full px-3 py-1.5 text-xs rounded-lg border border-indigo-200 dark:border-indigo-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleApplyBatchAccepted}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-bold shadow-xs transition-all cursor-pointer"
+                  >
+                    <UserCheck size={13} />
+                    <span>Terapkan ke {students.length} Siswa</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBatchAcceptedBar(false)}
+                  title="Tutup panel set kolektif"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800 transition cursor-pointer"
+                >
+                  <X size={15} />
+                </button>
+              </div>
             )}
           </div>
         </div>
       ) : (
-        <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/90 dark:bg-rose-950/30 p-4 flex items-start gap-3">
-          <div className="p-2 rounded-lg bg-rose-600 text-white shrink-0">
+        <div className="rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/90 dark:bg-rose-950/30 p-4 flex items-start gap-3">
+          <div className="p-2 rounded-xl bg-rose-600 text-white shrink-0">
             <Lock size={18} />
           </div>
           <div>
@@ -323,103 +507,6 @@ export default function StudentBiodataPanel({
               . Anda tetap dapat melihat kelengkapan data siswa untuk keperluan koordinasi.
             </p>
           </div>
-        </div>
-      )}
-
-      {/* Toolbar Aksi Massal Canggih (Khusus Wali Kelas) */}
-      {canEditBiodata && (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-sm space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={isPending || students.length === 0}
-                onClick={handleApplyPpdbPrefillClass}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-xs transition disabled:opacity-50"
-              >
-                <Sparkles size={13} /> Tarik Data PPDB (1 Kelas)
-              </button>
-
-              <button
-                type="button"
-                disabled={isPending || students.length === 0}
-                onClick={() => setShowBatchAcceptedBar((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold shadow-xs transition disabled:opacity-50"
-              >
-                <Users size={13} /> Set Kolektif Diterima (1 Kelas)
-              </button>
-
-              <button
-                type="button"
-                disabled={students.length === 0}
-                onClick={handleDownloadCsvTemplate}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 text-slate-700 dark:text-slate-200 text-xs font-bold transition"
-              >
-                <Download size={13} /> Unduh Template CSV
-              </button>
-
-              <button
-                type="button"
-                disabled={isPending || students.length === 0}
-                onClick={() => csvInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 text-indigo-700 dark:text-indigo-200 text-xs font-bold transition"
-              >
-                <Upload size={13} /> Impor CSV/Excel Biodata &amp; NIS
-              </button>
-              <input
-                ref={csvInputRef}
-                type="file"
-                accept=".csv,.txt,.tsv"
-                onChange={handleImportCsvFile}
-                className="hidden"
-              />
-            </div>
-
-            <button
-              type="button"
-              disabled={isPending || students.length === 0}
-              onClick={onSaveAllBiodata}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm transition disabled:opacity-50"
-            >
-              <Save size={14} /> Simpan Semua Biodata Kelas ({students.length})
-            </button>
-          </div>
-
-          {showBatchAcceptedBar && (
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex flex-wrap items-end gap-3">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
-                  Diterima di Kelas (Kolektif)
-                </label>
-                <input
-                  type="text"
-                  value={batchAcceptedClass}
-                  onChange={(e) => setBatchAcceptedClass(e.target.value)}
-                  placeholder="Contoh: X TJKT 1"
-                  className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-semibold"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
-                  Pada Tanggal Diterima (Kolektif)
-                </label>
-                <input
-                  type="text"
-                  value={batchAcceptedDate}
-                  onChange={(e) => setBatchAcceptedDate(e.target.value)}
-                  placeholder="Contoh: 14 Juli 2025"
-                  className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-semibold"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={handleApplyBatchAccepted}
-                className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
-              >
-                Terapkan ke {students.length} Siswa
-              </button>
-            </div>
-          )}
         </div>
       )}
 
@@ -517,62 +604,148 @@ export default function StudentBiodataPanel({
             </div>
           ) : (
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm space-y-5">
-              {/* Header Siswa Aktif + Tombol Simpan */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
-                      {activeStudent.biodata.fullName || activeStudent.studentName}
-                    </h2>
-                    {activeStudent.biodataCompletion?.isSaved ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                        <CheckCircle2 size={11} /> Tersimpan Permanen
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
-                        <AlertCircle size={11} /> Belum Disimpan Wali Kelas
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    NIS Sekolah:{' '}
-                    <strong className="font-mono text-slate-800 dark:text-slate-200">
-                      {activeStudent.biodata.nis || '-'}
-                    </strong>{' '}
-                    • NISN:{' '}
-                    <strong className="font-mono text-slate-800 dark:text-slate-200">
-                      {activeStudent.biodata.nisn || activeStudent.studentNis || '-'}
-                    </strong>{' '}
-                    • Kelengkapan:{' '}
-                    <strong>
-                      {activeStudent.biodataCompletion?.filled || 0}/
-                      {activeStudent.biodataCompletion?.total || 20} butir (
-                      {activeStudent.biodataCompletion?.percent || 0}%)
-                    </strong>
-                  </p>
-                </div>
+              {/* Header Siswa Aktif Modern + Kontrol Adaptif */}
+              {(() => {
+                const displayName = activeStudent.biodata.fullName || activeStudent.studentName;
+                const nameParts = displayName.trim().split(/\s+/).filter(Boolean);
+                const initials =
+                  nameParts.length >= 2
+                    ? `${nameParts[0][0]}${nameParts[1][0]}`.toUpperCase()
+                    : displayName.slice(0, 2).toUpperCase();
+                const currentIdx = students.findIndex(
+                  (s) => s.studentKey === activeStudent.studentKey
+                );
+                const comp = activeStudent.biodataCompletion || {
+                  filled: 0,
+                  total: 20,
+                  percent: 0,
+                  isSaved: false,
+                };
 
-                {canEditBiodata && (
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={isPending}
-                      onClick={handleApplyPpdbPrefillSingle}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 text-sky-700 dark:text-sky-200 text-xs font-bold transition"
-                    >
-                      <Sparkles size={13} /> Tarik Data PPDB Siswa
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isPending}
-                      onClick={() => onSaveSingleBiodata(activeStudent)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition disabled:opacity-50"
-                    >
-                      <Save size={14} /> Simpan Biodata Siswa Ini
-                    </button>
+                return (
+                  <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3.5 pb-4 border-b border-slate-200 dark:border-slate-800">
+                    {/* Kiri: Avatar Inisial + Nama + Telemetry Siswa */}
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-600 via-violet-600 to-purple-600 text-white font-black text-sm flex items-center justify-center shrink-0 shadow-md shadow-indigo-600/20 ring-2 ring-indigo-100 dark:ring-indigo-900/40">
+                        {initials}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+                            {displayName}
+                          </h2>
+                          {comp.isSaved ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold shrink-0">
+                              <CheckCircle2 size={11} /> Tersimpan
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[10px] font-bold shrink-0">
+                              <AlertCircle size={11} /> Belum Disimpan
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[11px]">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-mono">
+                            <span className="font-sans text-slate-400">NIS:</span>
+                            <strong className="text-slate-800 dark:text-white">
+                              {activeStudent.biodata.nis || '-'}
+                            </strong>
+                          </span>
+
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-mono">
+                            <span className="font-sans text-slate-400">NISN:</span>
+                            <strong className="text-slate-800 dark:text-white">
+                              {activeStudent.biodata.nisn || activeStudent.studentNis || '-'}
+                            </strong>
+                          </span>
+
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-indigo-50/90 dark:bg-indigo-950/50 border border-indigo-200/80 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 font-bold">
+                            <span className="w-10 h-1.5 rounded-full bg-indigo-200 dark:bg-indigo-900 overflow-hidden">
+                              <span
+                                className="block h-full rounded-full bg-indigo-600 dark:bg-indigo-400 transition-all"
+                                style={{ width: `${Math.min(100, Math.max(0, comp.percent))}%` }}
+                              />
+                            </span>
+                            <span>
+                              {comp.filled}/{comp.total} ({comp.percent}%)
+                            </span>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Kanan: Navigasi Cepat + 2 Tombol Aksi Adaptif */}
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full xl:w-auto shrink-0">
+                      {/* Navigasi Cepat Sebelum / Sesudah */}
+                      {students.length > 1 && (
+                        <div className="inline-flex items-center justify-between sm:justify-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={currentIdx <= 0}
+                            onClick={() => {
+                              if (currentIdx > 0) {
+                                onSelectStudent(students[currentIdx - 1].studentKey);
+                              }
+                            }}
+                            title="Siswa sebelumnya"
+                            className="p-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            <ChevronLeft size={14} />
+                          </button>
+                          <span className="px-2 text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                            {currentIdx >= 0 ? `${currentIdx + 1}/${students.length}` : `-/${students.length}`}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={currentIdx < 0 || currentIdx >= students.length - 1}
+                            onClick={() => {
+                              if (currentIdx >= 0 && currentIdx < students.length - 1) {
+                                onSelectStudent(students[currentIdx + 1].studentKey);
+                              }
+                            }}
+                            title="Siswa berikutnya"
+                            className="p-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            <ChevronRight size={14} />
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Kapsul Tombol Aksi Adaptif: 2 kolom sama lebar di layar kecil, pas kompak di kanan desktop */}
+                      {canEditBiodata && (
+                        <div className="grid grid-cols-2 sm:inline-flex items-center p-1 rounded-xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 gap-1.5 flex-1 sm:flex-initial">
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={handleApplyPpdbPrefillSingle}
+                            title={`Tarik data otomatis PPDB & akun untuk ${displayName}`}
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white dark:bg-slate-900 hover:bg-sky-50 dark:hover:bg-sky-950/60 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 text-xs font-bold shadow-2xs transition-all cursor-pointer active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                          >
+                            <Sparkles size={13} className="shrink-0 text-sky-600 dark:text-sky-400" />
+                            <span>Tarik PPDB</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => onSaveSingleBiodata(activeStudent)}
+                            title={`Simpan permanen biodata & NIS ${displayName}`}
+                            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.98] text-white text-xs font-extrabold shadow-sm shadow-indigo-600/20 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                          >
+                            {isPending ? (
+                              <Loader2 size={14} className="animate-spin shrink-0" />
+                            ) : (
+                              <Save size={14} className="shrink-0" />
+                            )}
+                            <span>{isPending ? 'Menyimpan...' : 'Simpan Siswa'}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                )}
-              </div>
+                );
+              })()}
 
               {/* A. IDENTITAS PRIBADI SISWA + PAS FOTO 3x4 */}
               <div className="grid grid-cols-1 md:grid-cols-12 gap-4">

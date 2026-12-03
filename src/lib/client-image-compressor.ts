@@ -13,6 +13,7 @@ export interface CompressImageOptions {
   maxHeight?: number;
   quality?: number;
   outputFormat?: 'image/png' | 'image/jpeg' | 'image/webp';
+  autoTrimAndCleanBackground?: boolean;
 }
 
 export interface CompressedImageResult {
@@ -43,6 +44,7 @@ export async function compressImageFile(
     maxHeight = 800,
     quality = 0.9,
     outputFormat = 'image/png',
+    autoTrimAndCleanBackground = false,
   } = options;
 
   // Jika SVG, tidak perlu di-resize lewat canvas karena sudah vektor
@@ -111,11 +113,22 @@ export async function compressImageFile(
       // Gambar gambar asli yang sudah di-rescale
       ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
 
+      let outputCanvas = canvas;
+      if (autoTrimAndCleanBackground) {
+        const trimmed = applyScanCleanupToCanvas(canvas);
+        outputCanvas = trimmed.canvas;
+        targetWidth = outputCanvas.width;
+        targetHeight = outputCanvas.height;
+      }
+
       // Tentukan format output: pertahankan transparansi
       const isJpeg = file.type === 'image/jpeg' || file.type === 'image/jpg';
-      const finalFormat = isJpeg && outputFormat === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+      const finalFormat =
+        autoTrimAndCleanBackground || !(isJpeg && outputFormat === 'image/jpeg')
+          ? 'image/png'
+          : 'image/jpeg';
 
-      const dataUrl = canvas.toDataURL(finalFormat, quality);
+      const dataUrl = outputCanvas.toDataURL(finalFormat, quality);
 
       // Hitung estimasi ukuran dari base64
       const base64Length = dataUrl.length - (dataUrl.indexOf(',') + 1);
@@ -139,4 +152,212 @@ export async function compressImageFile(
 
     img.src = objectUrl;
   });
+}
+
+export interface ScanTrimBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  hasContent: boolean;
+}
+
+/**
+ * Pure pixel buffer helper: turns neutral white/gray scanned paper background transparent
+ * while preserving colored stamps (even faint purple/blue) and dark ink strokes, then computes
+ * the tight non-empty bounding box so whitespace margins are cropped out.
+ */
+export function cleanAndFindTrimBounds(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  padding = 2
+): ScanTrimBounds {
+  let transparentCount = 0;
+  const totalPixels = width * height;
+  for (let i = 3; i < data.length; i += 4) {
+    if (data[i] < 245) transparentCount++;
+  }
+  const alreadyHasAlpha = totalPixels > 0 && transparentCount / totalPixels > 0.03;
+
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = (y * width + x) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      let a = data[idx + 3];
+
+      if (a > 0) {
+        const maxCh = Math.max(r, g, b);
+        const minCh = Math.min(r, g, b);
+        const chroma = maxCh - minCh;
+
+        if (!alreadyHasAlpha) {
+          if ((chroma <= 14 && minCh >= 224) || (chroma <= 18 && minCh >= 245)) {
+            a = 0;
+            data[idx + 3] = 0;
+          } else if (chroma <= 14 && minCh >= 190) {
+            const ratio = (224 - minCh) / (224 - 190);
+            a = Math.max(0, Math.min(255, Math.round(a * ratio)));
+            data[idx + 3] = a;
+          }
+        } else if (chroma <= 12 && minCh >= 246 && a > 220) {
+          // Strip stray pure-white matte border pixels if any
+          a = 0;
+          data[idx + 3] = 0;
+        }
+      }
+
+      if (a >= 16) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX < minX || maxY < minY) {
+    return { x: 0, y: 0, width, height, hasContent: false };
+  }
+
+  const cropX = Math.max(0, minX - padding);
+  const cropY = Math.max(0, minY - padding);
+  const cropMaxX = Math.min(width - 1, maxX + padding);
+  const cropMaxY = Math.min(height - 1, maxY + padding);
+  const cropW = cropMaxX - cropX + 1;
+  const cropH = cropMaxY - cropY + 1;
+
+  if (cropW < 8 || cropH < 8) {
+    return { x: 0, y: 0, width, height, hasContent: false };
+  }
+
+  return { x: cropX, y: cropY, width: cropW, height: cropH, hasContent: true };
+}
+
+function applyScanCleanupToCanvas(sourceCanvas: HTMLCanvasElement): {
+  canvas: HTMLCanvasElement;
+  changed: boolean;
+} {
+  const ctx = sourceCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return { canvas: sourceCanvas, changed: false };
+
+  const { width, height } = sourceCanvas;
+  if (width === 0 || height === 0) return { canvas: sourceCanvas, changed: false };
+
+  const imgData = ctx.getImageData(0, 0, width, height);
+  const bounds = cleanAndFindTrimBounds(imgData.data, width, height, 2);
+  ctx.putImageData(imgData, 0, 0);
+
+  if (!bounds.hasContent) {
+    return { canvas: sourceCanvas, changed: false };
+  }
+
+  const needsCrop =
+    bounds.x > 0 ||
+    bounds.y > 0 ||
+    bounds.width < width ||
+    bounds.height < height;
+
+  if (!needsCrop) {
+    return { canvas: sourceCanvas, changed: true };
+  }
+
+  const cropped = document.createElement('canvas');
+  cropped.width = bounds.width;
+  cropped.height = bounds.height;
+  const cCtx = cropped.getContext('2d');
+  if (!cCtx) return { canvas: sourceCanvas, changed: true };
+
+  cCtx.clearRect(0, 0, bounds.width, bounds.height);
+  cCtx.drawImage(
+    sourceCanvas,
+    bounds.x,
+    bounds.y,
+    bounds.width,
+    bounds.height,
+    0,
+    0,
+    bounds.width,
+    bounds.height
+  );
+
+  return { canvas: cropped, changed: true };
+}
+
+const processedScanCache = new Map<string, string>();
+const inFlightScanCache = new Map<string, Promise<string>>();
+
+export function getCachedCleanedScanUrl(srcUrl?: string | null): string | null {
+  if (!srcUrl) return null;
+  return processedScanCache.get(srcUrl) || null;
+}
+
+/**
+ * Runtime cleaner & auto-trimmer for already-uploaded signature/stamp images:
+ * removes white paper rectangle and tightly crops whitespace borders so scans
+ * render large and crisp without manual re-editing.
+ */
+export async function processScanImageDataUrl(srcUrl: string): Promise<string> {
+  if (!srcUrl || typeof window === 'undefined') return srcUrl;
+  const trimmedUrl = srcUrl.trim();
+  if (!trimmedUrl) return srcUrl;
+  if (trimmedUrl.startsWith('data:image/svg+xml') || trimmedUrl.toLowerCase().endsWith('.svg')) {
+    return trimmedUrl;
+  }
+
+  const cached = processedScanCache.get(trimmedUrl);
+  if (cached) return cached;
+
+  const existingPromise = inFlightScanCache.get(trimmedUrl);
+  if (existingPromise) return existingPromise;
+
+  const task = new Promise<string>((resolve) => {
+    const img = new Image();
+    if (!trimmedUrl.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (!w || !h) {
+          resolve(trimmedUrl);
+          return;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) {
+          resolve(trimmedUrl);
+          return;
+        }
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        const result = applyScanCleanupToCanvas(canvas);
+        const outUrl = result.canvas.toDataURL('image/png');
+        processedScanCache.set(trimmedUrl, outUrl);
+        resolve(outUrl);
+      } catch {
+        resolve(trimmedUrl);
+      } finally {
+        inFlightScanCache.delete(trimmedUrl);
+      }
+    };
+    img.onerror = () => {
+      inFlightScanCache.delete(trimmedUrl);
+      resolve(trimmedUrl);
+    };
+    img.src = trimmedUrl;
+  });
+
+  inFlightScanCache.set(trimmedUrl, task);
+  return task;
 }

@@ -1,9 +1,45 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { KopSuratConfig, DEFAULT_KOP_SURAT_CONFIG } from '@/app/admin/settings/types';
 import { formatTeacherIdentityPrint } from '@/lib/teacher-positions';
+import { getCachedCleanedScanUrl, processScanImageDataUrl } from '@/lib/client-image-compressor';
+
+function useCleanedScanUrl(rawUrl?: string | null): string | null {
+  const [cleanedUrl, setCleanedUrl] = useState<string | null>(() => {
+    if (!rawUrl || !rawUrl.trim()) return null;
+    return getCachedCleanedScanUrl(rawUrl.trim()) || rawUrl.trim();
+  });
+
+  useEffect(() => {
+    const trimmed = rawUrl?.trim();
+    if (!trimmed) {
+      setCleanedUrl(null);
+      return;
+    }
+
+    const cached = getCachedCleanedScanUrl(trimmed);
+    if (cached) {
+      setCleanedUrl(cached);
+      return;
+    }
+
+    setCleanedUrl(trimmed);
+    let active = true;
+    processScanImageDataUrl(trimmed).then((processed) => {
+      if (active && processed) {
+        setCleanedUrl(processed);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [rawUrl]);
+
+  return cleanedUrl;
+}
 
 /**
  * 🏛️ KOP SURAT RESMI KEDINASAN
@@ -216,31 +252,34 @@ export function CbtOfficialSignatures({
       <div className="pt-6 print:pt-4 print-avoid-break text-black font-serif text-[11px]">
         <div className="grid grid-cols-2 gap-8 text-center">
           <div className="flex flex-col items-center">
-            <div>Mengetahui,</div>
-            <div className="font-bold">Kepala Sekolah</div>
-            <div className="relative h-20 w-full max-w-[220px] flex items-center justify-center my-0.5">
-              {/* Cap Stempel Resmi jika diunggah admin */}
-              {cfg.stampUrl && cfg.stampUrl.trim() !== '' && (
-                <div className="absolute left-1 top-0 pointer-events-none z-10">
-                  <CbtDigitalStamp 
-                    schoolName={cfg.schoolName} 
-                    yayasanName={cfg.yayasanName} 
-                    stampUrl={cfg.stampUrl}
-                    size={76} 
+            <div className="inline-flex flex-col items-center text-center min-w-[210px]">
+              <div>Mengetahui,</div>
+              <div className="font-bold">Kepala Sekolah</div>
+              <div className="relative h-24 w-full flex items-center justify-center my-0.5">
+                {/* Cap Stempel Resmi jika diunggah admin */}
+                {cfg.stampUrl && cfg.stampUrl.trim() !== '' && (
+                  <div className="absolute left-1 top-1/2 -translate-y-1/2 pointer-events-none z-10">
+                    <CbtDigitalStamp 
+                      schoolName={cfg.schoolName} 
+                      yayasanName={cfg.yayasanName} 
+                      stampUrl={cfg.stampUrl}
+                      size={84} 
+                    />
+                  </div>
+                )}
+                {/* Tanda Tangan Kepala Sekolah (Adaptif & Proporsional dengan Nama) */}
+                <div className="z-20 w-full h-full flex items-center justify-center">
+                  <HeadmasterSignatureStroke 
+                    signatureUrl={cfg.signatureUrl} 
+                    maxWidth="100%" 
+                    maxHeight={94}
+                    fillWidth
                   />
                 </div>
-              )}
-              {/* Tanda Tangan Kepala Sekolah (Adaptif & Proporsional dengan Nama) */}
-              <div className="z-20 w-full h-full flex items-center justify-center">
-                <HeadmasterSignatureStroke 
-                  signatureUrl={cfg.signatureUrl} 
-                  maxWidth={210} 
-                  maxHeight={78} 
-                />
               </div>
+              <div className="font-bold underline text-xs whitespace-nowrap">{hName}</div>
+              <div className="text-[10px] text-slate-600">{formatTeacherIdentityPrint(hNip, 'NIP. -')}</div>
             </div>
-            <div className="font-bold underline text-xs">{hName}</div>
-            <div className="text-[10px] text-slate-600">{formatTeacherIdentityPrint(hNip, 'NIP. -')}</div>
           </div>
 
           <div className="flex flex-col items-center">
@@ -272,31 +311,34 @@ export function CbtOfficialSignatures({
       <div className="grid grid-cols-3 gap-4 text-center">
         {/* Kolom 1: Kepala Sekolah */}
         <div className="flex flex-col items-center">
-          <div>Mengetahui,</div>
-          <div className="font-bold">Kepala Sekolah</div>
-          <div className="relative h-20 w-full max-w-[200px] flex items-center justify-center my-0.5">
-            {/* Cap Stempel Resmi jika diunggah admin */}
-            {cfg.stampUrl && cfg.stampUrl.trim() !== '' && (
-              <div className="absolute left-0 top-0 pointer-events-none z-10">
-                <CbtDigitalStamp 
-                  schoolName={cfg.schoolName} 
-                  yayasanName={cfg.yayasanName} 
-                  stampUrl={cfg.stampUrl}
-                  size={74} 
+          <div className="inline-flex flex-col items-center text-center min-w-[190px]">
+            <div>Mengetahui,</div>
+            <div className="font-bold">Kepala Sekolah</div>
+            <div className="relative h-24 w-full flex items-center justify-center my-0.5">
+              {/* Cap Stempel Resmi jika diunggah admin */}
+              {cfg.stampUrl && cfg.stampUrl.trim() !== '' && (
+                <div className="absolute left-0 top-1/2 -translate-y-1/2 pointer-events-none z-10">
+                  <CbtDigitalStamp 
+                    schoolName={cfg.schoolName} 
+                    yayasanName={cfg.yayasanName} 
+                    stampUrl={cfg.stampUrl}
+                    size={82} 
+                  />
+                </div>
+              )}
+              {/* Tanda Tangan Kepala Sekolah (Adaptif & Proporsional dengan Nama) */}
+              <div className="z-20 w-full h-full flex items-center justify-center">
+                <HeadmasterSignatureStroke 
+                  signatureUrl={cfg.signatureUrl} 
+                  maxWidth="100%" 
+                  maxHeight={94}
+                  fillWidth
                 />
               </div>
-            )}
-            {/* Tanda Tangan Kepala Sekolah (Adaptif & Proporsional dengan Nama) */}
-            <div className="z-20 w-full h-full flex items-center justify-center">
-              <HeadmasterSignatureStroke 
-                signatureUrl={cfg.signatureUrl} 
-                maxWidth={190} 
-                maxHeight={76} 
-              />
             </div>
+            <div className="font-bold underline text-xs whitespace-nowrap">{hName}</div>
+            <div className="text-[10px] text-slate-600">{formatTeacherIdentityPrint(hNip, 'NIP. -')}</div>
           </div>
-          <div className="font-bold underline text-xs">{hName}</div>
-          <div className="text-[10px] text-slate-600">NIP. {hNip}</div>
         </div>
 
         {/* Kolom 2: Koordinator CBT */}
@@ -338,16 +380,20 @@ export function HeadmasterSignatureStroke({
   signatureUrl,
   className = '',
   size,
-  maxWidth = 200,
-  maxHeight = 78,
+  maxWidth = 240,
+  maxHeight = 104,
+  fillWidth = false,
 }: {
   signatureUrl?: string | null;
   className?: string;
   size?: { width?: number | string; height?: number | string };
   maxWidth?: number | string;
   maxHeight?: number | string;
+  fillWidth?: boolean;
 }) {
-  if (signatureUrl && signatureUrl.trim() !== '') {
+  const displayUrl = useCleanedScanUrl(signatureUrl);
+
+  if (displayUrl) {
     const style: React.CSSProperties = size
       ? { width: size.width, height: size.height }
       : { maxWidth, maxHeight, width: '100%', height: '100%' };
@@ -358,9 +404,9 @@ export function HeadmasterSignatureStroke({
         style={style}
       >
         <img 
-          src={signatureUrl} 
+          src={displayUrl} 
           alt="Tanda Tangan Resmi" 
-          className="w-auto h-auto max-w-full max-h-full object-contain filter contrast-125 drop-shadow-xs mix-blend-multiply"
+          className={`${fillWidth ? 'w-full h-full' : 'w-auto h-auto max-w-full max-h-full'} object-contain filter contrast-125 saturate-110 mix-blend-multiply`}
         />
       </div>
     );
@@ -386,16 +432,18 @@ export function CbtDigitalStamp({
   size?: number;
   className?: string;
 }) {
-  if (stampUrl && stampUrl.trim() !== '') {
+  const displayUrl = useCleanedScanUrl(stampUrl);
+
+  if (displayUrl) {
     return (
       <div 
         className={`pointer-events-none select-none flex items-center justify-center rotate-[-6deg] opacity-90 ${className}`}
         style={{ width: size, height: size }}
       >
         <img 
-          src={stampUrl} 
+          src={displayUrl} 
           alt="Stempel Resmi Sekolah" 
-          className="w-full h-full object-contain filter contrast-110 drop-shadow-xs mix-blend-multiply" 
+          className="w-full h-full object-contain filter contrast-115 saturate-110 mix-blend-multiply" 
         />
       </div>
     );

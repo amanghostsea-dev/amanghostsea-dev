@@ -2529,106 +2529,153 @@ export default function ERaportClient({
       {/* TAB 4: PRATINJAU & CETAK E-RAPORT RESMI */}
       {activeTab === 'cetak' && classData && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const idx = mergedStudents.findIndex(
-                    (s) => s.studentKey === activeStudent?.studentKey
-                  );
-                  if (idx > 0) setSelectedStudentKey(mergedStudents[idx - 1].studentKey);
-                }}
-                disabled={!activeStudent || mergedStudents[0]?.studentKey === activeStudent.studentKey}
-                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40"
-              >
-                <ChevronLeft size={16} />
-              </button>
+          {/* Control Bar Pratinjau & Cetak E-Raport Canggih */}
+          <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-gradient-to-br from-white via-slate-50/60 to-indigo-50/30 dark:from-slate-900 dark:via-slate-900 dark:to-indigo-950/20 p-3 sm:p-3.5 shadow-sm">
+            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
+              {/* Kiri & Tengah: Navigator Siswa + Opsi Dokumen */}
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Navigator Siswa Terpadu */}
+                <div className="inline-flex items-center p-1 rounded-xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 gap-1 max-w-full">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const idx = mergedStudents.findIndex(
+                        (s) => s.studentKey === activeStudent?.studentKey
+                      );
+                      if (idx > 0) setSelectedStudentKey(mergedStudents[idx - 1].studentKey);
+                    }}
+                    disabled={!activeStudent || mergedStudents[0]?.studentKey === activeStudent.studentKey}
+                    title="Siswa sebelumnya"
+                    className="p-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <ChevronLeft size={15} />
+                  </button>
 
-              <select
-                value={activeStudent?.studentKey || ''}
-                onChange={(e) => setSelectedStudentKey(e.target.value)}
-                className="px-3 py-2 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
-              >
-                {mergedStudents.map((st, idx) => (
-                  <option key={st.studentKey} value={st.studentKey}>
-                    {idx + 1}. {st.studentName} ({st.isPublishedToStudent ? 'Terbit' : 'Draft'})
-                  </option>
-                ))}
-              </select>
+                  <select
+                    value={activeStudent?.studentKey || ''}
+                    onChange={(e) => setSelectedStudentKey(e.target.value)}
+                    aria-label="Pilih siswa untuk pratinjau rapor"
+                    className="px-2.5 py-1.5 text-xs font-bold rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer max-w-[230px] sm:max-w-[260px] truncate"
+                  >
+                    {mergedStudents.map((st, idx) => (
+                      <option key={st.studentKey} value={st.studentKey}>
+                        {idx + 1}. {st.studentName} ({st.isPublishedToStudent ? 'Terbit' : 'Draft'})
+                      </option>
+                    ))}
+                  </select>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const idx = mergedStudents.findIndex(
-                    (s) => s.studentKey === activeStudent?.studentKey
-                  );
-                  if (idx >= 0 && idx < mergedStudents.length - 1) {
-                    setSelectedStudentKey(mergedStudents[idx + 1].studentKey);
-                  }
-                }}
-                disabled={
-                  !activeStudent ||
-                  mergedStudents[mergedStudents.length - 1]?.studentKey === activeStudent.studentKey
-                }
-                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40"
-              >
-                <ChevronRight size={16} />
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const idx = mergedStudents.findIndex(
+                        (s) => s.studentKey === activeStudent?.studentKey
+                      );
+                      if (idx >= 0 && idx < mergedStudents.length - 1) {
+                        setSelectedStudentKey(mergedStudents[idx + 1].studentKey);
+                      }
+                    }}
+                    disabled={
+                      !activeStudent ||
+                      mergedStudents[mergedStudents.length - 1]?.studentKey === activeStudent.studentKey
+                    }
+                    title="Siswa berikutnya"
+                    className="p-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <ChevronRight size={15} />
+                  </button>
 
-              {classData.settings.reportMode === 'hybrid' ? (
-                <label className="inline-flex items-center gap-1.5 ml-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={showRankingOnRaport}
-                    onChange={(e) => setShowRankingOnRaport(e.target.checked)}
-                    className="accent-indigo-600"
-                  />
-                  <span>Tampilkan Peringkat</span>
-                </label>
-              ) : (
-                <span className="inline-flex items-center gap-1 ml-2 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
-                  <CheckCircle2 size={13} /> Format Resmi Kurikulum Merdeka
-                </span>
-              )}
+                  {activeStudent && mergedStudents.length > 0 && (
+                    <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md bg-slate-200/70 dark:bg-slate-700/70 text-[10px] font-mono font-bold text-slate-600 dark:text-slate-300">
+                      {mergedStudents.findIndex((s) => s.studentKey === activeStudent.studentKey) + 1}/
+                      {mergedStudents.length}
+                    </span>
+                  )}
+                </div>
 
-              <label className="inline-flex items-center gap-1.5 ml-2 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/50 text-xs font-bold text-indigo-800 dark:text-indigo-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={includeBiodataOnPrint}
-                  onChange={(e) => setIncludeBiodataOnPrint(e.target.checked)}
-                  className="accent-indigo-600"
-                />
-                <span>Sertakan Lembar Biodata &amp; Identitas (Hal. Pembuka)</span>
-              </label>
-            </div>
+                {/* Opsi & Standar Format */}
+                <div className="inline-flex flex-wrap items-center gap-1.5">
+                  {classData.settings.reportMode === 'hybrid' ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowRankingOnRaport((v) => !v)}
+                      title="Tampilkan / sembunyikan peringkat kelas pada lembar rapor"
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all cursor-pointer active:scale-[0.98] ${
+                        showRankingOnRaport
+                          ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200'
+                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          showRankingOnRaport ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-600'
+                        }`}
+                      />
+                      <span>Peringkat: {showRankingOnRaport ? 'ON' : 'OFF'}</span>
+                    </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold whitespace-nowrap">
+                      <CheckCircle2 size={13} className="shrink-0" />
+                      <span>Kurikulum Merdeka</span>
+                    </span>
+                  )}
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={!activeStudent}
-                onClick={() => {
-                  setPrintMode('single');
-                  setShowRaportPrintModal(true);
-                }}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition"
-              >
-                <Printer size={14} />
-                <span>Cetak / Simpan PDF (Siswa Ini)</span>
-              </button>
+                  {/* Switch Toggle Canggih: Lembar Biodata Pembuka */}
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={includeBiodataOnPrint}
+                    onClick={() => setIncludeBiodataOnPrint((v) => !v)}
+                    title="Sertakan Lembar Biodata & Identitas Siswa sebagai Halaman Pembuka saat pratinjau/cetak"
+                    className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all cursor-pointer active:scale-[0.98] whitespace-nowrap ${
+                      includeBiodataOnPrint
+                        ? 'bg-indigo-50/90 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-700 text-indigo-800 dark:text-indigo-200 shadow-2xs'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span
+                      className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                        includeBiodataOnPrint ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-xs transition-transform ${
+                          includeBiodataOnPrint ? 'translate-x-3.5' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </span>
+                    <span>Hal. Biodata &amp; Identitas</span>
+                  </button>
+                </div>
+              </div>
 
-              <button
-                type="button"
-                disabled={mergedStudents.length === 0}
-                onClick={() => {
-                  setPrintMode('batch');
-                  setShowRaportPrintModal(true);
-                }}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition"
-              >
-                <FileText size={14} />
-                <span>Cetak Semua ({mergedStudents.length} Siswa)</span>
-              </button>
+              {/* Kanan: Dock Aksi Cetak / Ekspor PDF */}
+              <div className="flex items-center justify-end gap-2 pt-2 xl:pt-0 border-t xl:border-t-0 border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  disabled={!activeStudent}
+                  onClick={() => {
+                    setPrintMode('single');
+                    setShowRaportPrintModal(true);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.98] text-white text-xs font-extrabold shadow-md shadow-indigo-600/20 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                >
+                  <Printer size={14} className="shrink-0" />
+                  <span>Cetak / PDF (Siswa Ini)</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={mergedStudents.length === 0}
+                  onClick={() => {
+                    setPrintMode('batch');
+                    setShowRaportPrintModal(true);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-[0.98] text-white text-xs font-extrabold shadow-md shadow-emerald-600/20 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                >
+                  <FileText size={14} className="shrink-0" />
+                  <span>Cetak Semua ({mergedStudents.length} Siswa)</span>
+                </button>
+              </div>
             </div>
           </div>
 

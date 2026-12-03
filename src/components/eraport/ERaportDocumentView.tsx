@@ -359,32 +359,35 @@ export default function ERaportDocumentView({
             </div>
 
             <div className="flex flex-col items-center text-center pr-4">
-              <div>
-                {city}, {b?.acceptedDate || dateText}
-              </div>
-              <div className="font-bold">Kepala {cfg.schoolName}</div>
-              <div className="relative h-20 w-56 flex items-center justify-center my-0.5">
-                {cfg.stampUrl && cfg.stampUrl.trim() !== '' && (
-                  <div className="absolute left-0 top-0 pointer-events-none z-10">
-                    <CbtDigitalStamp
-                      schoolName={cfg.schoolName}
-                      yayasanName={cfg.yayasanName}
-                      stampUrl={cfg.stampUrl}
-                      size={74}
+              <div className="inline-flex flex-col items-center text-center min-w-[220px]">
+                <div>
+                  {city}, {b?.acceptedDate || dateText}
+                </div>
+                <div className="font-bold whitespace-nowrap">Kepala {cfg.schoolName}</div>
+                <div className="relative h-[108px] w-full flex items-center justify-center my-1">
+                  {cfg.stampUrl && cfg.stampUrl.trim() !== '' && (
+                    <div className="absolute left-0 top-1/2 -translate-y-1/2 pointer-events-none z-10">
+                      <CbtDigitalStamp
+                        schoolName={cfg.schoolName}
+                        yayasanName={cfg.yayasanName}
+                        stampUrl={cfg.stampUrl}
+                        size={86}
+                      />
+                    </div>
+                  )}
+                  <div className="z-20 w-full h-full flex items-center justify-center">
+                    <HeadmasterSignatureStroke
+                      signatureUrl={cfg.signatureUrl}
+                      maxWidth="100%"
+                      maxHeight={106}
+                      fillWidth
                     />
                   </div>
-                )}
-                <div className="z-20 w-full h-full flex items-center justify-center">
-                  <HeadmasterSignatureStroke
-                    signatureUrl={cfg.signatureUrl}
-                    maxWidth={190}
-                    maxHeight={74}
-                  />
                 </div>
-              </div>
-              <div className="font-bold underline text-xs">{signatories.headmasterName}</div>
-              <div className="text-[10px] text-slate-700">
-                {formatTeacherIdentityPrint(signatories.headmasterNip, 'NIP. -')}
+                <div className="font-bold underline text-xs whitespace-nowrap">{signatories.headmasterName}</div>
+                <div className="text-[10px] text-slate-700">
+                  {formatTeacherIdentityPrint(signatories.headmasterNip, 'NIP. -')}
+                </div>
               </div>
             </div>
           </div>
@@ -833,30 +836,33 @@ export default function ERaportDocumentView({
           </div>
 
           <div className="mt-4 flex flex-col items-center text-center">
-            <div>Mengetahui,</div>
-            <div className="font-bold">Kepala {cfg.schoolName}</div>
-            <div className="relative h-20 w-56 flex items-center justify-center my-0.5">
-              {cfg.stampUrl && cfg.stampUrl.trim() !== '' && (
-                <div className="absolute left-0 top-0 pointer-events-none z-10">
-                  <CbtDigitalStamp
-                    schoolName={cfg.schoolName}
-                    yayasanName={cfg.yayasanName}
-                    stampUrl={cfg.stampUrl}
-                    size={74}
+            <div className="inline-flex flex-col items-center text-center min-w-[220px]">
+              <div>Mengetahui,</div>
+              <div className="font-bold whitespace-nowrap">Kepala {cfg.schoolName}</div>
+              <div className="relative h-[112px] w-full flex items-center justify-center my-1">
+                {cfg.stampUrl && cfg.stampUrl.trim() !== '' && (
+                  <div className="absolute left-0 top-1/2 -translate-y-1/2 pointer-events-none z-10">
+                    <CbtDigitalStamp
+                      schoolName={cfg.schoolName}
+                      yayasanName={cfg.yayasanName}
+                      stampUrl={cfg.stampUrl}
+                      size={88}
+                    />
+                  </div>
+                )}
+                <div className="z-20 w-full h-full flex items-center justify-center">
+                  <HeadmasterSignatureStroke
+                    signatureUrl={cfg.signatureUrl}
+                    maxWidth="100%"
+                    maxHeight={110}
+                    fillWidth
                   />
                 </div>
-              )}
-              <div className="z-20 w-full h-full flex items-center justify-center">
-                <HeadmasterSignatureStroke
-                  signatureUrl={cfg.signatureUrl}
-                  maxWidth={200}
-                  maxHeight={76}
-                />
               </div>
-            </div>
-            <div className="font-bold underline text-xs">{signatories.headmasterName}</div>
-            <div className="text-[10px] text-slate-700">
-              {formatTeacherIdentityPrint(signatories.headmasterNip, 'NIP. -')}
+              <div className="font-bold underline text-xs whitespace-nowrap">{signatories.headmasterName}</div>
+              <div className="text-[10px] text-slate-700">
+                {formatTeacherIdentityPrint(signatories.headmasterNip, 'NIP. -')}
+              </div>
             </div>
           </div>
         </div>

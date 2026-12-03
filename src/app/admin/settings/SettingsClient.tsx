@@ -709,7 +709,11 @@ export default function SettingsClient(props: { initialData: any }) {
                                 const file = e.target.files?.[0];
                                 if (file) {
                                   try {
-                                    const res = await compressImageFile(file, { maxWidth: 800, maxHeight: 800 });
+                                    const res = await compressImageFile(file, {
+                                      maxWidth: 800,
+                                      maxHeight: 800,
+                                      autoTrimAndCleanBackground: true,
+                                    });
                                     setKopSurat(prev => ({ ...prev, stampUrl: res.dataUrl }));
                                   } catch (err: any) {
                                     alert(err.message || 'Gagal memproses gambar stempel');
@@ -758,7 +762,11 @@ export default function SettingsClient(props: { initialData: any }) {
                                 const file = e.target.files?.[0];
                                 if (file) {
                                   try {
-                                    const res = await compressImageFile(file, { maxWidth: 800, maxHeight: 800 });
+                                    const res = await compressImageFile(file, {
+                                      maxWidth: 800,
+                                      maxHeight: 800,
+                                      autoTrimAndCleanBackground: true,
+                                    });
                                     setKopSurat(prev => ({ ...prev, signatureUrl: res.dataUrl }));
                                   } catch (err: any) {
                                     alert(err.message || 'Gagal memproses gambar tanda tangan');

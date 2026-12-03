@@ -200,7 +200,11 @@ export default function CbtParticipantCardModal({
 
     setIsCompressingStamp(true);
     try {
-      const res = await compressImageFile(file, { maxWidth: 800, maxHeight: 800 });
+      const res = await compressImageFile(file, {
+        maxWidth: 800,
+        maxHeight: 800,
+        autoTrimAndCleanBackground: true,
+      });
       setStampPreview(res.dataUrl);
       setKopConfig(prev => ({ ...prev, stampUrl: res.dataUrl }));
       setStampCompressionBadge(`✓ Dioptimalkan: ${res.formattedCompressedSize} (asli: ${res.formattedOriginalSize})`);
@@ -223,7 +227,11 @@ export default function CbtParticipantCardModal({
 
     setIsCompressingSig(true);
     try {
-      const res = await compressImageFile(file, { maxWidth: 800, maxHeight: 800 });
+      const res = await compressImageFile(file, {
+        maxWidth: 800,
+        maxHeight: 800,
+        autoTrimAndCleanBackground: true,
+      });
       setSignaturePreview(res.dataUrl);
       setKopConfig(prev => ({ ...prev, signatureUrl: res.dataUrl }));
       setSignatureCompressionBadge(`✓ Dioptimalkan: ${res.formattedCompressedSize} (asli: ${res.formattedOriginalSize})`);
@@ -1511,24 +1519,25 @@ function SingleParticipantCard({
           </div>
 
           {/* Signature & Stamp Overlapping Area */}
-          <div className="relative h-6 w-24 flex items-center justify-center my-0.5">
+          <div className="relative h-8 w-full flex items-center justify-center my-0.5">
             {/* Stempel Basah Resmi Sekolah: HANYA MUNCUL JIKA ADA GAMBAR YANG DIUNGGAH ADMIN */}
             {showStamp && kopConfig.stampUrl && kopConfig.stampUrl.trim() !== '' && (
-              <div className="absolute -left-5 -top-2 pointer-events-none z-10">
+              <div className="absolute -left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10">
                 <CbtDigitalStamp
                   schoolName={kopConfig.schoolName}
                   yayasanName={kopConfig.yayasanName}
                   stampUrl={kopConfig.stampUrl}
-                  size={38}
+                  size={40}
                 />
               </div>
             )}
 
             {/* Coretan Tanda Tangan Kepala Sekolah (Hanya jika diunggah admin) */}
-            <div className="z-20">
+            <div className="z-20 w-full h-full flex items-center justify-center">
               <HeadmasterSignatureStroke
                 signatureUrl={kopConfig.signatureUrl}
-                size={{ width: 72, height: 24 }}
+                size={{ width: '100%', height: 32 }}
+                fillWidth
               />
             </div>
           </div>
