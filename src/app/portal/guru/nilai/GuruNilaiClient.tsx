@@ -141,6 +141,7 @@ export default function GuruNilaiClient({
   const [isLoadingSubject, setIsLoadingSubject] = useState(false);
   const [isRefreshingCached, setIsRefreshingCached] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [selectedClassFilter, setSelectedClassFilter] = useState<string>('ALL');
   const [isSaving, setIsSaving] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [repairOnSync, setRepairOnSync] = useState(true);
@@ -250,6 +251,7 @@ export default function GuruNilaiClient({
 
     const reqId = ++latestRequestRef.current;
     setSelectedSubjectId(newSubjectId);
+    setSelectedClassFilter('ALL');
 
     if (typeof window !== 'undefined') {
       window.history.replaceState(null, '', `/portal/guru/nilai?subjectId=${encodeURIComponent(newSubjectId)}`);
@@ -716,12 +718,27 @@ export default function GuruNilaiClient({
     window.print();
   };
 
-  // Filtered grades by search
-  const filteredGrades = grades.filter(
-    (g) =>
-      g.studentName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (g.studentNis && g.studentNis.includes(searchTerm))
+  // Class breakdown for multi-class subjects
+  const classCountMap = new Map<string, number>();
+  for (const g of grades) {
+    const cls = (g.studentClass || '').trim();
+    if (cls) classCountMap.set(cls, (classCountMap.get(cls) || 0) + 1);
+  }
+  const classFilterOptions = Array.from(classCountMap.entries()).sort((a, b) =>
+    a[0].localeCompare(b[0])
   );
+
+  // Filtered grades by class & search
+  const filteredGrades = grades.filter((g) => {
+    const matchesClass =
+      selectedClassFilter === 'ALL' || (g.studentClass || '').trim() === selectedClassFilter;
+    if (!matchesClass) return false;
+    return (
+      g.studentName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (g.studentNis && g.studentNis.includes(searchTerm)) ||
+      (g.studentClass && g.studentClass.toLowerCase().includes(searchTerm.toLowerCase()))
+    );
+  });
 
   // Statistics (disinkronkan dengan formula proporsional Kurikulum Merdeka E-Raport)
   const totalStudents = grades.length;
@@ -861,41 +878,76 @@ export default function GuruNilaiClient({
       </div>
 
       {/* Subject Selector & Quick Filter */}
-      <div className="bg-white dark:bg-gray-900 p-5 rounded-3xl border border-gray-100 dark:border-gray-800 shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
-        <div className="flex-1">
-          <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1.5 uppercase tracking-wider">
-            Pilih Mata Pelajaran Yang Diampu
-          </label>
-          <div className="relative">
-            <select
-              value={selectedSubjectId}
-              onChange={(e) => handleSubjectChange(e.target.value)}
-              className="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl text-sm font-bold text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-            >
-              {subjects.map((s) => (
-                <option key={s.id} value={s.id}>
-                  [{s.code}] {s.name} — Kelas {s.classTarget} (Guru: {s.teacherName || 'Belum diplot'})
-                </option>
-              ))}
-            </select>
+      <div className="bg-white dark:bg-gray-900 p-5 rounded-3xl border border-gray-100 dark:border-gray-800 shadow-sm space-y-3">
+        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
+          <div className="flex-1">
+            <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1.5 uppercase tracking-wider">
+              Pilih Mata Pelajaran Yang Diampu
+            </label>
+            <div className="relative">
+              <select
+                value={selectedSubjectId}
+                onChange={(e) => handleSubjectChange(e.target.value)}
+                className="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl text-sm font-bold text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              >
+                {subjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    [{s.code}] {s.name} — Kelas {s.classTarget} (Guru: {s.teacherName || 'Belum diplot'})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="w-full md:w-72">
+            <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1.5 uppercase tracking-wider">
+              Cari Nama / NISN / Kelas
+            </label>
+            <div className="relative">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" size={17} />
+              <input
+                type="text"
+                placeholder="Ketik nama atau kelas..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="w-full pl-10 pr-4 py-2.5 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl text-xs sm:text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
           </div>
         </div>
 
-        <div className="w-full md:w-72">
-          <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1.5 uppercase tracking-wider">
-            Cari Nama / NISN Siswa
-          </label>
-          <div className="relative">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" size={17} />
-            <input
-              type="text"
-              placeholder="Ketik nama siswa..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-10 pr-4 py-2.5 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl text-xs sm:text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-            />
+        {classFilterOptions.length > 1 && (
+          <div className="pt-2.5 border-t border-gray-100 dark:border-gray-800 flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mr-1">
+              Filter Kelas Mapel Gabungan:
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedClassFilter('ALL')}
+              className={`px-3 py-1 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                selectedClassFilter === 'ALL'
+                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                  : 'bg-gray-50 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:bg-gray-100'
+              }`}
+            >
+              Semua Kelas ({grades.length})
+            </button>
+            {classFilterOptions.map(([clsName, count]) => (
+              <button
+                key={clsName}
+                type="button"
+                onClick={() => setSelectedClassFilter(clsName)}
+                className={`px-3 py-1 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  selectedClassFilter === clsName
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                    : 'bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100'
+                }`}
+              >
+                {clsName} ({count})
+              </button>
+            ))}
           </div>
-        </div>
+        )}
       </div>
 
       {/* Stats Summary */}
@@ -1312,9 +1364,16 @@ export default function GuruNilaiClient({
                             </span>
                           )}
                         </div>
-                        <span className="text-xs text-gray-400 font-mono block">
-                          NIS: {g.studentNis || '10293847'}
-                        </span>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs text-gray-400 font-mono">
+                            NIS: {g.studentNis || '10293847'}
+                          </span>
+                          {g.studentClass && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200/80 dark:border-purple-800 text-[10px] font-bold">
+                              {g.studentClass}
+                            </span>
+                          )}
+                        </div>
                         {susulanInfo && (
                           <div
                             title={susulanInfo.teacherNotice}

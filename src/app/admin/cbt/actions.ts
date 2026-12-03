@@ -11,6 +11,7 @@ import {
 } from '@/lib/cbt-susulan';
 import {
   computeAttemptScoreFromQuestions,
+  ensureSubjectsCoverExamClasses,
   syncExamAttemptsBatchToGrades,
   syncSingleStudentExamToGrade,
 } from '@/lib/cbt-grade-sync';
@@ -690,10 +691,19 @@ export async function createExam(data: {
       },
     });
 
+    await ensureSubjectsCoverExamClasses({
+      examSubject: exam.subject,
+      classTarget: exam.classTarget,
+      authorName: exam.authorName,
+    }).catch((err) => console.error('ensureSubjectsCoverExamClasses (createExam):', err));
+
     revalidatePath('/admin/cbt');
+    revalidatePath('/admin/mapel');
     revalidatePath('/portal/siswa/cbt');
     revalidatePath('/portal/siswa');
     revalidatePath('/portal/pengawas/cbt');
+    revalidatePath('/portal/guru/nilai');
+    revalidatePath('/portal/guru/eraport');
     return { success: true, data: exam };
   } catch (error: unknown) {
     return { error: getActionErrorMessage(error) };
@@ -794,12 +804,21 @@ export async function updateExam(
       },
     });
 
+    await ensureSubjectsCoverExamClasses({
+      examSubject: updated.subject,
+      classTarget: updated.classTarget,
+      authorName: updated.authorName,
+    }).catch((err) => console.error('ensureSubjectsCoverExamClasses (updateExam):', err));
+
     revalidatePath('/admin/cbt');
+    revalidatePath('/admin/mapel');
     revalidatePath(`/admin/cbt/${id}`);
     revalidatePath('/portal/siswa/cbt');
     revalidatePath(`/portal/siswa/cbt/${id}`);
     revalidatePath('/portal/siswa');
     revalidatePath('/portal/pengawas/cbt');
+    revalidatePath('/portal/guru/nilai');
+    revalidatePath('/portal/guru/eraport');
     return { success: true, data: updated };
   } catch (error: unknown) {
     return { error: getActionErrorMessage(error) };
@@ -945,10 +964,18 @@ export async function batchCreateExamsWithSchedule(
         },
       });
       created.push(exam);
+      await ensureSubjectsCoverExamClasses({
+        examSubject: exam.subject,
+        classTarget: exam.classTarget,
+        authorName: exam.authorName,
+      }).catch((err) => console.error('ensureSubjectsCoverExamClasses (batchCreate):', err));
     }
 
     revalidatePath('/admin/cbt');
+    revalidatePath('/admin/mapel');
     revalidatePath('/portal/siswa/cbt');
+    revalidatePath('/portal/guru/nilai');
+    revalidatePath('/portal/guru/eraport');
     revalidatePath('/portal/siswa');
     return { success: true, count: created.length, data: created };
   } catch (error: unknown) {

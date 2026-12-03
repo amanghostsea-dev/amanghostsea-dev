@@ -3,9 +3,9 @@
  * Keeps Subject codes human-readable and aligned with subject name + classTarget.
  */
 
-import { isClassTargetMatch } from './cbt-schedule';
+import { isClassOverlap, isClassTargetMatch } from './cbt-schedule';
 
-function resolveSubjectPrefix(rawName: string): string {
+export function resolveSubjectPrefix(rawName: string): string {
   const upper = (rawName || '').toUpperCase().trim();
   if (!upper) return 'MPL';
 
@@ -191,6 +191,7 @@ export function isUasExamTitle(title?: string | null): boolean {
 /**
  * Class-aware Subject matcher: prevents grades from landing in another class's subject
  * even when subjects share names (e.g. Informatika, Sejarah, DPK, Bahasa Inggris).
+ * Handles both single student classes ("X DKV 1") and comma-separated multi-class targets ("X MPLB 1, X DKV 1").
  */
 export function findBestSubjectMatch<T extends SubjectMatchCandidate>(
   subjects: T[],
@@ -207,7 +208,11 @@ export function findBestSubjectMatch<T extends SubjectMatchCandidate>(
     !/^(semua kelas|semua siswa|all|seluruh kelas)$/i.test(targetClassClean);
 
   const scoped = isConcreteClass
-    ? activeSubjects.filter((s) => isClassTargetMatch(s.classTarget, targetClassClean))
+    ? activeSubjects.filter(
+        (s) =>
+          isClassTargetMatch(s.classTarget, targetClassClean) ||
+          isClassOverlap(s.classTarget, targetClassClean)
+      )
     : activeSubjects;
 
   if (scoped.length === 0) return null;
@@ -216,19 +221,37 @@ export function findBestSubjectMatch<T extends SubjectMatchCandidate>(
   const queryUpper = cleanQuery.toUpperCase();
   const queryPrefix = resolveSubjectPrefix(cleanQuery);
 
-  const exact = scoped.find(
-    (s) =>
-      s.code.trim().toUpperCase() === queryUpper ||
-      normalizeSubjectLabel(s.name) === normQuery
-  );
-  if (exact) return exact;
+  // Rank candidates by class specificity FIRST (specific class > level-wide > "Semua Kelas"),
+  // then by subject-name fidelity (exact code/name > same prefix > substring match).
+  const classSpecificityScore = (s: T): number => {
+    if (!isConcreteClass) return 0;
+    const ct = (s.classTarget || '').trim().toLowerCase();
+    if (!ct || ct === 'semua kelas' || ct === 'semua siswa' || ct === 'all' || ct === 'seluruh kelas') {
+      return 0;
+    }
+    if (ct.startsWith('semua kelas')) return 1;
+    return isClassTargetMatch(s.classTarget, targetClassClean) ? 3 : 2;
+  };
 
-  const byPrefix = scoped.find((s) => resolveSubjectPrefix(s.name) === queryPrefix);
-  if (byPrefix) return byPrefix;
-
-  const bySubstring = scoped.find((s) => {
+  const nameMatchScore = (s: T): number => {
     const normSubj = normalizeSubjectLabel(s.name);
-    return normSubj.includes(normQuery) || normQuery.includes(normSubj);
-  });
-  return bySubstring || null;
+    if (s.code.trim().toUpperCase() === queryUpper || normSubj === normQuery) return 3;
+    if (resolveSubjectPrefix(s.name) === queryPrefix) return 2;
+    if (normSubj.includes(normQuery) || normQuery.includes(normSubj)) return 1;
+    return 0;
+  };
+
+  const ranked = scoped
+    .map((s) => ({
+      subject: s,
+      nameScore: nameMatchScore(s),
+      classScore: classSpecificityScore(s),
+    }))
+    .filter((item) => item.nameScore > 0)
+    .sort((a, b) => {
+      if (b.classScore !== a.classScore) return b.classScore - a.classScore;
+      return b.nameScore - a.nameScore;
+    });
+
+  return ranked[0]?.subject || null;
 }

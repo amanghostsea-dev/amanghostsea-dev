@@ -4,7 +4,7 @@ import prisma from '@/lib/prisma';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
-import { isClassTargetMatch } from '@/lib/cbt-schedule';
+import { isClassOverlap, isClassTargetMatch } from '@/lib/cbt-schedule';
 import { syncExamAttemptsBatchToGrades, repairMisplacedCbtGradesInPlace } from '@/lib/cbt-grade-sync';
 import { findBestSubjectMatch } from '@/lib/subject-code';
 import {
@@ -705,6 +705,7 @@ export async function syncSubjectCbtToUasAction(
     const matchedExams = exams.filter((ex) => {
       if (!ex.attempts || ex.attempts.length === 0) return false;
       const classOverlap =
+        isClassOverlap(ex.classTarget, auth.subject.classTarget) ||
         isClassTargetMatch(ex.classTarget, auth.subject.classTarget) ||
         isClassTargetMatch(auth.subject.classTarget, ex.classTarget);
       if (!classOverlap) return false;

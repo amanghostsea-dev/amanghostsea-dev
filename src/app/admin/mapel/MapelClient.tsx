@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { generateSmartSubjectCode } from '@/lib/subject-code';
+import { isClassTargetMatch, parseClassTargets } from '@/lib/cbt-schedule';
 import { 
   saveSubject, 
   plotTeacher, 
@@ -137,6 +138,7 @@ export default function MapelClient({
   const [formCategory, setFormCategory] = useState('Muatan Kejuruan');
   const [formJurusan, setFormJurusan] = useState(jurusans[0]?.code || 'TJKT');
   const [formClassTarget, setFormClassTarget] = useState(classTargets.find((c) => c !== 'Semua Kelas') || 'XI TJKT 1');
+  const [formClassMode, setFormClassMode] = useState<'single' | 'multi'>('single');
   const [formTeacherId, setFormTeacherId] = useState('');
   const [formTeacherName, setFormTeacherName] = useState('');
   const [formDay, setFormDay] = useState('Senin');
@@ -154,6 +156,9 @@ export default function MapelClient({
 
   const handleFormJurusanChange = (code: string) => {
     setFormJurusan(code);
+    if (formClassMode === 'multi') {
+      return;
+    }
     let nextTarget = 'Semua Kelas';
     if (code !== 'ALL') {
       nextTarget =
@@ -166,8 +171,26 @@ export default function MapelClient({
     }
   };
 
+  const toggleMultiClassItem = (cls: string) => {
+    const currentList = parseClassTargets(formClassTarget).filter(
+      (c) => c !== 'Semua Kelas' && !/^semua/i.test(c)
+    );
+    const exists = currentList.some((c) => c.toLowerCase() === cls.toLowerCase());
+    const nextList = exists
+      ? currentList.filter((c) => c.toLowerCase() !== cls.toLowerCase())
+      : [...currentList, cls];
+    const nextTarget =
+      nextList.length > 0
+        ? nextList.join(', ')
+        : classTargets.find((c) => c !== 'Semua Kelas') || 'X TJKT 1';
+    setFormClassTarget(nextTarget);
+    if (!editingSubject && !codeManuallyEdited && formName.trim()) {
+      setFormCode(suggestSubjectCode(formName, nextTarget, null));
+    }
+  };
+
   const modalClassOptions = useMemo(() => {
-    if (formJurusan === 'ALL') {
+    if (formJurusan === 'ALL' || formClassMode === 'multi') {
       return classTargets;
     }
     const filtered = classTargets.filter((c) => 
@@ -175,7 +198,12 @@ export default function MapelClient({
     );
     if (filtered.length > 0) return filtered;
     return [`X ${formJurusan} 1`, `XI ${formJurusan} 1`, `XII ${formJurusan} 1`];
-  }, [classTargets, formJurusan]);
+  }, [classTargets, formJurusan, formClassMode]);
+
+  const specificClassChips = useMemo(
+    () => classTargets.filter((c) => c !== 'Semua Kelas' && !/^semua/i.test(c)),
+    [classTargets]
+  );
 
   const [loading, setLoading] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -192,7 +220,10 @@ export default function MapelClient({
       s.code.toLowerCase().includes(search.toLowerCase()) ||
       (s.teacherName && s.teacherName.toLowerCase().includes(search.toLowerCase()));
 
-    const matchesClass = selectedClass === 'ALL' || s.classTarget === selectedClass;
+    const matchesClass =
+      selectedClass === 'ALL' ||
+      s.classTarget === selectedClass ||
+      isClassTargetMatch(s.classTarget, selectedClass);
     const matchesCategory = selectedCategory === 'ALL' || s.category === selectedCategory;
     const matchesTeacher =
       !isSuperAdmin ||
@@ -218,6 +249,7 @@ export default function MapelClient({
     setFormJurusan(defaultJurusan);
     const defaultClass = classTargets.find((c) => c !== 'Semua Kelas' && c.toUpperCase().includes(defaultJurusan.toUpperCase())) || `XI ${defaultJurusan} 1`;
     setFormClassTarget(defaultClass);
+    setFormClassMode('single');
     setFormCode(suggestSubjectCode('', defaultClass, null));
 
     if (!isSuperAdmin) {
@@ -243,7 +275,13 @@ export default function MapelClient({
     setFormName(subject.name);
     setFormCategory(subject.category);
     setFormClassTarget(subject.classTarget);
-    const matchedJurusan = jurusans.find((j) => subject.classTarget.toUpperCase().includes(j.code.toUpperCase()))?.code || (subject.classTarget === 'Semua Kelas' ? 'ALL' : (jurusans[0]?.code || 'TJKT'));
+    const isMultiTarget = subject.classTarget.includes(',');
+    setFormClassMode(isMultiTarget ? 'multi' : 'single');
+    const matchedJurusan =
+      isMultiTarget || subject.classTarget === 'Semua Kelas'
+        ? 'ALL'
+        : jurusans.find((j) => subject.classTarget.toUpperCase().includes(j.code.toUpperCase()))?.code ||
+          (jurusans[0]?.code || 'TJKT');
     setFormJurusan(matchedJurusan);
 
     if (!isSuperAdmin) {
@@ -1292,53 +1330,126 @@ export default function MapelClient({
                 />
               </div>
 
-              {/* Program Keahlian (Jurusan) & Target Kelas */}
+              {/* Program Keahlian (Jurusan) & Target Kelas (Single / Multi-Kelas Gabungan) */}
               <div className="p-3.5 rounded-2xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/50 space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-blue-950 dark:text-blue-300 mb-1 flex items-center gap-1.5">
-                      <Layers size={13} className="text-blue-600" /> Program Keahlian (Jurusan) *
-                    </label>
-                    <select
-                      value={formJurusan}
-                      onChange={(e) => handleFormJurusanChange(e.target.value)}
-                      className="w-full px-3 py-2 bg-white dark:bg-gray-900 border border-blue-300 dark:border-blue-700 rounded-xl text-xs font-semibold text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
-                    >
-                      <option value="ALL">Semua Jurusan (Muatan Umum)</option>
-                      {jurusans.map((j) => (
-                        <option key={j.id} value={j.code}>
-                          {j.code} - {j.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-blue-950 dark:text-blue-300 mb-1 flex items-center gap-1.5">
-                      <GraduationCap size={13} className="text-blue-600" /> Target Kelas / Rombel *
-                    </label>
-                    <select
-                      value={formClassTarget}
-                      onChange={(e) => {
-                        const nextClass = e.target.value;
-                        setFormClassTarget(nextClass);
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-blue-950 dark:text-blue-200 flex items-center gap-1.5">
+                    <GraduationCap size={14} className="text-blue-600" /> Mode Target Kelas
+                  </span>
+                  <div className="inline-flex p-0.5 rounded-lg bg-white dark:bg-gray-900 border border-blue-200 dark:border-blue-800 gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormClassMode('single');
+                        const firstClass = parseClassTargets(formClassTarget)[0] || classTargets[0] || 'Semua Kelas';
+                        setFormClassTarget(firstClass);
                         if (!editingSubject && !codeManuallyEdited && formName.trim()) {
-                          setFormCode(suggestSubjectCode(formName, nextClass, null));
+                          setFormCode(suggestSubjectCode(formName, firstClass, null));
                         }
                       }}
-                      className="w-full px-3 py-2 bg-white dark:bg-gray-900 border border-blue-300 dark:border-blue-700 rounded-xl text-xs font-bold text-blue-700 dark:text-blue-300 focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                        formClassMode === 'single'
+                          ? 'bg-blue-600 text-white shadow-2xs'
+                          : 'text-gray-600 dark:text-gray-300 hover:bg-blue-50 dark:hover:bg-blue-950/50'
+                      }`}
                     >
-                      {modalClassOptions.map((c) => (
-                        <option key={c} value={c}>{c}</option>
-                      ))}
-                    </select>
+                      1 Kelas / Semua
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormClassMode('multi');
+                        setFormJurusan('ALL');
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                        formClassMode === 'multi'
+                          ? 'bg-indigo-600 text-white shadow-2xs'
+                          : 'text-gray-600 dark:text-gray-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50'
+                      }`}
+                    >
+                      Gabung Multi-Kelas
+                    </button>
                   </div>
                 </div>
+
+                {formClassMode === 'single' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-blue-950 dark:text-blue-300 mb-1 flex items-center gap-1.5">
+                        <Layers size={13} className="text-blue-600" /> Program Keahlian (Jurusan) *
+                      </label>
+                      <select
+                        value={formJurusan}
+                        onChange={(e) => handleFormJurusanChange(e.target.value)}
+                        className="w-full px-3 py-2 bg-white dark:bg-gray-900 border border-blue-300 dark:border-blue-700 rounded-xl text-xs font-semibold text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                      >
+                        <option value="ALL">Semua Jurusan (Muatan Umum)</option>
+                        {jurusans.map((j) => (
+                          <option key={j.id} value={j.code}>
+                            {j.code} - {j.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-blue-950 dark:text-blue-300 mb-1 flex items-center gap-1.5">
+                        <GraduationCap size={13} className="text-blue-600" /> Target Kelas / Rombel *
+                      </label>
+                      <select
+                        value={formClassTarget}
+                        onChange={(e) => {
+                          const nextClass = e.target.value;
+                          setFormClassTarget(nextClass);
+                          if (!editingSubject && !codeManuallyEdited && formName.trim()) {
+                            setFormCode(suggestSubjectCode(formName, nextClass, null));
+                          }
+                        }}
+                        className="w-full px-3 py-2 bg-white dark:bg-gray-900 border border-blue-300 dark:border-blue-700 rounded-xl text-xs font-bold text-blue-700 dark:text-blue-300 focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                      >
+                        {modalClassOptions.map((c) => (
+                          <option key={c} value={c}>{c}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {specificClassChips.map((cls) => {
+                        const selectedList = parseClassTargets(formClassTarget);
+                        const isChecked = selectedList.some(
+                          (c) => c.toLowerCase() === cls.toLowerCase()
+                        );
+                        return (
+                          <button
+                            key={cls}
+                            type="button"
+                            onClick={() => toggleMultiClassItem(cls)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                              isChecked
+                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                                : 'bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-300 border-blue-200 dark:border-blue-800 hover:border-indigo-400'
+                            }`}
+                          >
+                            {isChecked && <CheckCircle2 size={12} className="shrink-0" />}
+                            <span>{cls}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[11px] font-semibold text-indigo-800 dark:text-indigo-300">
+                      Kelas terpilih: <span className="font-mono font-bold">{formClassTarget}</span>
+                    </p>
+                  </div>
+                )}
 
                 <div className="flex items-center gap-1.5 text-[11px] text-blue-700 dark:text-blue-400 font-medium">
                   <span>💡</span>
                   <span>
-                    {formJurusan === 'ALL'
+                    {formClassMode === 'multi'
+                      ? 'Pilih beberapa kelas sekaligus (misal X MPLB 1 & X DKV 1) untuk digabung dalam 1 mapel & 1 paket nilai.'
+                      : formJurusan === 'ALL'
                       ? 'Cocok untuk mapel umum lintas jurusan (seperti Agama, Bhs Indonesia, Matematika Terapan).'
                       : `Target kelas otomatis disaring khusus untuk program keahlian ${formJurusan}.`}
                   </span>

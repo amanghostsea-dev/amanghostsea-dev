@@ -1,8 +1,14 @@
 import prisma from './prisma';
-import { isClassTargetMatch } from './cbt-schedule';
+import {
+  extractClassLevel,
+  isClassTargetMatch,
+  parseClassTargets,
+} from './cbt-schedule';
 import {
   SubjectMatchCandidate,
   findBestSubjectMatch,
+  generateSmartSubjectCode,
+  resolveSubjectPrefix,
 } from './subject-code';
 import { computeGradePredicate, computeSmartReportScore } from './subject-seed';
 import {
@@ -559,4 +565,154 @@ export async function repairMisplacedCbtGradesInPlace<T extends GradeRowForCbtRe
   });
 
   return { rows: patchedRows, repairedCount: updates.length };
+}
+
+export function mergeClassTargetStrings(existingTarget: string, classesToAdd: string[]): string {
+  const existingParts = parseClassTargets(existingTarget).filter(
+    (c) => !/^(semua kelas|semua siswa|all|seluruh kelas)$/i.test(c)
+  );
+  const seen = new Set(existingParts.map((c) => c.toUpperCase().replace(/\s+/g, '')));
+  const merged = [...existingParts];
+
+  for (const cls of classesToAdd) {
+    const trimmed = cls.trim();
+    if (!trimmed || /^semua/i.test(trimmed)) continue;
+    const key = trimmed.toUpperCase().replace(/\s+/g, '');
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(trimmed);
+    }
+  }
+
+  return merged.length > 0 ? merged.join(', ') : existingTarget;
+}
+
+/**
+ * Ensures multi-class CBT exam targets (e.g. "X MPLB 1, X DKV 1") are reflected in the
+ * teacher's Subject `classTarget` so classes in combined exam packages never disappear
+ * from Penilaian Siswa or E-Raport.
+ */
+export async function ensureSubjectsCoverExamClasses(params: {
+  examSubject: string;
+  classTarget: string;
+  authorName?: string | null;
+}): Promise<{ updatedSubjectId?: string; createdSubjectId?: string }> {
+  const cleanSubject = (params.examSubject || '').trim();
+  const cleanTarget = (params.classTarget || '').trim();
+  if (!cleanSubject || !cleanTarget || /^semua/i.test(cleanTarget)) {
+    return {};
+  }
+
+  const concreteClasses = parseClassTargets(cleanTarget).filter(
+    (c) => c && !/^semua/i.test(c)
+  );
+  if (concreteClasses.length === 0) {
+    return {};
+  }
+
+  const cleanAuthor = (params.authorName || '').trim();
+  const [activeSubjects, authorUser] = await Promise.all([
+    prisma.subject.findMany({
+      where: { status: 'ACTIVE' },
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        classTarget: true,
+        teacherId: true,
+        teacherName: true,
+        status: true,
+      },
+    }),
+    cleanAuthor
+      ? prisma.user.findFirst({
+          where: {
+            role: 'Guru',
+            status: 'Aktif',
+            OR: [
+              { name: { equals: cleanAuthor, mode: 'insensitive' } },
+              { name: { contains: cleanAuthor, mode: 'insensitive' } },
+            ],
+          },
+          select: { id: true, name: true },
+        })
+      : Promise.resolve(null),
+  ]);
+
+  const queryPrefix = resolveSubjectPrefix(cleanSubject);
+  const isSubjectOwnedByAuthor = (s: (typeof activeSubjects)[number]) => {
+    if (!authorUser && !cleanAuthor) return true;
+    if (authorUser && s.teacherId === authorUser.id) return true;
+    if (s.teacherName && cleanAuthor) {
+      const a = s.teacherName.trim().toLowerCase();
+      const b = cleanAuthor.toLowerCase();
+      return a === b || a.includes(b) || b.includes(a);
+    }
+    return false;
+  };
+
+  // Find which classes from the exam are NOT covered by any matching active Subject
+  const uncoveredClasses = concreteClasses.filter(
+    (cls) => !findBestSubjectMatch(activeSubjects, cleanSubject, cls)
+  );
+  if (uncoveredClasses.length === 0) {
+    return {};
+  }
+
+  const authorSubjects = activeSubjects.filter(isSubjectOwnedByAuthor);
+  const matchingAuthorSubjects = authorSubjects.filter((s) => {
+    const samePrefix = resolveSubjectPrefix(s.name) === queryPrefix;
+    const normSub = s.name.trim().toLowerCase();
+    const normQuery = cleanSubject.toLowerCase();
+    return samePrefix || normSub.includes(normQuery) || normQuery.includes(normSub);
+  });
+
+  if (matchingAuthorSubjects.length > 0) {
+    // Group uncovered classes onto an existing same-level subject (preferably one already partially matching exam classes)
+    const examLevels = new Set(uncoveredClasses.map((c) => extractClassLevel(c)).filter(Boolean));
+    const candidate =
+      matchingAuthorSubjects.find((s) =>
+        concreteClasses.some((cls) => isClassTargetMatch(s.classTarget, cls))
+      ) ||
+      matchingAuthorSubjects.find((s) => {
+        const sLevel = extractClassLevel(s.classTarget);
+        return sLevel && examLevels.has(sLevel);
+      });
+
+    if (candidate) {
+      const mergedTarget = mergeClassTargetStrings(candidate.classTarget, uncoveredClasses);
+      if (mergedTarget !== candidate.classTarget) {
+        await prisma.subject.update({
+          where: { id: candidate.id },
+          data: { classTarget: mergedTarget },
+        });
+        return { updatedSubjectId: candidate.id };
+      }
+    }
+  }
+
+  // Only auto-create a missing Subject when the exam author resolves to an actual Guru account
+  if (authorUser) {
+    const newCode = generateSmartSubjectCode(
+      cleanSubject,
+      uncoveredClasses.join(', '),
+      activeSubjects.map((s) => s.code)
+    );
+    const created = await prisma.subject.create({
+      data: {
+        code: newCode,
+        name: cleanSubject,
+        category: 'Muatan Kejuruan',
+        classTarget: uncoveredClasses.join(', '),
+        teacherId: authorUser.id,
+        teacherName: authorUser.name,
+        kkm: 75,
+        credits: 2,
+      },
+      select: { id: true },
+    });
+    return { createdSubjectId: created.id };
+  }
+
+  return {};
 }

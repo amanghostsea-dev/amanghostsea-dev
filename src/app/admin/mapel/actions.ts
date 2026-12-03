@@ -7,6 +7,78 @@ import { ensureDefaultSubjectsAndGrades, cleanupLegacyDummySubjects } from '@/li
 import { ensureDefaultJurusans, getDynamicClassTargets } from '@/lib/jurusan-service';
 import { isClassTargetMatch } from '@/lib/cbt-schedule';
 
+async function syncSubjectInitialStudentGrades(params: {
+  subjectId: string;
+  targetClass: string;
+  updatedBy: string;
+  initialStudents?: Array<{
+    id: string;
+    name: string;
+    nisn: string | null;
+    username: string;
+    studentClass: string | null;
+  }>;
+  fallbackClassMap?: Map<string, string>;
+}) {
+  const [studentsList, existingGrades] = await Promise.all([
+    params.initialStudents
+      ? Promise.resolve(params.initialStudents)
+      : prisma.user.findMany({
+          where: { role: 'Siswa', status: 'Aktif' },
+          select: { id: true, name: true, nisn: true, username: true, studentClass: true },
+        }),
+    prisma.studentGrade.findMany({
+      where: { subjectId: params.subjectId },
+      select: { studentName: true },
+    }),
+  ]);
+
+  const existingNames = new Set(existingGrades.map((g) => g.studentName.trim().toLowerCase()));
+  const rowsToCreate: Array<{
+    subjectId: string;
+    studentId: string;
+    studentName: string;
+    studentNis: string;
+    studentClass: string;
+    assignment: number;
+    midExam: number;
+    finalExam: number;
+    finalGrade: string;
+    notes: string;
+    updatedBy: string;
+  }> = [];
+
+  for (const st of studentsList) {
+    const cleanName = st.name.trim().toLowerCase();
+    if (existingNames.has(cleanName)) continue;
+
+    const studentClass = st.studentClass || params.fallbackClassMap?.get(st.name) || '';
+    if (!studentClass) continue;
+    if (!isClassTargetMatch(params.targetClass, studentClass)) continue;
+
+    rowsToCreate.push({
+      subjectId: params.subjectId,
+      studentId: st.id,
+      studentName: st.name,
+      studentNis: st.nisn || st.username,
+      studentClass,
+      assignment: 0,
+      midExam: 0,
+      finalExam: 0,
+      finalGrade: '-',
+      notes: '',
+      updatedBy: params.updatedBy,
+    });
+  }
+
+  if (rowsToCreate.length > 0) {
+    await prisma.studentGrade.createMany({
+      data: rowsToCreate,
+      skipDuplicates: true,
+    });
+  }
+}
+
 async function requireGuruOrAdmin() {
   const cookieStore = await cookies();
   const role = cookieStore.get('auth_token')?.value;
@@ -196,52 +268,24 @@ export async function saveSubject(data: {
           credits: Number(data.credits) || 3,
         },
       });
+    }
 
-      // Sinkronkan buku nilai hanya untuk siswa yang berada di kelas target mapel tersebut
-      try {
-        const targetClass = data.classTarget;
-        const allStudents = await prisma.user.findMany({
-          where: { role: 'Siswa' },
-          select: { id: true, name: true, nisn: true, username: true },
-        });
-
-        const studentGrades = await prisma.studentGrade.findMany({
-          select: { studentName: true, studentClass: true },
-          distinct: ['studentName'],
-        });
-        const classMap = new Map<string, string>();
-        for (const sg of studentGrades) {
-          if (sg.studentName) classMap.set(sg.studentName, sg.studentClass);
-        }
-
-        for (const st of allStudents) {
-          const studentClass = classMap.get(st.name) || 'XI TJKT 1';
-          if (isClassTargetMatch(targetClass, studentClass)) {
-            await prisma.studentGrade.create({
-              data: {
-                subjectId: subject.id,
-                studentName: st.name,
-                studentNis: st.nisn || st.username,
-                studentClass: studentClass,
-                assignment: 0,
-                midExam: 0,
-                finalExam: 0,
-                finalGrade: '-',
-                notes: 'Mata pelajaran baru ditambahkan.',
-                updatedBy: teacherName || auth.name || 'Guru Pengampu',
-              },
-            });
-          }
-        }
-      } catch (gradeInitErr) {
-        console.error('Error initializing student grades for subject:', gradeInitErr);
-      }
+    // Sinkronkan siswa untuk seluruh kelas target (baik buat baru maupun perluasan kelas saat edit)
+    try {
+      await syncSubjectInitialStudentGrades({
+        subjectId: subject.id,
+        targetClass: data.classTarget,
+        updatedBy: teacherName || auth.name || 'Guru Pengampu',
+      });
+    } catch (gradeInitErr) {
+      console.error('Error initializing student grades for subject:', gradeInitErr);
     }
 
     revalidatePath('/admin/mapel');
     revalidatePath('/portal/siswa');
     revalidatePath('/portal/guru');
     revalidatePath('/portal/guru/nilai');
+    revalidatePath('/portal/guru/eraport');
 
     return { success: true, subject };
   } catch (error) {
@@ -415,8 +459,8 @@ export async function saveSubjectsBulk(dataList: BulkSubjectInput[]) {
 
     // Ambil data siswa & kelas untuk inisialisasi studentGrade
     const allStudents = await prisma.user.findMany({
-      where: { role: 'Siswa' },
-      select: { id: true, name: true, nisn: true, username: true },
+      where: { role: 'Siswa', status: 'Aktif' },
+      select: { id: true, name: true, nisn: true, username: true, studentClass: true },
     });
 
     const studentGrades = await prisma.studentGrade.findMany({
@@ -453,26 +497,13 @@ export async function saveSubjectsBulk(dataList: BulkSubjectInput[]) {
       createdSubjects.push(subject);
 
       try {
-        const targetClass = item.classTarget || 'Semua Kelas';
-        for (const st of allStudents) {
-          const studentClass = classMap.get(st.name) || 'XI TJKT 1';
-          if (isClassTargetMatch(targetClass, studentClass)) {
-            await prisma.studentGrade.create({
-              data: {
-                subjectId: subject.id,
-                studentName: st.name,
-                studentNis: st.nisn || st.username,
-                studentClass: studentClass,
-                assignment: 0,
-                midExam: 0,
-                finalExam: 0,
-                finalGrade: '-',
-                notes: 'Mata pelajaran ditambahkan secara kolektif oleh Super Admin.',
-                updatedBy: item.teacherName || auth.name || 'Admin Utama',
-              },
-            });
-          }
-        }
+        await syncSubjectInitialStudentGrades({
+          subjectId: subject.id,
+          targetClass: item.classTarget || 'Semua Kelas',
+          updatedBy: item.teacherName || auth.name || 'Admin Utama',
+          initialStudents: allStudents,
+          fallbackClassMap: classMap,
+        });
       } catch (err) {
         console.error('Error initializing grades for bulk subject:', code, err);
       }
