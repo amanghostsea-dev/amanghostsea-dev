@@ -34,11 +34,13 @@ import { getExamScheduleDetails, getExamScheduleState } from '@/lib/cbt-schedule
 import { formatTeacherIdentityPrint } from '@/lib/teacher-positions';
 import { computeSmartReportScore } from '@/lib/subject-seed';
 import { parseSusulanGradeNote } from '@/lib/cbt-susulan';
-import type {
-  EReportRankingConfig,
-  EReportSettingsConfig,
-  EReportSignatoryInfo,
-  EReportStudentRow,
+import {
+  computePklFinalScore,
+  getPrintablePklItems,
+  type EReportRankingConfig,
+  type EReportSettingsConfig,
+  type EReportSignatoryInfo,
+  type EReportStudentRow,
 } from '@/lib/eraport-types';
 import type { KopSuratConfig } from '@/app/admin/settings/types';
 import ERaportDocumentView from '@/components/eraport/ERaportDocumentView';
@@ -1293,6 +1295,55 @@ export default function SiswaDashboardClient({
                     </div>
                   </div>
                 </div>
+
+                {(() => {
+                  const pklList = getPrintablePklItems(
+                    eReportData.student.pklItems,
+                    eReportData.student.pklNotes
+                  );
+                  if (pklList.length === 0) return null;
+                  return (
+                    <div className="p-4 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/20 border border-indigo-200/80 dark:border-indigo-800/60 space-y-2 text-xs">
+                      <div className="font-extrabold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
+                        <Award size={15} className="text-indigo-600" />
+                        <span>Nilai Praktek Kerja Industri (Prakerin)</span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {pklList.map((pkl, i) => {
+                          const { finalScore, predicate } = computePklFinalScore(pkl);
+                          return (
+                            <div
+                              key={i}
+                              className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2"
+                            >
+                              <div>
+                                <div className="font-bold text-slate-900 dark:text-white">
+                                  {pkl.partnerName}
+                                  {pkl.division ? ` — ${pkl.division}` : ''}
+                                </div>
+                                <div className="text-[11px] text-slate-500">
+                                  {pkl.location || '-'} • {pkl.durationMonths || '-'}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {finalScore !== null && (
+                                  <span className="px-2.5 py-1 rounded-lg bg-indigo-100 dark:bg-indigo-900/50 text-indigo-800 dark:text-indigo-200 font-mono font-extrabold">
+                                    Nilai: {finalScore}
+                                  </span>
+                                )}
+                                {predicate && (
+                                  <span className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 font-bold">
+                                    {predicate}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             ) : (
               <div className="space-y-4">

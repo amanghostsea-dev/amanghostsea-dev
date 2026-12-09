@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   Award,
   BookOpen,
+  Briefcase,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -52,9 +53,13 @@ import {
   HOMEROOM_NOTE_TEMPLATES,
   PROMOTION_STATUS_OPTIONS,
   computeBiodataCompletion,
+  computePklFinalScore,
+  computeStudentPklSummary,
   formatPromotionStatusLabel,
   generateKokurikulerDescription,
+  generatePklDescription,
   normalizeKokurikulerLevel,
+  normalizePklItem,
   resolveJurusanNameForClass,
   serializePklItems,
 } from '@/lib/eraport-types';
@@ -74,6 +79,7 @@ import {
   SaveStudentBiodataInput,
   batchSaveClassBiodataAction,
   batchSaveClassEReportsAction,
+  batchSaveClassPklAction,
   getClassEReportFast,
   saveClassRankingConfigAction,
   saveEReportSettingsAction,
@@ -83,6 +89,7 @@ import {
   togglePublishClassEReportsAction,
 } from './actions';
 import ERaportDocumentView from '@/components/eraport/ERaportDocumentView';
+import PklBatchManagerModal from '@/components/eraport/PklBatchManagerModal';
 import StudentBiodataPanel from '@/components/eraport/StudentBiodataPanel';
 import {
   CbtOfficialKopSurat,
@@ -350,6 +357,7 @@ export default function ERaportClient({
   // Modal Print State
   const [showLegerPrintModal, setShowLegerPrintModal] = useState(false);
   const [showRaportPrintModal, setShowRaportPrintModal] = useState(false);
+  const [showPklBatchModal, setShowPklBatchModal] = useState(false);
   const [printMode, setPrintMode] = useState<'single' | 'batch'>('single');
   const [includeBiodataOnPrint, setIncludeBiodataOnPrint] = useState(true);
 
@@ -822,6 +830,50 @@ export default function ERaportClient({
     });
   };
 
+  const handleSaveBatchPkl = async (updatedByStudentKey: Record<string, PklItem[]>) => {
+    if (!classData) return { error: 'Data kelas belum dimuat.' };
+    const rows = mergedStudents.map((st) => ({
+      studentId: st.studentId,
+      studentName: st.studentName,
+      studentNis: st.studentNis,
+      pklItems: (updatedByStudentKey[st.studentKey] ?? st.pklItems ?? []).map((p) =>
+        normalizePklItem(p)
+      ),
+    }));
+
+    const res = await batchSaveClassPklAction({
+      className: classData.className,
+      academicYear: selectedYear,
+      semester: selectedSemester,
+      rows,
+    });
+
+    if (res.error) {
+      showFeedback('error', res.error);
+      return { error: res.error };
+    }
+
+    setStudentEdits((prev) => {
+      const next = { ...prev };
+      for (const st of mergedStudents) {
+        const items = (updatedByStudentKey[st.studentKey] ?? st.pklItems ?? [])
+          .map((p) => normalizePklItem(p))
+          .filter((p) => p.partnerName.length > 0);
+        const cur = prev[st.studentKey] || st;
+        next[st.studentKey] = {
+          ...cur,
+          pklItems: items,
+          pklNotes: serializePklItems(items),
+        };
+      }
+      return next;
+    });
+
+    showFeedback('success', res.message || 'Nilai Prakerin se-kelas berhasil disimpan.');
+    void reloadActiveClassData();
+    return { success: true };
+  };
+
   const handleExportLegerCsv = () => {
     if (!classData || mergedStudents.length === 0) return;
     const headers = [
@@ -831,6 +883,8 @@ export default function ERaportClient({
       'Agama',
       ...classData.subjects.map((s) => `${s.name} [${s.code}] (KKM ${s.kkm})`),
       'Rata-Rata',
+      'Nilai Prakerin',
+      'Predikat Prakerin',
       'Mapel Dinilai',
       'Mapel Tuntas',
       'Peringkat',
@@ -855,6 +909,7 @@ export default function ERaportClient({
         if (!found) return '-';
         return found.isEvaluated ? found.finalScore : 'Belum';
       });
+      const pklSummary = computeStudentPklSummary(st.pklItems, st.pklNotes);
 
       return [
         idx + 1,
@@ -863,6 +918,8 @@ export default function ERaportClient({
         st.studentReligion || 'ISLAM',
         ...subjectCells,
         st.totalEvaluated > 0 ? st.averageScore : '-',
+        pklSummary.printableCount > 0 ? (pklSummary.averageScore ?? 'Sudah PKL') : '-',
+        pklSummary.printableCount > 0 ? (pklSummary.predicate || '-') : '-',
         st.totalEvaluated,
         st.passedCount,
         st.rank > 0 ? st.rank : '-',
@@ -1483,6 +1540,13 @@ export default function ERaportClient({
                         </th>
                         <th
                           rowSpan={2}
+                          className="py-3 px-3 font-bold text-center border-r border-slate-200 dark:border-slate-700 bg-emerald-50/60 dark:bg-emerald-950/20"
+                          title="Nilai Praktek Kerja Industri / PKL (jika siswa sudah melaksanakan)"
+                        >
+                          Prakerin
+                        </th>
+                        <th
+                          rowSpan={2}
                           className="py-3 px-3 font-bold text-center border-r border-slate-200 dark:border-slate-700"
                         >
                           Tuntas
@@ -1538,7 +1602,7 @@ export default function ERaportClient({
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {filteredStudents.length === 0 ? (
                     <tr>
-                      <td colSpan={legerSubjects.length + 7} className="py-10 text-center text-slate-500">
+                      <td colSpan={legerSubjects.length + 8} className="py-10 text-center text-slate-500">
                         Belum ada siswa aktif terdaftar di kelas {classData.className}.
                       </td>
                     </tr>
@@ -1626,6 +1690,31 @@ export default function ERaportClient({
                         <td className="py-2.5 px-3 text-center font-extrabold text-indigo-700 dark:text-indigo-300 bg-indigo-50/50 dark:bg-indigo-950/20 border-r border-slate-200 dark:border-slate-800">
                           {st.totalEvaluated > 0 ? st.averageScore.toFixed(1) : '-'}
                         </td>
+                        <td className="py-2.5 px-3 text-center bg-emerald-50/30 dark:bg-emerald-950/10 border-r border-slate-200 dark:border-slate-800">
+                          {(() => {
+                            const pklSum = computeStudentPklSummary(st.pklItems, st.pklNotes);
+                            if (pklSum.printableCount === 0) {
+                              return <span className="text-slate-300 dark:text-slate-600">-</span>;
+                            }
+                            if (pklSum.averageScore !== null) {
+                              return (
+                                <div className="inline-flex flex-col items-center">
+                                  <span className="font-extrabold text-emerald-700 dark:text-emerald-300">
+                                    {pklSum.averageScore}
+                                  </span>
+                                  <span className="text-[9px] font-bold text-slate-500 dark:text-slate-400">
+                                    {pklSum.predicate}
+                                  </span>
+                                </div>
+                              );
+                            }
+                            return (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                                PKL
+                              </span>
+                            );
+                          })()}
+                        </td>
                         <td className="py-2.5 px-3 text-center border-r border-slate-200 dark:border-slate-800">
                           <span className="font-semibold text-slate-700 dark:text-slate-200">
                             {st.passedCount}/{st.subjects.length}
@@ -1695,7 +1784,7 @@ export default function ERaportClient({
                       <td className="py-2 px-3 text-center font-black text-indigo-700 dark:text-indigo-300 border-r border-slate-200 dark:border-slate-700">
                         {classKpi.avgClass > 0 ? classKpi.avgClass.toFixed(1) : '-'}
                       </td>
-                      <td colSpan={4} className="py-2 px-3 text-center text-[10px] font-semibold text-slate-500">
+                      <td colSpan={5} className="py-2 px-3 text-center text-[10px] font-semibold text-slate-500">
                         {classKpi.allPassedCount}/{classKpi.totalStudents} siswa tuntas semua mapel
                       </td>
                     </tr>
@@ -1732,6 +1821,18 @@ export default function ERaportClient({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {access.canEditWaliFields && (
+                <button
+                  type="button"
+                  disabled={isPending || mergedStudents.length === 0}
+                  onClick={() => setShowPklBatchModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+                >
+                  <Briefcase size={14} />
+                  <span>Kelola Prakerin Se-Kelas</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 disabled={isPending || mergedStudents.length === 0}
@@ -2171,101 +2272,249 @@ export default function ERaportClient({
                     </div>
 
                     <div className="space-y-3 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-                          Praktik Kerja Lapangan (PKL) &amp; Keputusan
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                          <Briefcase size={14} className="text-indigo-600" />
+                          <span>Praktik Kerja Industri (Prakerin / PKL) &amp; Keputusan</span>
                         </h3>
                         {access.canEditWaliFields && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const next: PklItem[] = [
-                                ...(activeStudent.pklItems || []),
-                                { partnerName: '', location: '', durationMonths: '4 Bulan', notes: 'Sangat Baik' },
-                              ];
-                              updateStudentField(activeStudent.studentKey, 'pklItems', next);
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-indigo-600 text-white text-[11px] font-bold"
-                          >
-                            <Plus size={12} /> Tambah DU/DI
-                          </button>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setShowPklBatchModal(true)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-200 text-[11px] font-bold cursor-pointer"
+                            >
+                              <Briefcase size={12} /> Kelola Se-Kelas / Excel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next: PklItem[] = [
+                                  ...(activeStudent.pklItems || []),
+                                  normalizePklItem({
+                                    partnerName: '',
+                                    location: '',
+                                    durationMonths: '4 Bulan',
+                                    status: 'SELESAI',
+                                    notes: '',
+                                  }),
+                                ];
+                                updateStudentField(activeStudent.studentKey, 'pklItems', next);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-indigo-600 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              <Plus size={12} /> Tambah DU/DI
+                            </button>
+                          </div>
                         )}
                       </div>
 
                       {(activeStudent.pklItems || []).length === 0 ? (
                         <p className="text-[11px] text-slate-400 italic">
-                          Opsional (wajib untuk kelas XII / siswa peserta PKL). Klik &quot;+ Tambah DU/DI&quot; jika ada.
+                          Berlaku lintas jenjang (Kelas X, XI, atau XII). Tabel &amp; nilai Prakerin hanya tercetak di rapor jika siswa sudah memiliki data DU/DI berstatus Selesai. Klik &quot;+ Tambah DU/DI&quot; atau &quot;Kelola Se-Kelas / Excel&quot;.
                         </p>
                       ) : (
-                        <div className="space-y-2">
-                          {(activeStudent.pklItems || []).map((pkl, i) => (
-                            <div key={i} className="space-y-1.5 p-2 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/60">
-                              <div className="flex gap-2">
-                                <input
-                                  type="text"
-                                  disabled={!access.canEditWaliFields}
-                                  value={pkl.partnerName}
-                                  onChange={(e) => {
-                                    const next = [...(activeStudent.pklItems || [])];
-                                    next[i] = { ...next[i], partnerName: e.target.value };
-                                    updateStudentField(activeStudent.studentKey, 'pklItems', next);
-                                  }}
-                                  placeholder="Nama Mitra DU/DI (misal: PT Telkom Akses)"
-                                  className="flex-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                                />
-                                {access.canEditWaliFields && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const next = (activeStudent.pklItems || []).filter((_, idx) => idx !== i);
-                                      updateStudentField(activeStudent.studentKey, 'pklItems', next);
-                                    }}
-                                    className="p-1 text-rose-500"
+                        <div className="space-y-2.5">
+                          {(activeStudent.pklItems || []).map((pkl, i) => {
+                            const { finalScore, predicate } = computePklFinalScore(pkl);
+                            const hasAspects =
+                              (pkl.scoreDiscipline !== null && pkl.scoreDiscipline !== undefined) ||
+                              (pkl.scoreTechnical !== null && pkl.scoreTechnical !== undefined) ||
+                              (pkl.scoreReport !== null && pkl.scoreReport !== undefined);
+
+                            const patchPkl = (patch: Partial<PklItem>) => {
+                              const next = [...(activeStudent.pklItems || [])];
+                              next[i] = normalizePklItem({ ...next[i], ...patch });
+                              updateStudentField(activeStudent.studentKey, 'pklItems', next);
+                            };
+
+                            return (
+                              <div key={i} className="space-y-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70">
+                                <div className="flex flex-wrap gap-1.5 items-center">
+                                  <input
+                                    type="text"
+                                    disabled={!access.canEditWaliFields}
+                                    value={pkl.partnerName}
+                                    onChange={(e) => patchPkl({ partnerName: e.target.value })}
+                                    placeholder="Nama Mitra DU/DI (misal: PT Telkom Akses)"
+                                    className="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                  />
+                                  <select
+                                    disabled={!access.canEditWaliFields}
+                                    value={pkl.status || 'SELESAI'}
+                                    onChange={(e) =>
+                                      patchPkl({
+                                        status: e.target.value === 'BERJALAN' ? 'BERJALAN' : 'SELESAI',
+                                      })
+                                    }
+                                    className="px-2 py-1.5 text-[11px] font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                                   >
-                                    <Trash2 size={13} />
-                                  </button>
-                                )}
+                                    <option value="SELESAI">Selesai (Tampil di Rapor)</option>
+                                    <option value="BERJALAN">Sedang Berjalan (Draft)</option>
+                                  </select>
+                                  {access.canEditWaliFields && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const next = (activeStudent.pklItems || []).filter((_, idx) => idx !== i);
+                                        updateStudentField(activeStudent.studentKey, 'pklItems', next);
+                                      }}
+                                      className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  )}
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-4 gap-1.5">
+                                  <input
+                                    type="text"
+                                    disabled={!access.canEditWaliFields}
+                                    value={pkl.division || ''}
+                                    onChange={(e) => patchPkl({ division: e.target.value })}
+                                    placeholder="Bidang / Divisi"
+                                    className="px-2 py-1 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                  />
+                                  <input
+                                    type="text"
+                                    disabled={!access.canEditWaliFields}
+                                    value={pkl.location}
+                                    onChange={(e) => patchPkl({ location: e.target.value })}
+                                    placeholder="Kota / Lokasi"
+                                    className="px-2 py-1 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                  />
+                                  <input
+                                    type="text"
+                                    disabled={!access.canEditWaliFields}
+                                    value={pkl.durationMonths}
+                                    onChange={(e) => patchPkl({ durationMonths: e.target.value })}
+                                    placeholder="4 Bulan"
+                                    className="px-2 py-1 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                  />
+                                  <input
+                                    type="text"
+                                    disabled={!access.canEditWaliFields}
+                                    value={pkl.supervisorName || ''}
+                                    onChange={(e) => patchPkl({ supervisorName: e.target.value })}
+                                    placeholder="Pembimbing DU/DI"
+                                    className="px-2 py-1 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                  />
+                                </div>
+
+                                {/* Penilaian Prakerin: 3 Aspek Opsional atau Nilai Akhir Langsung */}
+                                <div className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700/70 grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
+                                  <div>
+                                    <label className="block text-[10px] font-semibold text-slate-500">
+                                      Sikap/Disiplin
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={100}
+                                      disabled={!access.canEditWaliFields}
+                                      value={pkl.scoreDiscipline ?? ''}
+                                      onChange={(e) =>
+                                        patchPkl({
+                                          scoreDiscipline: e.target.value === '' ? null : Number(e.target.value),
+                                        })
+                                      }
+                                      placeholder="-"
+                                      className="w-full px-2 py-1 text-xs font-mono font-bold rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[10px] font-semibold text-slate-500">
+                                      Teknis Kejuruan
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={100}
+                                      disabled={!access.canEditWaliFields}
+                                      value={pkl.scoreTechnical ?? ''}
+                                      onChange={(e) =>
+                                        patchPkl({
+                                          scoreTechnical: e.target.value === '' ? null : Number(e.target.value),
+                                        })
+                                      }
+                                      placeholder="-"
+                                      className="w-full px-2 py-1 text-xs font-mono font-bold rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[10px] font-semibold text-slate-500">
+                                      Laporan PKL
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={100}
+                                      disabled={!access.canEditWaliFields}
+                                      value={pkl.scoreReport ?? ''}
+                                      onChange={(e) =>
+                                        patchPkl({
+                                          scoreReport: e.target.value === '' ? null : Number(e.target.value),
+                                        })
+                                      }
+                                      placeholder="-"
+                                      className="w-full px-2 py-1 text-xs font-mono font-bold rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                                      Nilai Akhir
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={100}
+                                      disabled={!access.canEditWaliFields || Boolean(hasAspects)}
+                                      value={finalScore ?? ''}
+                                      title={
+                                        hasAspects
+                                          ? 'Dihitung otomatis dari rata-rata aspek di kiri'
+                                          : 'Isi nilai akhir langsung (0-100)'
+                                      }
+                                      onChange={(e) =>
+                                        patchPkl({
+                                          finalScore: e.target.value === '' ? null : Number(e.target.value),
+                                        })
+                                      }
+                                      placeholder="0-100"
+                                      className="w-full px-2 py-1 text-xs font-mono font-extrabold rounded border border-indigo-300 dark:border-indigo-700 bg-indigo-50/40 dark:bg-indigo-950/30 disabled:opacity-80"
+                                    />
+                                  </div>
+                                  <div className="col-span-2 sm:col-span-1 flex items-center justify-center sm:justify-end">
+                                    <span className="px-2 py-1 rounded-md text-[10.5px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-800">
+                                      {predicate || 'Belum Dinilai'}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="flex gap-1.5 items-start">
+                                  <textarea
+                                    rows={2}
+                                    disabled={!access.canEditWaliFields}
+                                    value={pkl.notes}
+                                    onChange={(e) => patchPkl({ notes: e.target.value })}
+                                    placeholder="Keterangan / deskripsi capaian kompetensi Prakerin..."
+                                    className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                  />
+                                  {access.canEditWaliFields && pkl.partnerName && (
+                                    <button
+                                      type="button"
+                                      title="Buat keterangan rapor Prakerin secara otomatis"
+                                      onClick={() => patchPkl({ notes: generatePklDescription(pkl) })}
+                                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-700 dark:bg-violet-950/50 dark:border-violet-800 dark:text-violet-200 text-[10.5px] font-bold shrink-0 cursor-pointer"
+                                    >
+                                      <Sparkles size={12} />
+                                      <span>Auto</span>
+                                    </button>
+                                  )}
+                                </div>
                               </div>
-                              <div className="grid grid-cols-3 gap-1.5">
-                                <input
-                                  type="text"
-                                  disabled={!access.canEditWaliFields}
-                                  value={pkl.location}
-                                  onChange={(e) => {
-                                    const next = [...(activeStudent.pklItems || [])];
-                                    next[i] = { ...next[i], location: e.target.value };
-                                    updateStudentField(activeStudent.studentKey, 'pklItems', next);
-                                  }}
-                                  placeholder="Kota/Lokasi"
-                                  className="px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                                />
-                                <input
-                                  type="text"
-                                  disabled={!access.canEditWaliFields}
-                                  value={pkl.durationMonths}
-                                  onChange={(e) => {
-                                    const next = [...(activeStudent.pklItems || [])];
-                                    next[i] = { ...next[i], durationMonths: e.target.value };
-                                    updateStudentField(activeStudent.studentKey, 'pklItems', next);
-                                  }}
-                                  placeholder="4 Bulan"
-                                  className="px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                                />
-                                <input
-                                  type="text"
-                                  disabled={!access.canEditWaliFields}
-                                  value={pkl.notes}
-                                  onChange={(e) => {
-                                    const next = [...(activeStudent.pklItems || [])];
-                                    next[i] = { ...next[i], notes: e.target.value };
-                                    updateStudentField(activeStudent.studentKey, 'pklItems', next);
-                                  }}
-                                  placeholder="Keterangan"
-                                  className="px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                                />
-                              </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
 
@@ -3286,6 +3535,18 @@ export default function ERaportClient({
             ) : null}
           </div>
         </CbtPrintModalWrapper>
+      )}
+
+      {/* MODAL KELOLA NILAI PRAKERIN / PKL SE-KELAS */}
+      {classData && (
+        <PklBatchManagerModal
+          isOpen={showPklBatchModal}
+          className={classData.className}
+          students={mergedStudents}
+          canEdit={Boolean(access.canEditWaliFields)}
+          onClose={() => setShowPklBatchModal(false)}
+          onSaveBatch={handleSaveBatchPkl}
+        />
       )}
     </div>
   );

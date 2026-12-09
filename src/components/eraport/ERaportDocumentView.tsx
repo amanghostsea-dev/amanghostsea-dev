@@ -13,6 +13,8 @@ import {
   EReportSettingsConfig,
   EReportRankingConfig,
   isRankVisible,
+  computePklFinalScore,
+  getPrintablePklItems,
   formatPromotionStatusLabel,
   formatKokurikulerLevelLabel,
   formatStudentNisNisnLine,
@@ -81,22 +83,13 @@ export default function ERaportDocumentView({
     return Array.from(groups.entries());
   }, [subjectList]);
 
-  const pklRows = React.useMemo(() => {
-    if (student.pklItems && student.pklItems.length > 0) return student.pklItems;
-    if (student.pklNotes && student.pklNotes.trim() !== '') {
-      return [
-        {
-          partnerName: student.pklNotes.trim(),
-          location: '-',
-          durationMonths: '-',
-          notes: 'Telah menyelesaikan Praktik Kerja Lapangan.',
-        },
-      ];
-    }
-    return [];
-  }, [student.pklItems, student.pklNotes]);
+  const pklRows = React.useMemo(
+    () => getPrintablePklItems(student.pklItems, student.pklNotes),
+    [student.pklItems, student.pklNotes]
+  );
 
-  const showPklSection = level === 'XII' || pklRows.length > 0;
+  // Tampil di kelas manapun (X, XI, XII) khusus jika siswa sudah melaksanakan Prakerin
+  const showPklSection = pklRows.length > 0;
   const kokurikulerRows = student.p5Projects || [];
   const b = student.biodata;
   const schoolNis = (b?.nis || student.studentSchoolNis || '').trim();
@@ -641,46 +634,56 @@ export default function ERaportDocumentView({
           </div>
         )}
 
-        {/* 4. PRAKTIK KERJA LAPANGAN (KHUSUS SMK KELAS XII / JIKA TERISI) */}
+        {/* 4. PRAKTIK KERJA INDUSTRI / LAPANGAN (MUNCUL OTOMATIS JIKA SISWA SUDAH MELAKSANAKAN) */}
         {showPklSection && (
           <div className="space-y-1.5 print:break-inside-avoid">
             <h3 className="text-xs font-black uppercase tracking-wide text-black">
-              Praktik Kerja Lapangan (PKL)
+              Praktik Kerja Lapangan / Industri (Prakerin)
             </h3>
             <table className="w-full border-collapse border border-black text-[11px]">
               <thead>
                 <tr className="bg-slate-100 font-bold text-center">
                   <th className="border border-black py-1.5 px-2 w-8">No</th>
                   <th className="border border-black py-1.5 px-2.5 text-left">Mitra DU/DI / Instansi</th>
-                  <th className="border border-black py-1.5 px-2 text-left w-[20%]">Lokasi</th>
-                  <th className="border border-black py-1.5 px-2 w-24">Lamanya</th>
+                  <th className="border border-black py-1.5 px-2 text-left w-[15%]">Lokasi</th>
+                  <th className="border border-black py-1.5 px-2 w-20">Lamanya</th>
+                  <th className="border border-black py-1.5 px-1.5 w-14">Nilai</th>
+                  <th className="border border-black py-1.5 px-2 w-24">Predikat</th>
                   <th className="border border-black py-1.5 px-2.5 text-left">Keterangan</th>
                 </tr>
               </thead>
               <tbody>
-                {pklRows.length === 0 ? (
-                  <tr>
-                    <td className="border border-black py-2 px-2 text-center">1</td>
-                    <td className="border border-black py-2 px-2.5 text-slate-500 italic">-</td>
-                    <td className="border border-black py-2 px-2 text-center">-</td>
-                    <td className="border border-black py-2 px-2 text-center">-</td>
-                    <td className="border border-black py-2 px-2.5 text-slate-500 italic">-</td>
-                  </tr>
-                ) : (
-                  pklRows.map((pkl, i) => (
-                    <tr key={i}>
-                      <td className="border border-black py-1.5 px-2 text-center">{i + 1}</td>
-                      <td className="border border-black py-1.5 px-2.5 font-bold">{pkl.partnerName}</td>
+                {pklRows.map((pkl, i) => {
+                  const { finalScore, predicate } = computePklFinalScore(pkl);
+                  return (
+                    <tr key={i} className="align-top">
+                      <td className="border border-black py-1.5 px-2 text-center font-mono">{i + 1}</td>
+                      <td className="border border-black py-1.5 px-2.5">
+                        <div className="font-bold text-black">{pkl.partnerName}</div>
+                        {(pkl.division || pkl.supervisorName) && (
+                          <div className="text-[9.5px] text-slate-700 mt-0.5">
+                            {pkl.division ? `Bidang: ${pkl.division}` : ''}
+                            {pkl.division && pkl.supervisorName ? ' • ' : ''}
+                            {pkl.supervisorName ? `Pembimbing: ${pkl.supervisorName}` : ''}
+                          </div>
+                        )}
+                      </td>
                       <td className="border border-black py-1.5 px-2">{pkl.location || '-'}</td>
                       <td className="border border-black py-1.5 px-2 text-center font-semibold">
                         {pkl.durationMonths || '-'}
+                      </td>
+                      <td className="border border-black py-1.5 px-1.5 text-center font-bold font-mono">
+                        {finalScore !== null ? finalScore : '-'}
+                      </td>
+                      <td className="border border-black py-1.5 px-2 text-center font-bold">
+                        {predicate || '-'}
                       </td>
                       <td className="border border-black py-1.5 px-2.5 text-[10.5px]">
                         {pkl.notes || '-'}
                       </td>
                     </tr>
-                  ))
-                )}
+                  );
+                })}
               </tbody>
             </table>
           </div>

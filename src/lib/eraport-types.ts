@@ -14,10 +14,21 @@ export interface AchievementItem {
   notes: string;
 }
 
+export type PklExecutionStatus = 'SELESAI' | 'BERJALAN';
+
 export interface PklItem {
   partnerName: string;
   location: string;
+  division?: string;
   durationMonths: string;
+  period?: string;
+  supervisorName?: string;
+  status?: PklExecutionStatus;
+  scoreDiscipline?: number | null;
+  scoreTechnical?: number | null;
+  scoreReport?: number | null;
+  finalScore?: number | null;
+  predicate?: string;
   notes: string;
 }
 
@@ -529,6 +540,133 @@ export function formatEReportSubjectDisplayName(rawName: string): string {
     .trim();
 }
 
+function parseOptionalPklScore(val: unknown): number | null {
+  if (val === null || val === undefined || String(val).trim() === '') return null;
+  const num = Number(val);
+  if (!Number.isFinite(num)) return null;
+  return Math.max(0, Math.min(100, Math.round(num * 10) / 10));
+}
+
+export function computePklPredicate(score?: number | null): string {
+  if (score === null || score === undefined || !Number.isFinite(score)) return '';
+  if (score >= 90) return 'Sangat Baik';
+  if (score >= 80) return 'Baik';
+  if (score >= 70) return 'Cukup';
+  return 'Kurang';
+}
+
+export function computePklFinalScore(item: Partial<PklItem>): {
+  finalScore: number | null;
+  predicate: string;
+} {
+  const aspects = [
+    parseOptionalPklScore(item.scoreDiscipline),
+    parseOptionalPklScore(item.scoreTechnical),
+    parseOptionalPklScore(item.scoreReport),
+  ].filter((v): v is number => v !== null);
+
+  const finalScore =
+    aspects.length > 0
+      ? Math.round(aspects.reduce((sum, n) => sum + n, 0) / aspects.length)
+      : parseOptionalPklScore(item.finalScore);
+
+  const predicate =
+    finalScore !== null ? computePklPredicate(finalScore) : String(item.predicate || '').trim();
+
+  return { finalScore, predicate };
+}
+
+export function normalizePklItem(raw: Partial<PklItem>): PklItem {
+  const scoreDiscipline = parseOptionalPklScore(raw.scoreDiscipline);
+  const scoreTechnical = parseOptionalPklScore(raw.scoreTechnical);
+  const scoreReport = parseOptionalPklScore(raw.scoreReport);
+  const { finalScore, predicate } = computePklFinalScore({
+    scoreDiscipline,
+    scoreTechnical,
+    scoreReport,
+    finalScore: raw.finalScore,
+    predicate: raw.predicate,
+  });
+
+  return {
+    partnerName: String(raw.partnerName || '').trim(),
+    location: String(raw.location || '').trim(),
+    division: String(raw.division || '').trim() || undefined,
+    durationMonths: String(raw.durationMonths || '').trim(),
+    period: String(raw.period || '').trim() || undefined,
+    supervisorName: String(raw.supervisorName || '').trim() || undefined,
+    status: raw.status === 'BERJALAN' ? 'BERJALAN' : 'SELESAI',
+    scoreDiscipline,
+    scoreTechnical,
+    scoreReport,
+    finalScore,
+    predicate,
+    notes: String(raw.notes || '').trim(),
+  };
+}
+
+export function generatePklDescription(item: Partial<PklItem>): string {
+  const partner = (item.partnerName || '').trim() || 'Mitra Industri';
+  const division = (item.division || '').trim();
+  const dur = (item.durationMonths || '').trim();
+  const { finalScore, predicate } = computePklFinalScore(item);
+  const pred = (predicate || 'Baik').toLowerCase();
+
+  const unitPhrase = division ? ` pada bidang ${division}` : '';
+  const durPhrase = dur ? ` selama ${dur}` : '';
+
+  if (finalScore !== null && finalScore >= 90) {
+    return `Menunjukkan etos kerja, disiplin, dan penguasaan kompetensi${unitPhrase} yang sangat baik saat melaksanakan Prakerin di ${partner}${durPhrase} (Nilai ${finalScore} / Sangat Baik).`;
+  }
+  if (finalScore !== null && finalScore >= 80) {
+    return `Mampu beradaptasi dan menerapkan kompetensi kejuruan${unitPhrase} dengan baik selama melaksanakan Prakerin di ${partner}${durPhrase} (Nilai ${finalScore} / Baik).`;
+  }
+  if (finalScore !== null && finalScore >= 70) {
+    return `Telah menyelesaikan program Prakerin di ${partner}${unitPhrase}${durPhrase} dengan capaian cukup, serta perlu meningkatkan inisiatif dan ketelitian kerja (Nilai ${finalScore} / Cukup).`;
+  }
+  if (finalScore !== null) {
+    return `Telah mengikuti kegiatan Prakerin di ${partner}${unitPhrase}${durPhrase} dengan predikat ${pred} dan memerlukan pendampingan lanjutan pada kedisiplinan serta keterampilan teknis.`;
+  }
+  return `Telah melaksanakan Praktik Kerja Industri di ${partner}${unitPhrase}${durPhrase} sesuai ketentuan pembimbing industri dan sekolah.`;
+}
+
+export function getPrintablePklItems(
+  items?: PklItem[] | null,
+  legacyNotes?: string | null
+): PklItem[] {
+  const base =
+    items && items.length > 0
+      ? items
+      : legacyNotes && legacyNotes.trim() !== ''
+      ? parsePklItems(legacyNotes)
+      : [];
+  return base
+    .map((item) => normalizePklItem(item))
+    .filter((item) => item.partnerName.length > 0 && item.status !== 'BERJALAN');
+}
+
+export function computeStudentPklSummary(items?: PklItem[] | null, legacyNotes?: string | null): {
+  totalEntries: number;
+  printableCount: number;
+  averageScore: number | null;
+  predicate: string;
+} {
+  const printable = getPrintablePklItems(items, legacyNotes);
+  const scored = printable
+    .map((i) => computePklFinalScore(i).finalScore)
+    .filter((v): v is number => v !== null);
+  const averageScore =
+    scored.length > 0
+      ? Math.round((scored.reduce((a, b) => a + b, 0) / scored.length) * 10) / 10
+      : null;
+  return {
+    totalEntries: items?.length || printable.length,
+    printableCount: printable.length,
+    averageScore,
+    predicate: computePklPredicate(averageScore),
+  };
+}
+
 export function parsePklItems(raw?: string | null): PklItem[] {
   if (!raw || !raw.trim()) return [];
   const trimmed = raw.trim();
@@ -537,28 +675,26 @@ export function parsePklItems(raw?: string | null): PklItem[] {
       const parsed = JSON.parse(trimmed);
       if (Array.isArray(parsed)) {
         return parsed
-          .map((item) => ({
-            partnerName: String(item?.partnerName || '').trim(),
-            location: String(item?.location || '-').trim(),
-            durationMonths: String(item?.durationMonths || '-').trim(),
-            notes: String(item?.notes || '').trim(),
-          }))
+          .map((item) => normalizePklItem((item || {}) as Partial<PklItem>))
           .filter((i) => i.partnerName.length > 0);
       }
     } catch {}
   }
   return [
-    {
+    normalizePklItem({
       partnerName: trimmed,
       location: '-',
       durationMonths: '-',
+      status: 'SELESAI',
       notes: 'Telah mengikuti kegiatan PKL sesuai catatan pembimbing.',
-    },
+    }),
   ];
 }
 
 export function serializePklItems(items?: PklItem[] | null): string {
-  const clean = (items || []).filter((i) => i.partnerName && i.partnerName.trim() !== '');
+  const clean = (items || [])
+    .map((i) => normalizePklItem(i))
+    .filter((i) => i.partnerName.length > 0);
   return clean.length > 0 ? JSON.stringify(clean) : '';
 }
 

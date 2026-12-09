@@ -406,6 +406,102 @@ export async function saveClassRankingConfigAction(params: {
   }
 }
 
+export async function batchSaveClassPklAction(params: {
+  className: string;
+  academicYear: string;
+  semester: 'Ganjil' | 'Genap';
+  rows: Array<{
+    studentId?: string | null;
+    studentName: string;
+    studentNis?: string | null;
+    pklItems: PklItem[];
+  }>;
+}) {
+  try {
+    const auth = await getCurrentAuthParams();
+    if (!auth.authRole) {
+      return { error: 'Sesi login tidak valid.' };
+    }
+
+    const access = await getTeacherEReportAccess(auth);
+    const cleanClass = (params.className || '').trim();
+    const isAllowedClass =
+      access.isFullSchoolAccess ||
+      access.allowedClasses.some((c) => c.trim().toUpperCase() === cleanClass.toUpperCase());
+
+    if ((!access.isSuperAdmin && !access.isWaliKelas) || !isAllowedClass || !access.canEditWaliFields) {
+      return { error: `Anda tidak memiliki otorisasi menyimpan nilai Prakerin untuk kelas ${cleanClass}.` };
+    }
+
+    const [settings, headmaster, wali] = await Promise.all([
+      getEReportSettings(),
+      resolveSchoolHeadmaster(),
+      resolveClassWaliKelas(cleanClass),
+    ]);
+
+    const phase = inferFaseFromClass(cleanClass);
+    const updatedBy = `${access.userName} (${access.jabatans.join(', ') || access.userRole})`;
+    let savedCount = 0;
+
+    for (const row of params.rows || []) {
+      const cleanName = (row.studentName || '').trim();
+      if (!cleanName) continue;
+      const cleanPklValue = serializePklItems(row.pklItems || []);
+
+      await prisma.studentEReport.upsert({
+        where: {
+          studentName_academicYear_semester: {
+            studentName: cleanName,
+            academicYear: params.academicYear,
+            semester: params.semester,
+          },
+        },
+        update: {
+          studentId: row.studentId || undefined,
+          studentNis: row.studentNis || undefined,
+          studentClass: cleanClass,
+          pklNotes: cleanPklValue,
+          waliKelasId: wali.waliKelasId,
+          waliKelasName: wali.waliKelasName,
+          waliKelasNip: wali.waliKelasNip,
+          headmasterName: headmaster.name,
+          headmasterNip: headmaster.nip,
+          reportDate: settings.reportDate,
+          updatedBy,
+        },
+        create: {
+          studentId: row.studentId || null,
+          studentName: cleanName,
+          studentNis: row.studentNis || null,
+          studentClass: cleanClass,
+          academicYear: params.academicYear,
+          semester: params.semester,
+          phase,
+          pklNotes: cleanPklValue,
+          waliKelasId: wali.waliKelasId,
+          waliKelasName: wali.waliKelasName,
+          waliKelasNip: wali.waliKelasNip,
+          headmasterName: headmaster.name,
+          headmasterNip: headmaster.nip,
+          reportDate: settings.reportDate,
+          updatedBy,
+        },
+      });
+      savedCount++;
+    }
+
+    revalidatePath('/portal/guru/eraport');
+    revalidatePath('/portal/siswa');
+    return {
+      success: true,
+      count: savedCount,
+      message: `Data & nilai Prakerin untuk ${savedCount} siswa kelas ${cleanClass} berhasil disimpan.`,
+    };
+  } catch (error: unknown) {
+    return { error: getEReportActionErrorMessage(error, 'Gagal menyimpan nilai Prakerin kelas.') };
+  }
+}
+
 export async function syncClassCbtGradesToEReportAction(className: string) {
   try {
     const auth = await getCurrentAuthParams();
