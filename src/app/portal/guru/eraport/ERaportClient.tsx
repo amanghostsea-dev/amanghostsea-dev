@@ -1720,7 +1720,16 @@ export default function ERaportClient({
                             {st.passedCount}/{st.subjects.length}
                           </span>
                         </td>
-                        <td className="py-2.5 px-3 text-center font-bold border-r border-slate-200 dark:border-slate-800">
+                        <td
+                          title={
+                            st.rank > 0
+                              ? `Peringkat #${st.rank} • Total Nilai: ${st.totalScore ?? '-'} • Rata-rata presisi: ${
+                                  st.exactAverage ? st.exactAverage.toFixed(2) : st.averageScore.toFixed(1)
+                                } • Tuntas: ${st.passedCount}/${st.totalEvaluated} • S/I/A: ${st.sickDays}/${st.permitDays}/${st.absentDays}`
+                              : 'Belum memiliki nilai mapel'
+                          }
+                          className="py-2.5 px-3 text-center font-bold border-r border-slate-200 dark:border-slate-800 cursor-help"
+                        >
                           {st.rank > 0 ? `#${st.rank}` : '-'}
                         </td>
                         <td className="py-2.5 px-3 text-center font-mono text-[11px] border-r border-slate-200 dark:border-slate-800">

@@ -206,6 +206,95 @@ export function formatRankingLimitLabel(limit: number): string {
   return limit <= 0 ? 'Semua Siswa' : `Top ${limit}`;
 }
 
+function computeStudentRankMetrics(row: EReportStudentRow) {
+  const evaluated = (row.subjects || []).filter((s) => s.isEvaluated);
+  const totalEvaluated = evaluated.length > 0 ? evaluated.length : row.totalEvaluated;
+  const totalScore =
+    evaluated.length > 0
+      ? evaluated.reduce((sum, s) => sum + (Number(s.finalScore) || 0), 0)
+      : (row.totalScore ?? row.averageScore * totalEvaluated);
+  const exactAverage = totalEvaluated > 0 ? totalScore / totalEvaluated : 0;
+
+  const vocationalEvaluated = evaluated.filter(
+    (s) =>
+      (s.category || '').startsWith('B.') ||
+      classifyKurmerSubjectGroup(s.name, s.category).code === 'B'
+  );
+  const vocationalAverage =
+    vocationalEvaluated.length > 0
+      ? vocationalEvaluated.reduce((sum, s) => sum + (Number(s.finalScore) || 0), 0) /
+        vocationalEvaluated.length
+      : 0;
+
+  const absentDays = Number(row.absentDays) || 0;
+  const totalAbsenceDays =
+    (Number(row.sickDays) || 0) + (Number(row.permitDays) || 0) + absentDays;
+
+  return {
+    hasGrades: totalEvaluated > 0,
+    exactAverage,
+    totalScore,
+    passedCount: row.passedCount || 0,
+    vocationalAverage,
+    absentDays,
+    totalAbsenceDays,
+    name: (row.studentName || '').trim().toLowerCase(),
+    key: (row.studentKey || '').trim().toLowerCase(),
+  };
+}
+
+/**
+ * Menghitung peringkat kelas secara berurutan (1, 2, 3, ...) tanpa nilai ranking kembar
+ * menggunakan tie-breaker bertingkat: rata-rata presisi penuh -> total poin -> jumlah tuntas
+ * -> rata-rata kejuruan -> alpha/kehadiran -> urutan abjad nama.
+ */
+export function assignUniqueClassRanks(studentRows: EReportStudentRow[]): void {
+  const metricsByKey = new Map<string, ReturnType<typeof computeStudentRankMetrics>>();
+  for (const row of studentRows) {
+    metricsByKey.set(row.studentKey, computeStudentRankMetrics(row));
+  }
+
+  const evaluatedRows = studentRows.filter((r) => metricsByKey.get(r.studentKey)?.hasGrades);
+  const sorted = [...evaluatedRows].sort((a, b) => {
+    const ma = metricsByKey.get(a.studentKey)!;
+    const mb = metricsByKey.get(b.studentKey)!;
+
+    if (Math.abs(mb.exactAverage - ma.exactAverage) > 1e-6) {
+      return mb.exactAverage - ma.exactAverage;
+    }
+    if (Math.abs(mb.totalScore - ma.totalScore) > 1e-6) {
+      return mb.totalScore - ma.totalScore;
+    }
+    if (mb.passedCount !== ma.passedCount) {
+      return mb.passedCount - ma.passedCount;
+    }
+    if (Math.abs(mb.vocationalAverage - ma.vocationalAverage) > 1e-6) {
+      return mb.vocationalAverage - ma.vocationalAverage;
+    }
+    if (ma.absentDays !== mb.absentDays) {
+      return ma.absentDays - mb.absentDays;
+    }
+    if (ma.totalAbsenceDays !== mb.totalAbsenceDays) {
+      return ma.totalAbsenceDays - mb.totalAbsenceDays;
+    }
+    const nameCmp = ma.name.localeCompare(mb.name, 'id');
+    if (nameCmp !== 0) return nameCmp;
+    return ma.key.localeCompare(mb.key);
+  });
+
+  const rankMap = new Map<string, number>();
+  sorted.forEach((row, idx) => {
+    rankMap.set(row.studentKey, idx + 1);
+  });
+
+  for (const row of studentRows) {
+    const m = metricsByKey.get(row.studentKey)!;
+    row.totalScore = Math.round(m.totalScore * 10) / 10;
+    row.exactAverage = m.exactAverage;
+    row.rank = rankMap.get(row.studentKey) || 0;
+  }
+}
+
 export const DEFAULT_ERAPORT_SETTINGS: EReportSettingsConfig = {
   academicYear: '2026/2027',
   semester: 'Ganjil',
@@ -269,6 +358,8 @@ export interface EReportStudentRow {
   updatedBy?: string | null;
   subjects: EReportSubjectGradeItem[];
   averageScore: number;
+  totalScore?: number;
+  exactAverage?: number;
   totalEvaluated: number;
   passedCount: number;
   rank: number;

@@ -43,6 +43,7 @@ import {
   DEFAULT_ERAPORT_RANKING,
   getRankingSettingKey,
   normalizeRankingConfig,
+  assignUniqueClassRanks,
 } from './eraport-types';
 
 export async function getClassRankingConfig(className: string): Promise<EReportRankingConfig> {
@@ -839,12 +840,10 @@ export async function buildClassEReportData(params: {
     });
 
     const evaluatedSubjects = subjectItems.filter((s) => s.isEvaluated);
+    const totalScore = evaluatedSubjects.reduce((sum, s) => sum + s.finalScore, 0);
+    const exactAverage = evaluatedSubjects.length > 0 ? totalScore / evaluatedSubjects.length : 0;
     const averageScore =
-      evaluatedSubjects.length > 0
-        ? Math.round(
-            (evaluatedSubjects.reduce((sum, s) => sum + s.finalScore, 0) / evaluatedSubjects.length) * 10
-          ) / 10
-        : 0;
+      evaluatedSubjects.length > 0 ? Math.round(exactAverage * 10) / 10 : 0;
     const passedCount = evaluatedSubjects.filter((s) => s.isPassed).length;
 
     const savedRep =
@@ -913,25 +912,16 @@ export async function buildClassEReportData(params: {
       updatedBy: savedRep?.updatedBy || null,
       subjects: subjectItems,
       averageScore,
+      totalScore,
+      exactAverage,
       totalEvaluated: evaluatedSubjects.length,
       passedCount,
       rank: 0,
     };
   });
 
-  // Hitung peringkat (ranking) kelas berdasarkan rata-rata nilai
-  const sortedForRank = [...studentRows].sort((a, b) => b.averageScore - a.averageScore);
-  const rankMap = new Map<string, number>();
-  let currentRank = 1;
-  for (let i = 0; i < sortedForRank.length; i++) {
-    if (i > 0 && sortedForRank[i].averageScore < sortedForRank[i - 1].averageScore) {
-      currentRank = i + 1;
-    }
-    rankMap.set(sortedForRank[i].studentKey, sortedForRank[i].totalEvaluated > 0 ? currentRank : 0);
-  }
-  studentRows.forEach((row) => {
-    row.rank = rankMap.get(row.studentKey) || 0;
-  });
+  // Hitung peringkat (ranking) kelas unik (1, 2, 3, ...) tanpa angka kembar
+  assignUniqueClassRanks(studentRows);
 
   const signatories: EReportSignatoryInfo = {
     waliKelasId: wali.waliKelasId,
