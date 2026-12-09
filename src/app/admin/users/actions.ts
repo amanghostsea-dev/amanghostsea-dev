@@ -16,6 +16,122 @@ import {
   syncTeacherWaliKelasToClasses,
   clearDeletedTeachersFromClasses,
 } from '@/lib/teacher-sync-service'
+import { isClassTargetMatch } from '@/lib/cbt-schedule'
+import { isCorruptedStudentName } from '@/lib/bulk-student-parser'
+
+async function syncStudentIdentityAcrossRecords(params: {
+  userId: string;
+  previousUser: { name: string; nisn: string | null; username: string; role: string } | null;
+  updatedUser: { id: string; name: string; nisn: string | null; username: string; studentClass: string | null };
+}) {
+  const { userId, previousUser, updatedUser } = params;
+  const newName = updatedUser.name.trim();
+  const newNis = updatedUser.nisn || updatedUser.username;
+  const newClass = updatedUser.studentClass?.trim() || null;
+
+  const candidateNames = Array.from(
+    new Set([previousUser?.name?.trim(), newName].filter((v): v is string => Boolean(v)))
+  );
+  const candidateNis = Array.from(
+    new Set([previousUser?.nisn?.trim(), updatedUser.nisn?.trim()].filter((v): v is string => Boolean(v)))
+  );
+
+  const matchingGrades = await prisma.studentGrade.findMany({
+    where: {
+      OR: [
+        { studentId: userId },
+        ...(candidateNames.length > 0 ? [{ studentName: { in: candidateNames } }] : []),
+        ...(candidateNis.length > 0 ? [{ studentNis: { in: candidateNis } }] : []),
+      ],
+    },
+    select: {
+      id: true,
+      subjectId: true,
+      studentName: true,
+      assignment: true,
+      midExam: true,
+      finalExam: true,
+    },
+  });
+
+  const cleanRowBySubject = new Map<string, typeof matchingGrades[number]>();
+  for (const row of matchingGrades) {
+    if (row.studentName.trim().toLowerCase() === newName.toLowerCase()) {
+      cleanRowBySubject.set(row.subjectId, row);
+    }
+  }
+
+  const idsToDelete: string[] = [];
+  const idsToRename: string[] = [];
+
+  for (const row of matchingGrades) {
+    const isExactNewName = row.studentName.trim() === newName;
+    if (isExactNewName) continue;
+
+    const isKnownPreviousName =
+      previousUser?.name && row.studentName.trim().toLowerCase() === previousUser.name.trim().toLowerCase();
+    if (!isKnownPreviousName && !isCorruptedStudentName(row.studentName)) {
+      continue;
+    }
+
+    const existingClean = cleanRowBySubject.get(row.subjectId);
+    if (existingClean) {
+      const oldHasScore = row.assignment > 0 || row.midExam > 0 || row.finalExam > 0;
+      const cleanHasScore =
+        existingClean.assignment > 0 || existingClean.midExam > 0 || existingClean.finalExam > 0;
+      if (oldHasScore && !cleanHasScore) {
+        await prisma.studentGrade.update({
+          where: { id: existingClean.id },
+          data: {
+            assignment: row.assignment,
+            midExam: row.midExam,
+            finalExam: row.finalExam,
+          },
+        });
+      }
+      idsToDelete.push(row.id);
+    } else {
+      idsToRename.push(row.id);
+      cleanRowBySubject.set(row.subjectId, { ...row, studentName: newName });
+    }
+  }
+
+  if (idsToDelete.length > 0) {
+    await prisma.studentGrade.deleteMany({ where: { id: { in: idsToDelete } } });
+  }
+
+  if (idsToRename.length > 0) {
+    await prisma.studentGrade.updateMany({
+      where: { id: { in: idsToRename } },
+      data: {
+        studentId: userId,
+        studentName: newName,
+        studentNis: newNis,
+        ...(newClass ? { studentClass: newClass } : {}),
+      },
+    });
+  }
+
+  await prisma.studentGrade.updateMany({
+    where: { studentName: newName },
+    data: {
+      studentId: userId,
+      studentNis: newNis,
+      ...(newClass ? { studentClass: newClass } : {}),
+    },
+  });
+
+  if (previousUser?.name && previousUser.name.trim() !== newName) {
+    await prisma.examAttempt.updateMany({
+      where: { studentName: previousUser.name.trim() },
+      data: {
+        studentName: newName,
+        studentNis: newNis,
+        ...(newClass ? { studentClass: newClass } : {}),
+      },
+    });
+  }
+}
 
 export async function getUsers() {
   await requireSuperAdmin();
@@ -45,6 +161,10 @@ export async function createUser(data: {
     const username = data.username.trim();
     const nisn = data.nisn && data.nisn.trim() !== '' ? data.nisn.trim() : null;
     const isTeacher = data.role === 'Guru' || data.role === 'Super Admin';
+
+    if (data.role === 'Siswa' && isCorruptedStudentName(data.name)) {
+      return { error: 'Nama siswa tampak tercampur format CSV/kelas/NISN/password. Harap isi hanya nama lengkap siswa.' };
+    }
 
     // Check username uniqueness
     const existingUsername = await prisma.user.findUnique({
@@ -113,22 +233,26 @@ export async function createUser(data: {
       });
     }
 
-    // Jika role Siswa dan ada kelas/jurusan, sinkronkan ke buku nilai rapor (StudentGrade)
+    // Jika role Siswa dan ada kelas/jurusan, sinkronkan ke buku nilai rapor (StudentGrade) sesuai classTarget
     if (data.role === 'Siswa' && data.studentClass) {
       try {
         const activeSubjects = await prisma.subject.findMany({
           where: { status: 'ACTIVE' },
-          select: { id: true },
+          select: { id: true, classTarget: true },
         });
+        const matchedSubjects = activeSubjects.filter((s) =>
+          isClassTargetMatch(s.classTarget, data.studentClass!)
+        );
 
-        if (activeSubjects.length > 0) {
-          const subjectIds = activeSubjects.map((s) => s.id);
+        if (matchedSubjects.length > 0) {
+          const subjectIds = matchedSubjects.map((s) => s.id);
           const studentNameTrimmed = data.name.trim();
           const studentNisValue = nisn || username;
 
           await prisma.studentGrade.createMany({
             data: subjectIds.map((subjectId) => ({
               subjectId,
+              studentId: newUser.id,
               studentName: studentNameTrimmed,
               studentNis: studentNisValue,
               studentClass: data.studentClass!,
@@ -148,6 +272,7 @@ export async function createUser(data: {
               studentName: studentNameTrimmed,
             },
             data: {
+              studentId: newUser.id,
               studentNis: studentNisValue,
               studentClass: data.studentClass,
             },
@@ -193,6 +318,15 @@ export async function updateUser(id: string, data: {
     const username = data.username.trim();
     const nisn = data.nisn && data.nisn.trim() !== '' ? data.nisn.trim() : null;
     const isTeacher = data.role === 'Guru' || data.role === 'Super Admin';
+
+    if (data.role === 'Siswa' && isCorruptedStudentName(data.name)) {
+      return { error: 'Nama siswa tampak tercampur format CSV/kelas/NISN/password. Harap isi hanya nama lengkap siswa.' };
+    }
+
+    const previousUser = await prisma.user.findUnique({
+      where: { id },
+      select: { name: true, nisn: true, username: true, role: true },
+    });
 
     // Check username uniqueness
     const existingUser = await prisma.user.findUnique({
@@ -274,15 +408,22 @@ export async function updateUser(id: string, data: {
       waliKelasTarget: updated.waliKelasTarget,
     });
 
-    // Jika role Siswa dan ada kelas/jurusan, perbarui kelas di buku rapor (StudentGrade)
-    if (data.role === 'Siswa' && data.studentClass) {
+    // Jika role Siswa, sinkronkan nama/NIS/kelas ke StudentGrade & ExamAttempt (anti duplikasi nama lama)
+    if (data.role === 'Siswa') {
       try {
-        await prisma.studentGrade.updateMany({
-          where: { studentName: data.name.trim() },
-          data: { studentClass: data.studentClass },
+        await syncStudentIdentityAcrossRecords({
+          userId: updated.id,
+          previousUser,
+          updatedUser: {
+            id: updated.id,
+            name: updated.name,
+            nisn: updated.nisn,
+            username: updated.username,
+            studentClass: updated.studentClass,
+          },
         });
       } catch (gradeErr) {
-        console.error('Error updating student class in StudentGrade:', gradeErr);
+        console.error('Error syncing student identity in StudentGrade:', gradeErr);
       }
     }
 
@@ -679,6 +820,15 @@ export async function createBulkStudents(
         continue;
       }
 
+      if (isCorruptedStudentName(name)) {
+        skipped.push({
+          name,
+          nisn: nisn || '-',
+          reason: 'Nama tampak tercampur format CSV/kelas/NISN/password. Periksa pemisah kolom sebelum impor.',
+        });
+        continue;
+      }
+
       if (!nisn) {
         skipped.push({ name, nisn: '-', reason: 'NISN siswa wajib diisi' });
         continue;
@@ -751,6 +901,7 @@ export async function createBulkStudents(
         if (activeSubjects.length > 0) {
           const gradesData: Array<{
             subjectId: string;
+            studentId: string;
             studentName: string;
             studentNis: string;
             studentClass: string;
@@ -763,8 +914,10 @@ export async function createBulkStudents(
           }> = [];
           for (const u of createdUsers) {
             for (const subj of activeSubjects) {
+              if (!isClassTargetMatch(subj.classTarget, u.studentClass)) continue;
               gradesData.push({
                 subjectId: subj.id,
+                studentId: u.id,
                 studentName: u.name,
                 studentNis: u.nisn || u.username,
                 studentClass: u.studentClass,
@@ -777,10 +930,12 @@ export async function createBulkStudents(
               });
             }
           }
-          await prisma.studentGrade.createMany({
-            data: gradesData,
-            skipDuplicates: true,
-          });
+          if (gradesData.length > 0) {
+            await prisma.studentGrade.createMany({
+              data: gradesData,
+              skipDuplicates: true,
+            });
+          }
         }
       } catch (gradeBulkErr) {
         console.error('Error auto-syncing grades for bulk students:', gradeBulkErr);

@@ -39,7 +39,49 @@ import {
   formatEReportSubjectDisplayName,
   detectSubjectReligionTag,
   resolveJurusanNameForClass,
+  EReportRankingConfig,
+  DEFAULT_ERAPORT_RANKING,
+  getRankingSettingKey,
+  normalizeRankingConfig,
 } from './eraport-types';
+
+export async function getClassRankingConfig(className: string): Promise<EReportRankingConfig> {
+  try {
+    const clean = (className || '').trim();
+    if (!clean) return { ...DEFAULT_ERAPORT_RANKING };
+    const setting = await prisma.setting.findUnique({ where: { key: getRankingSettingKey(clean) } });
+    if (!setting?.value) return { ...DEFAULT_ERAPORT_RANKING };
+    return normalizeRankingConfig(JSON.parse(setting.value));
+  } catch {
+    return { ...DEFAULT_ERAPORT_RANKING };
+  }
+}
+
+export async function saveClassRankingConfigToDb(
+  className: string,
+  input: Partial<EReportRankingConfig>
+): Promise<EReportRankingConfig> {
+  const clean = (className || '').trim();
+  const current = await getClassRankingConfig(clean);
+  const next = normalizeRankingConfig({
+    enabled: input.enabled !== undefined ? input.enabled : current.enabled,
+    limit: input.limit !== undefined ? input.limit : current.limit,
+  });
+
+  if (clean) {
+    await prisma.setting.upsert({
+      where: { key: getRankingSettingKey(clean) },
+      update: { value: JSON.stringify(next) },
+      create: {
+        key: getRankingSettingKey(clean),
+        value: JSON.stringify(next),
+        description: `Pengaturan tampilan & batas ranking E-Raport kelas ${clean}`,
+      },
+    });
+  }
+
+  return next;
+}
 
 export async function getEReportSettings(): Promise<EReportSettingsConfig> {
   try {
@@ -417,6 +459,7 @@ export async function buildClassEReportData(params: {
   // Batch 1: metadata kelas, siswa kelas ini, mapel aktif, kop, jurusan & penandatangan
   const [
     settings,
+    rankingConfig,
     candidateStudents,
     allActiveSubjects,
     managedClasses,
@@ -425,6 +468,7 @@ export async function buildClassEReportData(params: {
     jurusans,
   ] = await Promise.all([
     params.preloadedSettings ? Promise.resolve(params.preloadedSettings) : getEReportSettings(),
+    getClassRankingConfig(targetClass),
     prisma.user.findMany({
       where: {
         role: 'Siswa',
@@ -900,6 +944,7 @@ export async function buildClassEReportData(params: {
   return {
     className: targetClass,
     settings: { ...settings, academicYear, semester },
+    rankingConfig,
     signatories,
     kopSuratConfig,
     jurusans,
@@ -955,6 +1000,7 @@ export async function buildSingleStudentEReport(params: {
     student,
     signatories: classData.signatories,
     settings: classData.settings,
+    rankingConfig: classData.rankingConfig,
     kopSuratConfig: classData.kopSuratConfig,
     jurusanName: resolveJurusanNameForClass(classData.className, classData.jurusans),
     totalClassStudents: classData.students.length,

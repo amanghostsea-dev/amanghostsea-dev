@@ -7,6 +7,7 @@ import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-se
 import { isClassOverlap, isClassTargetMatch } from '@/lib/cbt-schedule';
 import { syncExamAttemptsBatchToGrades, repairMisplacedCbtGradesInPlace } from '@/lib/cbt-grade-sync';
 import { findBestSubjectMatch } from '@/lib/subject-code';
+import { isCorruptedStudentName } from '@/lib/bulk-student-parser';
 import {
   EMPTY_COMPETENCY_CONFIG,
   SubjectCompetencyConfig,
@@ -77,24 +78,13 @@ async function resolveFastGradesForSubject(
     });
   }
 
-  // Ambil data nilai HANYA untuk siswa aktif ber-role Siswa di kelas terkait
-  const validStudentNames = new Set(studentByName.keys());
-  const validStudentNisSet = new Set(
-    allStudents
-      .flatMap((st) => [st.nisn, st.username])
-      .filter(Boolean)
-      .map((v) => String(v).trim().toLowerCase())
-  );
-
+  // Ambil data nilai HANYA untuk siswa aktif ber-role Siswa di kelas terkait (cocok nama & bukan baris CSV yatim)
   const filteredGrades = allGrades.filter((g) => {
+    if (isCorruptedStudentName(g.studentName)) return false;
     const matchedStudent = studentByName.get(g.studentName.trim().toLowerCase());
-    const effectiveClass = matchedStudent?.studentClass || g.studentClass;
-    const matchesClass = isClassTargetMatch(activeSubject.classTarget, effectiveClass);
-    if (!matchesClass) return false;
-    const isRealStudentRow =
-      validStudentNames.has(g.studentName.trim().toLowerCase()) ||
-      (g.studentNis && validStudentNisSet.has(g.studentNis.trim().toLowerCase()));
-    return Boolean(isRealStudentRow);
+    if (!matchedStudent) return false;
+    const effectiveClass = matchedStudent.studentClass || g.studentClass;
+    return isClassTargetMatch(activeSubject.classTarget, effectiveClass);
   });
 
   // Otomatis pindahkan nilai CBT lama yang nyasar di kolom Tugas/UTS ke kolom UAS (40%) saat halaman dibuka

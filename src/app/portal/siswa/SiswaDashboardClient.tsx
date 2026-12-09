@@ -35,6 +35,7 @@ import { formatTeacherIdentityPrint } from '@/lib/teacher-positions';
 import { computeSmartReportScore } from '@/lib/subject-seed';
 import { parseSusulanGradeNote } from '@/lib/cbt-susulan';
 import type {
+  EReportRankingConfig,
   EReportSettingsConfig,
   EReportSignatoryInfo,
   EReportStudentRow,
@@ -99,6 +100,7 @@ interface StudentEReportBundle {
   student: EReportStudentRow | null;
   signatories: EReportSignatoryInfo;
   settings: EReportSettingsConfig;
+  rankingConfig?: EReportRankingConfig;
   kopSuratConfig: KopSuratConfig;
   jurusanName: string;
   totalClassStudents: number;
@@ -1328,7 +1330,8 @@ export default function SiswaDashboardClient({
                   settings={eReportData.settings}
                   kopSuratConfig={eReportData.kopSuratConfig}
                   jurusanName={eReportData.jurusanName}
-                  showRanking={true}
+                  rankingConfig={eReportData.rankingConfig}
+                  totalClassStudents={eReportData.totalClassStudents}
                   includeBiodata={includeBiodataInRaport}
                 />
               </div>
@@ -1353,7 +1356,8 @@ export default function SiswaDashboardClient({
             settings={eReportData.settings}
             kopSuratConfig={eReportData.kopSuratConfig}
             jurusanName={eReportData.jurusanName}
-            showRanking={true}
+            rankingConfig={eReportData.rankingConfig}
+            totalClassStudents={eReportData.totalClassStudents}
             includeBiodata={includeBiodataInRaport}
           />
         </CbtPrintModalWrapper>

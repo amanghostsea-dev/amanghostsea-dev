@@ -11,6 +11,8 @@ import {
   EReportStudentRow,
   EReportSignatoryInfo,
   EReportSettingsConfig,
+  EReportRankingConfig,
+  isRankVisible,
   formatPromotionStatusLabel,
   formatKokurikulerLevelLabel,
   formatStudentNisNisnLine,
@@ -25,6 +27,8 @@ export interface ERaportDocumentViewProps {
   kopSuratConfig?: Partial<KopSuratConfig>;
   jurusanName?: string;
   showRanking?: boolean;
+  rankingConfig?: EReportRankingConfig | null;
+  totalClassStudents?: number;
   includeBiodata?: boolean;
   pageBreakAfter?: boolean;
 }
@@ -36,6 +40,8 @@ export default function ERaportDocumentView({
   kopSuratConfig,
   jurusanName = 'Program Keahlian Terpadu',
   showRanking = false,
+  rankingConfig,
+  totalClassStudents,
   includeBiodata = true,
   pageBreakAfter = false,
 }: ERaportDocumentViewProps) {
@@ -45,6 +51,13 @@ export default function ERaportDocumentView({
   };
 
   const isHybridMode = settings.reportMode === 'hybrid';
+  const canShowRank = rankingConfig
+    ? isRankVisible(student.rank, rankingConfig)
+    : Boolean(showRanking && student.rank > 0);
+  const rankDisplayText =
+    totalClassStudents && totalClassStudents > 0
+      ? `Ke-${student.rank} dari ${totalClassStudents} siswa`
+      : `Ke-${student.rank}`;
   const level = inferLevelFromClass(student.studentClass);
   const city = settings.reportCity || cfg.city || 'Kota Bekasi';
   const dateText =
@@ -545,9 +558,9 @@ export default function ERaportDocumentView({
                     {student.totalEvaluated > 0 ? student.averageScore : '-'}
                   </td>
                   <td colSpan={2} className="border border-black py-2 px-2.5 text-[11px]">
-                    {showRanking && student.rank > 0 ? (
+                    {canShowRank ? (
                       <span>
-                        Peringkat Kelas: <strong className="underline">Ke-{student.rank}</strong> •{' '}
+                        Peringkat Kelas: <strong className="underline">{rankDisplayText}</strong> •{' '}
                       </span>
                     ) : null}
                     Ketuntasan: {student.passedCount} / {student.totalEvaluated} Mapel Dinilai
@@ -556,6 +569,13 @@ export default function ERaportDocumentView({
               )}
             </tbody>
           </table>
+
+          {!isHybridMode && canShowRank && (
+            <div className="border border-black bg-slate-50 px-3 py-1.5 flex items-center justify-between text-[11px] font-bold text-black">
+              <span>Peringkat Kelas</span>
+              <span className="underline">{rankDisplayText}</span>
+            </div>
+          )}
         </div>
 
         {/* 3B. KOKURIKULER TERINTEGRASI (KURIKULUM 2025/2026 - 8 DIMENSI PROFIL LULUSAN) */}

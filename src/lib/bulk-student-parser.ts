@@ -40,6 +40,23 @@ const KNOWN_RELIGION_KEYWORDS = [
   'KONGHUCU',
 ];
 
+/**
+ * Detects student names that still look like raw CSV rows or glued multi-column strings.
+ */
+export function isCorruptedStudentName(name: string | null | undefined): boolean {
+  const s = (name || '').trim();
+  if (!s) return true;
+  if (s.includes(';') || s.includes('\t')) return true;
+  if (/siswa123/i.test(s)) return true;
+  if (s.includes(',')) {
+    if (s.split(',').length >= 3) return true;
+    if (/\b\d{8,12}\b/.test(s)) return true;
+    if (/\b(XII|XI|X)\s+[A-Z]{2,10}\b/i.test(s)) return true;
+    if (KNOWN_RELIGION_KEYWORDS.some((kw) => new RegExp(`\\b${kw}\\b`, 'i').test(s))) return true;
+  }
+  return false;
+}
+
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -694,6 +711,9 @@ export function parseBulkStudentsInput(
     if (!name) {
       isValid = false;
       error = 'Nama tidak boleh kosong';
+    } else if (isCorruptedStudentName(name)) {
+      isValid = false;
+      error = 'Format nama terdeteksi tercampur data CSV (kelas/NISN/agama/password)';
     } else if (!nisn) {
       isValid = false;
       error = 'NISN tidak boleh kosong';

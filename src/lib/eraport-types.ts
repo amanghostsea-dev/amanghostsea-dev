@@ -153,6 +153,48 @@ export interface EReportSettingsConfig {
   reportMode?: 'kurmer' | 'hybrid';
 }
 
+/**
+ * Pengaturan peringkat (ranking) per kelas yang dikendalikan Wali Kelas.
+ * limit = 0 berarti tampilkan peringkat untuk semua siswa yang sudah dinilai.
+ */
+export interface EReportRankingConfig {
+  enabled: boolean;
+  limit: number;
+}
+
+export const DEFAULT_ERAPORT_RANKING: EReportRankingConfig = {
+  enabled: false,
+  limit: 10,
+};
+
+export const RANKING_LIMIT_PRESETS = [3, 5, 10, 0] as const;
+
+export function getRankingSettingKey(className: string): string {
+  return `eraport_ranking::${(className || '').trim().toUpperCase()}`;
+}
+
+export function normalizeRankingConfig(input: unknown): EReportRankingConfig {
+  if (!input || typeof input !== 'object') return { ...DEFAULT_ERAPORT_RANKING };
+  const raw = input as Partial<Record<keyof EReportRankingConfig, unknown>>;
+  const limitNum = Math.floor(Number(raw.limit));
+  return {
+    enabled: raw.enabled === true,
+    limit: Number.isFinite(limitNum) && limitNum >= 0 ? Math.min(limitNum, 999) : DEFAULT_ERAPORT_RANKING.limit,
+  };
+}
+
+/** Apakah peringkat siswa ini boleh dicetak berdasarkan pengaturan Wali Kelas. Nilai seri di batas tetap ikut tampil. */
+export function isRankVisible(rank: number, config?: EReportRankingConfig | null): boolean {
+  if (!config?.enabled) return false;
+  if (!rank || rank <= 0) return false;
+  if (config.limit <= 0) return true;
+  return rank <= config.limit;
+}
+
+export function formatRankingLimitLabel(limit: number): string {
+  return limit <= 0 ? 'Semua Siswa' : `Top ${limit}`;
+}
+
 export const DEFAULT_ERAPORT_SETTINGS: EReportSettingsConfig = {
   academicYear: '2026/2027',
   semester: 'Ganjil',

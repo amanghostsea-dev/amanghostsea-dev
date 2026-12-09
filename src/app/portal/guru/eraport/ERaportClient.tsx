@@ -41,6 +41,11 @@ import {
   KOKURIKULER_LEVEL_OPTIONS,
   DEFAULT_KOKURIKULER_TEMPLATES,
   EReportSettingsConfig,
+  EReportRankingConfig,
+  DEFAULT_ERAPORT_RANKING,
+  RANKING_LIMIT_PRESETS,
+  formatRankingLimitLabel,
+  isRankVisible,
   EReportSignatoryInfo,
   EReportStudentRow,
   ExtracurricularItem,
@@ -70,6 +75,7 @@ import {
   batchSaveClassBiodataAction,
   batchSaveClassEReportsAction,
   getClassEReportFast,
+  saveClassRankingConfigAction,
   saveEReportSettingsAction,
   saveStudentBiodataAction,
   saveStudentEReportAction,
@@ -98,6 +104,7 @@ interface ClassSubjectHeader {
 interface ClassEReportData {
   className: string;
   settings: EReportSettingsConfig;
+  rankingConfig?: EReportRankingConfig;
   signatories: EReportSignatoryInfo;
   kopSuratConfig: KopSuratConfig;
   jurusans: { code?: string | null; name: string; fullName?: string | null }[];
@@ -165,6 +172,15 @@ export default function ERaportClient({
     reportMode: defaultSettings.reportMode === 'hybrid' ? 'hybrid' : 'kurmer',
   });
 
+  // Pengaturan Peringkat Kelas (persisted per kelas)
+  const [rankingConfig, setRankingConfig] = useState<EReportRankingConfig>(
+    initialClassData?.rankingConfig || DEFAULT_ERAPORT_RANKING
+  );
+  const [isSavingRanking, setIsSavingRanking] = useState(false);
+  const [customRankInput, setCustomRankInput] = useState<string>(
+    String((initialClassData?.rankingConfig?.limit ?? DEFAULT_ERAPORT_RANKING.limit) || '')
+  );
+
   // Sinkronkan draft map & pengaturan saat props SSR dari server berubah
   const [syncedInitialClassData, setSyncedInitialClassData] = useState(initialClassData);
   if (initialClassData !== syncedInitialClassData) {
@@ -175,6 +191,9 @@ export default function ERaportClient({
     setSelectedSemester(initialSemester);
     setIsLoadingClass(false);
     setIsRefreshingCached(false);
+    const nextRank = initialClassData?.rankingConfig || DEFAULT_ERAPORT_RANKING;
+    setRankingConfig(nextRank);
+    setCustomRankInput(nextRank.limit > 0 ? String(nextRank.limit) : '');
     const fresh: Record<string, EReportStudentRow> = {};
     (initialClassData?.students || []).forEach((st) => {
       fresh[st.studentKey] = st;
@@ -332,7 +351,6 @@ export default function ERaportClient({
   const [showLegerPrintModal, setShowLegerPrintModal] = useState(false);
   const [showRaportPrintModal, setShowRaportPrintModal] = useState(false);
   const [printMode, setPrintMode] = useState<'single' | 'batch'>('single');
-  const [showRankingOnRaport, setShowRankingOnRaport] = useState(false);
   const [includeBiodataOnPrint, setIncludeBiodataOnPrint] = useState(true);
 
   // Hak edit Biodata & NIS: Admin Utama dan Wali Kelas resmi kelas terpilih
@@ -374,6 +392,9 @@ export default function ERaportClient({
 
   const applyClassSnapshot = (data: ClassEReportData) => {
     setClassData(data);
+    const nextRank = data.rankingConfig || DEFAULT_ERAPORT_RANKING;
+    setRankingConfig(nextRank);
+    setCustomRankInput(nextRank.limit > 0 ? String(nextRank.limit) : '');
     const fresh: Record<string, EReportStudentRow> = {};
     (data.students || []).forEach((st) => {
       fresh[st.studentKey] = st;
@@ -724,6 +745,56 @@ export default function ERaportClient({
         void reloadActiveClassData();
       }
     });
+  };
+
+  const visibleRankedCount = useMemo(
+    () => mergedStudents.filter((st) => isRankVisible(st.rank, rankingConfig)).length,
+    [mergedStudents, rankingConfig]
+  );
+
+  const handleUpdateRankingConfig = async (nextConfig: EReportRankingConfig) => {
+    if (!selectedClass) return;
+    const prevConfig = rankingConfig;
+    const sanitized: EReportRankingConfig = {
+      enabled: Boolean(nextConfig.enabled),
+      limit: Math.max(0, Math.min(999, Math.floor(Number(nextConfig.limit) || 0))),
+    };
+
+    setRankingConfig(sanitized);
+    setCustomRankInput(sanitized.limit > 0 ? String(sanitized.limit) : '');
+    setClassData((prev) => (prev ? { ...prev, rankingConfig: sanitized } : prev));
+    const cacheKey = buildCacheKey(selectedClass, selectedYear, selectedSemester);
+    if (classCacheRef.current[cacheKey]) {
+      classCacheRef.current[cacheKey] = {
+        ...classCacheRef.current[cacheKey],
+        rankingConfig: sanitized,
+      };
+    }
+
+    setIsSavingRanking(true);
+    try {
+      const res = await saveClassRankingConfigAction({
+        className: selectedClass,
+        enabled: sanitized.enabled,
+        limit: sanitized.limit,
+      });
+      if (res.error) {
+        setRankingConfig(prevConfig);
+        setClassData((prev) => (prev ? { ...prev, rankingConfig: prevConfig } : prev));
+        showFeedback('error', res.error);
+      } else if (res.data) {
+        setRankingConfig(res.data);
+        setCustomRankInput(res.data.limit > 0 ? String(res.data.limit) : '');
+        showFeedback(
+          'success',
+          res.data.enabled
+            ? `Peringkat kelas ${selectedClass} AKTIF (${formatRankingLimitLabel(res.data.limit)}).`
+            : `Peringkat kelas ${selectedClass} disembunyikan dari rapor.`
+        );
+      }
+    } finally {
+      setIsSavingRanking(false);
+    }
   };
 
   const handleSaveSettings = (e: React.FormEvent) => {
@@ -2594,30 +2665,88 @@ export default function ERaportClient({
 
                 {/* Opsi & Standar Format */}
                 <div className="inline-flex flex-wrap items-center gap-1.5">
-                  {classData.settings.reportMode === 'hybrid' ? (
+                  <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
                     <button
                       type="button"
-                      onClick={() => setShowRankingOnRaport((v) => !v)}
-                      title="Tampilkan / sembunyikan peringkat kelas pada lembar rapor"
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all cursor-pointer active:scale-[0.98] ${
-                        showRankingOnRaport
-                          ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200'
-                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      disabled={isSavingRanking}
+                      onClick={() =>
+                        void handleUpdateRankingConfig({
+                          enabled: !rankingConfig.enabled,
+                          limit: rankingConfig.limit,
+                        })
+                      }
+                      title="Tampilkan atau sembunyikan peringkat kelas pada rapor cetak dan Portal Siswa"
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer active:scale-[0.98] disabled:opacity-60 ${
+                        rankingConfig.enabled
+                          ? 'bg-amber-500 text-white shadow-xs'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                       }`}
                     >
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          showRankingOnRaport ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-600'
-                        }`}
-                      />
-                      <span>Peringkat: {showRankingOnRaport ? 'ON' : 'OFF'}</span>
+                      <Trophy size={12} className="shrink-0" />
+                      <span>
+                        Peringkat: {rankingConfig.enabled ? 'ON' : 'OFF'}
+                        {rankingConfig.enabled
+                          ? ` • ${formatRankingLimitLabel(rankingConfig.limit)} (${visibleRankedCount}/${mergedStudents.length})`
+                          : ''}
+                      </span>
                     </button>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold whitespace-nowrap">
-                      <CheckCircle2 size={13} className="shrink-0" />
-                      <span>Kurikulum Merdeka</span>
-                    </span>
-                  )}
+
+                    {rankingConfig.enabled && (
+                      <div className="inline-flex items-center gap-1 pl-1 border-l border-slate-200 dark:border-slate-700">
+                        {RANKING_LIMIT_PRESETS.map((preset) => {
+                          const isActive = rankingConfig.limit === preset;
+                          return (
+                            <button
+                              key={preset}
+                              type="button"
+                              disabled={isSavingRanking}
+                              onClick={() =>
+                                void handleUpdateRankingConfig({
+                                  enabled: true,
+                                  limit: preset,
+                                })
+                              }
+                              className={`px-2 py-1 rounded-md text-[10px] font-bold transition cursor-pointer ${
+                                isActive
+                                  ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700'
+                                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              {preset === 0 ? 'Semua' : `Top ${preset}`}
+                            </button>
+                          );
+                        })}
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const n = Math.max(1, Math.min(999, Math.floor(Number(customRankInput) || 0)));
+                            if (n > 0) {
+                              void handleUpdateRankingConfig({ enabled: true, limit: n });
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 ml-0.5"
+                        >
+                          <input
+                            type="number"
+                            min={1}
+                            max={999}
+                            value={customRankInput}
+                            onChange={(e) => setCustomRankInput(e.target.value)}
+                            placeholder="Top..."
+                            title="Atur sendiri batas ranking maksimal (misal 15)"
+                            className="w-12 px-1.5 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[10px] font-bold text-center text-slate-800 dark:text-slate-100 outline-none focus:ring-1 focus:ring-amber-500"
+                          />
+                          <button
+                            type="submit"
+                            disabled={isSavingRanking || !customRankInput}
+                            className="px-1.5 py-0.5 rounded-md bg-slate-800 dark:bg-slate-700 text-white text-[10px] font-bold hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
+                          >
+                            Set
+                          </button>
+                        </form>
+                      </div>
+                    )}
+                  </div>
 
                   {/* Switch Toggle Canggih: Lembar Biodata Pembuka */}
                   <button
@@ -2686,7 +2815,8 @@ export default function ERaportClient({
               settings={classData.settings}
               kopSuratConfig={classData.kopSuratConfig}
               jurusanName={jurusanName}
-              showRanking={showRankingOnRaport}
+              rankingConfig={rankingConfig}
+              totalClassStudents={mergedStudents.length}
               includeBiodata={includeBiodataOnPrint}
             />
           ) : (
@@ -2830,6 +2960,96 @@ export default function ERaportClient({
                 <Save size={14} /> Simpan Pengaturan E-Raport
               </button>
             </div>
+
+            {/* Pengaturan Peringkat Kelas Per Kelas */}
+            {selectedClass && (
+              <div className="pt-4 mt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <Trophy size={14} className="text-amber-500" />
+                      <span>Tampilan Ranking Rapor — Kelas {selectedClass}</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Berlaku untuk lembar cetak wali kelas &amp; tampilan rapor di Portal Siswa. Siswa di luar batas tidak menampilkan baris ranking.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isSavingRanking}
+                    onClick={() =>
+                      void handleUpdateRankingConfig({
+                        enabled: !rankingConfig.enabled,
+                        limit: rankingConfig.limit,
+                      })
+                    }
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer shrink-0 ${
+                      rankingConfig.enabled
+                        ? 'bg-amber-500 text-white shadow-xs'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {rankingConfig.enabled ? 'Aktif (ON)' : 'Nonaktif (OFF)'}
+                  </button>
+                </div>
+
+                {rankingConfig.enabled && (
+                  <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/60 space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {RANKING_LIMIT_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          disabled={isSavingRanking}
+                          onClick={() =>
+                            void handleUpdateRankingConfig({
+                              enabled: true,
+                              limit: preset,
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                            rankingConfig.limit === preset
+                              ? 'bg-amber-500 text-white shadow-xs'
+                              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          {preset === 0 ? 'Semua Siswa' : `Sampai Rank ${preset}`}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-slate-600 dark:text-slate-300 font-medium">
+                          Batas custom:
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={999}
+                          value={customRankInput}
+                          onChange={(e) => setCustomRankInput(e.target.value)}
+                          className="w-16 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-center"
+                        />
+                        <button
+                          type="button"
+                          disabled={isSavingRanking || !customRankInput}
+                          onClick={() => {
+                            const n = Math.max(1, Math.min(999, Math.floor(Number(customRankInput) || 0)));
+                            if (n > 0) void handleUpdateRankingConfig({ enabled: true, limit: n });
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-700 text-white text-xs font-bold hover:opacity-90 disabled:opacity-40 cursor-pointer"
+                        >
+                          Simpan Batas
+                        </button>
+                      </div>
+                      <span className="font-bold text-amber-800 dark:text-amber-200">
+                        Menampilkan ranking {visibleRankedCount} dari {mergedStudents.length} siswa
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </form>
 
           {/* Verifikasi Penandatangan */}
@@ -3046,7 +3266,8 @@ export default function ERaportClient({
                   settings={classData.settings}
                   kopSuratConfig={classData.kopSuratConfig}
                   jurusanName={jurusanName}
-                  showRanking={showRankingOnRaport}
+                  rankingConfig={rankingConfig}
+                  totalClassStudents={mergedStudents.length}
                   includeBiodata={includeBiodataOnPrint}
                   pageBreakAfter={idx < mergedStudents.length - 1}
                 />
@@ -3058,7 +3279,8 @@ export default function ERaportClient({
                 settings={classData.settings}
                 kopSuratConfig={classData.kopSuratConfig}
                 jurusanName={jurusanName}
-                showRanking={showRankingOnRaport}
+                rankingConfig={rankingConfig}
+                totalClassStudents={mergedStudents.length}
                 includeBiodata={includeBiodataOnPrint}
               />
             ) : null}

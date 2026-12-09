@@ -7,6 +7,7 @@ import { revalidatePath } from 'next/cache';
 import {
   getTeacherEReportAccess,
   saveEReportSettingsToDb,
+  saveClassRankingConfigToDb,
   resolveSchoolHeadmaster,
   resolveClassWaliKelas,
   getEReportSettings,
@@ -20,6 +21,7 @@ import {
   P5ProjectItem,
   StudentBiodata,
   EReportSettingsConfig,
+  EReportRankingConfig,
   inferFaseFromClass,
   serializePklItems,
   normalizeKokurikulerLevel,
@@ -365,6 +367,42 @@ export async function saveEReportSettingsAction(input: Partial<EReportSettingsCo
     return { success: true, data: updated };
   } catch (error: unknown) {
     return { error: getEReportActionErrorMessage(error, 'Gagal menyimpan pengaturan E-Raport.') };
+  }
+}
+
+export async function saveClassRankingConfigAction(params: {
+  className: string;
+  enabled: boolean;
+  limit: number;
+}): Promise<{ success?: boolean; data?: EReportRankingConfig; error?: string }> {
+  try {
+    const auth = await getCurrentAuthParams();
+    if (!auth.authRole) {
+      return { error: 'Sesi login tidak valid.' };
+    }
+    const access = await getTeacherEReportAccess(auth);
+    const cleanClass = (params.className || '').trim();
+    if (!cleanClass) {
+      return { error: 'Kelas belum dipilih.' };
+    }
+
+    const isAllowedClass =
+      access.isFullSchoolAccess ||
+      access.allowedClasses.some((c) => c.trim().toUpperCase() === cleanClass.toUpperCase());
+
+    if ((!access.isSuperAdmin && !access.isWaliKelas) || !isAllowedClass) {
+      return { error: `Anda tidak memiliki otorisasi mengatur ranking untuk kelas ${cleanClass}.` };
+    }
+
+    const updated = await saveClassRankingConfigToDb(cleanClass, {
+      enabled: params.enabled,
+      limit: params.limit,
+    });
+    revalidatePath('/portal/guru/eraport');
+    revalidatePath('/portal/siswa');
+    return { success: true, data: updated };
+  } catch (error: unknown) {
+    return { error: getEReportActionErrorMessage(error, 'Gagal menyimpan pengaturan ranking kelas.') };
   }
 }
 
