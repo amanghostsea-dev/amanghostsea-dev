@@ -160,6 +160,8 @@ export default function ERaportClient({
   const [activeTab, setActiveTab] = useState<'leger' | 'input' | 'biodata' | 'cetak' | 'pengaturan'>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
   const [legerGroupFilter, setLegerGroupFilter] = useState<'ALL' | 'A' | 'B'>('ALL');
+  const [showComponentBreakdown, setShowComponentBreakdown] = useState(true);
+  const [isRefreshingLeger, setIsRefreshingLeger] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [showSyncCbtConfirm, setShowSyncCbtConfirm] = useState(false);
 
@@ -846,6 +848,31 @@ export default function ERaportClient({
     });
   };
 
+  const handleManualRefreshLeger = async () => {
+    if (!selectedClass || isRefreshingLeger) return;
+    setIsRefreshingLeger(true);
+    lastAutoSyncAtRef.current = Date.now();
+    try {
+      await reloadActiveClassData(selectedClass, selectedYear, selectedSemester, true);
+      showFeedback('success', `Leger & nilai mapel kelas ${selectedClass} disegarkan dari database terbaru.`);
+    } catch {
+      showFeedback('error', 'Gagal menyegarkan nilai mapel dari database.');
+    } finally {
+      setIsRefreshingLeger(false);
+    }
+  };
+
+  const handleTabSwitch = (nextTab: typeof activeTab) => {
+    setActiveTab(nextTab);
+    if ((nextTab === 'leger' || nextTab === 'cetak') && selectedClass && !isPending && !isLoadingClass) {
+      const now = Date.now();
+      if (now - lastAutoSyncAtRef.current >= 3000) {
+        lastAutoSyncAtRef.current = now;
+        void reloadActiveClassData(selectedClass, selectedYear, selectedSemester, true);
+      }
+    }
+  };
+
   const visibleRankedCount = useMemo(
     () => mergedStudents.filter((st) => isRankVisible(st.rank, rankingConfig)).length,
     [mergedStudents, rankingConfig]
@@ -1470,7 +1497,7 @@ export default function ERaportClient({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id as typeof activeTab)}
+                onClick={() => handleTabSwitch(tab.id as typeof activeTab)}
                 className={`group relative flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left transition-all duration-200 cursor-pointer ${
                   active
                     ? 'bg-gradient-to-br from-indigo-600 via-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-600/25 ring-1 ring-indigo-400/40'
@@ -1546,6 +1573,17 @@ export default function ERaportClient({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={isPending || isRefreshingLeger}
+                onClick={() => void handleManualRefreshLeger()}
+                title="Tarik nilai mapel terbaru yang baru diinput guru dari database"
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+              >
+                <RefreshCw size={14} className={isRefreshingLeger ? 'animate-spin' : ''} />
+                <span>{isRefreshingLeger ? 'Menyegarkan...' : 'Segarkan Nilai DB'}</span>
+              </button>
+
               <button
                 type="button"
                 disabled={isPending}
@@ -1653,8 +1691,20 @@ export default function ERaportClient({
                   {tab.label}
                 </button>
               ))}
-              <span className="hidden xl:inline text-[11px] text-slate-500 dark:text-slate-400 ml-2">
-                • Arahkan kursor ke judul mapel untuk detail nama lengkap &amp; guru pengampu
+              <button
+                type="button"
+                onClick={() => setShowComponentBreakdown((v) => !v)}
+                title="Tampilkan atau sembunyikan rincian Tugas / UTS / UAS di bawah nilai akhir"
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer border ${
+                  showComponentBreakdown
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                    : 'bg-white/90 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-white'
+                }`}
+              >
+                {showComponentBreakdown ? 'Rincian T/U/A: ON' : 'Rincian T/U/A: OFF'}
+              </button>
+              <span className="hidden xl:inline text-[11px] text-slate-500 dark:text-slate-400 ml-1">
+                • Arahkan kursor ke angka nilai untuk melihat rincian Tugas / UTS / UAS
               </span>
             </div>
             <Link href="/portal/guru/nilai" className="font-bold text-indigo-600 dark:text-indigo-400 hover:underline">
@@ -1825,12 +1875,13 @@ export default function ERaportClient({
                             );
                           }
                           const susulanInfo = parseSusulanGradeNote(item.notes);
+                          const componentSummary = `Tugas: ${item.assignment} (30%) • UTS: ${item.midExam} (30%) • UAS: ${item.finalExam} (40%) → Akhir: ${item.finalScore}`;
                           return (
                             <td
                               key={subj.id}
                               title={`${subj.shortName}: ${item.finalScore} (${
                                 item.isPassed ? 'Tuntas' : 'Di bawah KKM ' + subj.kkm
-                              })${susulanInfo ? `\n${susulanInfo.teacherNotice}` : ''}`}
+                              })\n${componentSummary}${susulanInfo ? `\n${susulanInfo.teacherNotice}` : ''}`}
                               className={`py-2 px-2 text-center font-bold border-r border-slate-100 dark:border-slate-800/60 ${
                                 !item.isPassed
                                   ? 'text-rose-600 dark:text-rose-400 bg-rose-50/70 dark:bg-rose-950/30'
@@ -1840,6 +1891,11 @@ export default function ERaportClient({
                               }`}
                             >
                               <div>{item.finalScore}</div>
+                              {showComponentBreakdown && (
+                                <div className="text-[9px] font-mono font-semibold text-slate-500 dark:text-slate-400 leading-tight whitespace-nowrap mt-0.5">
+                                  {item.assignment}/{item.midExam}/{item.finalExam}
+                                </div>
+                              )}
                               {susulanInfo && (
                                 <div
                                   className={`mt-0.5 inline-block px-1 py-0.5 rounded text-[8.5px] font-extrabold leading-none ${
