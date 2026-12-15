@@ -415,10 +415,47 @@ export default function ERaportClient({
     });
   };
 
+  const applyFreshClassDataPreservingDrafts = (data: ClassEReportData, hasLocalDraft: boolean) => {
+    if (!hasLocalDraft) {
+      applyClassSnapshot(data);
+      return;
+    }
+    setClassData(data);
+    const nextRank = data.rankingConfig || DEFAULT_ERAPORT_RANKING;
+    setRankingConfig(nextRank);
+    setCustomRankInput(nextRank.limit > 0 ? String(nextRank.limit) : '');
+    setStudentEdits((prev) => {
+      const next: Record<string, EReportStudentRow> = {};
+      (data.students || []).forEach((freshSt) => {
+        const draft = prev[freshSt.studentKey];
+        if (!draft) {
+          next[freshSt.studentKey] = freshSt;
+          return;
+        }
+        // Selalu perbarui nilai mapel & ranking dari DB sementara draft input Wali Kelas tetap utuh
+        next[freshSt.studentKey] = {
+          ...draft,
+          subjects: freshSt.subjects,
+          averageScore: freshSt.averageScore,
+          exactAverage: freshSt.exactAverage,
+          totalScore: freshSt.totalScore,
+          totalEvaluated: freshSt.totalEvaluated,
+          passedCount: freshSt.passedCount,
+          rank: freshSt.rank,
+          isPublishedToStudent: freshSt.isPublishedToStudent,
+        };
+      });
+      return next;
+    });
+  };
+
+  const lastAutoSyncAtRef = useRef<number>(0);
+
   const reloadActiveClassData = async (
     targetCls = selectedClass,
     targetYr = selectedYear,
-    targetSem = selectedSemester
+    targetSem = selectedSemester,
+    preserveLocalDraft = false
   ) => {
     if (!targetCls) return;
     const key = buildCacheKey(targetCls, targetYr, targetSem);
@@ -430,14 +467,33 @@ export default function ERaportClient({
     if (res?.success && res.classData) {
       const freshData = res.classData as ClassEReportData;
       classCacheRef.current[key] = freshData;
-      dirtyDraftKeysRef.current.delete(key);
+      if (!preserveLocalDraft) {
+        dirtyDraftKeysRef.current.delete(key);
+      }
       if (
         buildCacheKey(selectedClass, selectedYear, selectedSemester) === key
       ) {
-        applyClassSnapshot(freshData);
+        applyFreshClassDataPreservingDrafts(
+          freshData,
+          preserveLocalDraft && dirtyDraftKeysRef.current.has(key)
+        );
       }
     }
   };
+
+  // Segarkan otomatis nilai mapel dari DB saat tab E-Raport kembali aktif agar selalu sinkron sebelum & sesudah relog
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!selectedClass || isPending || isLoadingClass) return;
+      const now = Date.now();
+      if (now - lastAutoSyncAtRef.current < 5000) return;
+      lastAutoSyncAtRef.current = now;
+      void reloadActiveClassData(selectedClass, selectedYear, selectedSemester, true);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [selectedClass, selectedYear, selectedSemester, isPending, isLoadingClass]);
 
   const navigateWithParams = async (
     nextClass: string,
@@ -510,9 +566,10 @@ export default function ERaportClient({
       } else if (res?.classData) {
         const freshData = res.classData as ClassEReportData;
         classCacheRef.current[targetKey] = freshData;
-        if (!cached || !dirtyDraftKeysRef.current.has(targetKey)) {
-          applyClassSnapshot(freshData);
-        }
+        applyFreshClassDataPreservingDrafts(
+          freshData,
+          Boolean(cached && dirtyDraftKeysRef.current.has(targetKey))
+        );
       }
     } catch {
       if (latestNavReqRef.current === reqId) {

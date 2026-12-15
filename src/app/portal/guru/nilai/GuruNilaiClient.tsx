@@ -177,6 +177,8 @@ export default function GuruNilaiClient({
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [restoringHistoryId, setRestoringHistoryId] = useState<string | null>(null);
   const [gradeHistory, setGradeHistory] = useState<GradeHistoryItem[]>([]);
+  const [isAutoSaving, setIsAutoSaving] = useState(false);
+  const [lastSavedLabel, setLastSavedLabel] = useState<string | null>(null);
 
   const gradesCacheRef = useRef<Record<string, GradeRecord[]>>(
     activeSubject?.id ? { [activeSubject.id]: initialGrades } : {}
@@ -264,8 +266,17 @@ export default function GuruNilaiClient({
   const handleSubjectChange = async (newSubjectId: string) => {
     if (!newSubjectId || newSubjectId === selectedSubjectId) return;
 
-    // Simpan draft & baseline mapel sebelumnya ke cache sesi sebelum pindah
-    if (loadedSubjectId) {
+    // Jika masih ada perubahan yang belum tersimpan di mapel sebelumnya, langsung simpan ke DB sebelum pindah
+    if (loadedSubjectId && (dirtyRows.length > 0 || isTpListDirty) && !isSaving) {
+      await persistBatchChanges({
+        subjectId: loadedSubjectId,
+        rowsToSave: dirtyRows,
+        snapshotGrades: grades,
+        snapshotComp: compConfig,
+        snapshotBaseComp: baselineCompConfig,
+        silent: true,
+      });
+    } else if (loadedSubjectId) {
       gradesCacheRef.current[loadedSubjectId] = grades;
       baselineGradesCacheRef.current[loadedSubjectId] = baselineGrades;
       compCacheRef.current[loadedSubjectId] = compConfig;
@@ -576,53 +587,154 @@ export default function GuruNilaiClient({
     }
   };
 
+  const persistBatchChanges = async (params: {
+    subjectId: string;
+    rowsToSave: GradeRecord[];
+    snapshotGrades: GradeRecord[];
+    snapshotComp: SubjectCompetencyConfig;
+    snapshotBaseComp: SubjectCompetencyConfig;
+    silent?: boolean;
+  }): Promise<boolean> => {
+    const { subjectId, rowsToSave, snapshotGrades, snapshotComp, snapshotBaseComp, silent } = params;
+    const targetRows = rowsToSave.map((g) => ({
+      id: g.id,
+      assignment: g.assignment,
+      midExam: g.midExam,
+      finalExam: g.finalExam,
+      notes: g.notes || '',
+    }));
+    const compChanged = JSON.stringify(snapshotComp) !== JSON.stringify(snapshotBaseComp);
+    if (targetRows.length === 0 && !compChanged) return true;
+
+    if (silent) setIsAutoSaving(true);
+    else setIsSaving(true);
+
+    try {
+      const res = await batchSaveGrades(
+        subjectId,
+        targetRows,
+        compChanged ? snapshotComp : undefined
+      );
+      if (res.error) {
+        if (!silent) showNotify('error', res.error);
+        else showNotify('error', `Gagal auto-save: ${res.error}`);
+        return false;
+      }
+
+      const savedMap = new Map(rowsToSave.map((r) => [r.id, { ...r }]));
+      const syncedComp = res.competencyConfig || snapshotComp;
+
+      setBaselineGrades((prev) => {
+        const next = prev.map((b) => savedMap.get(b.id) || b);
+        for (const r of rowsToSave) {
+          if (!next.some((b) => b.id === r.id)) next.push({ ...r });
+        }
+        baselineGradesCacheRef.current[subjectId] = next;
+        return next;
+      });
+      gradesCacheRef.current[subjectId] = snapshotGrades;
+      setBaselineCompConfig(syncedComp);
+      compCacheRef.current[subjectId] = syncedComp;
+      baselineCompCacheRef.current[subjectId] = syncedComp;
+      if (compChanged) {
+        setCompConfig(syncedComp);
+      }
+      dirtySubjectIdsRef.current.delete(subjectId);
+      setLastSavedLabel(
+        new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      );
+
+      if (!silent) {
+        showNotify(
+          'success',
+          targetRows.length > 0
+            ? `${targetRows.length} perubahan siswa & capaian kompetensi berhasil disimpan ke database!`
+            : 'Pengaturan TP & Capaian Kompetensi berhasil disimpan!'
+        );
+      }
+      return true;
+    } catch {
+      showNotify('error', 'Gagal menyimpan perubahan nilai ke database');
+      return false;
+    } finally {
+      if (silent) setIsAutoSaving(false);
+      else setIsSaving(false);
+    }
+  };
+
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoSaveRunnerRef = useRef<() => void>(() => {});
+  autoSaveRunnerRef.current = () => {
+    if (
+      !currentSubject ||
+      isSubjectTransitioning ||
+      isSaving ||
+      isAutoSaving ||
+      isResetting ||
+      Boolean(rowSavingId) ||
+      !hasUnsavedChanges
+    ) {
+      return;
+    }
+    void persistBatchChanges({
+      subjectId: currentSubject.id,
+      rowsToSave: dirtyRows,
+      snapshotGrades: grades,
+      snapshotComp: compConfig,
+      snapshotBaseComp: baselineCompConfig,
+      silent: true,
+    });
+  };
+
+  // Auto-save otomatis ke database 1.5 detik setelah guru selesai mengetik agar nilai tidak pernah hilang saat relog
+  useEffect(() => {
+    if (!hasUnsavedChanges || isSubjectTransitioning || isSaving || isResetting || rowSavingId) {
+      return;
+    }
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = setTimeout(() => {
+      autoSaveRunnerRef.current();
+    }, 1500);
+    return () => {
+      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    };
+  }, [grades, compConfig, hasUnsavedChanges, isSubjectTransitioning, isSaving, isResetting, rowSavingId]);
+
+  // Segarkan otomatis dari DB saat tab dibuka kembali jika tidak ada draft aktif
+  useEffect(() => {
+    const handleVisibility = async () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!currentSubject || hasUnsavedChanges || isSaving || isAutoSaving || isSubjectTransitioning) return;
+      try {
+        const res = await getSubjectGradesFast(currentSubject.id);
+        if (res?.success && res.grades) {
+          const fresh = res.grades as GradeRecord[];
+          setGrades(fresh);
+          setBaselineGrades(fresh);
+          gradesCacheRef.current[currentSubject.id] = fresh;
+          baselineGradesCacheRef.current[currentSubject.id] = fresh;
+        }
+      } catch {}
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [currentSubject?.id, hasUnsavedChanges, isSaving, isAutoSaving, isSubjectTransitioning]);
+
   const handleSaveAll = async () => {
     if (!currentSubject || isSubjectTransitioning) return;
     if (!hasUnsavedChanges) {
       showNotify('success', 'Semua nilai & capaian kompetensi sudah tersimpan.');
       return;
     }
-
-    setIsSaving(true);
-    try {
-      const targetRows = dirtyRows.map((g) => ({
-        id: g.id,
-        assignment: g.assignment,
-        midExam: g.midExam,
-        finalExam: g.finalExam,
-        notes: g.notes || '',
-      }));
-      const compChanged = JSON.stringify(compConfig) !== JSON.stringify(baselineCompConfig);
-
-      const res = await batchSaveGrades(
-        currentSubject.id,
-        targetRows,
-        compChanged ? compConfig : undefined
-      );
-      if (res.error) {
-        showNotify('error', res.error);
-      } else {
-        const syncedComp = res.competencyConfig || compConfig;
-        setBaselineGrades(grades);
-        setCompConfig(syncedComp);
-        setBaselineCompConfig(syncedComp);
-        gradesCacheRef.current[currentSubject.id] = grades;
-        baselineGradesCacheRef.current[currentSubject.id] = grades;
-        compCacheRef.current[currentSubject.id] = syncedComp;
-        baselineCompCacheRef.current[currentSubject.id] = syncedComp;
-        dirtySubjectIdsRef.current.delete(currentSubject.id);
-        showNotify(
-          'success',
-          targetRows.length > 0
-            ? `${targetRows.length} perubahan siswa & capaian kompetensi berhasil disimpan dan disinkronkan!`
-            : 'Pengaturan TP & Capaian Kompetensi berhasil disimpan!'
-        );
-      }
-    } catch {
-      showNotify('error', 'Gagal menyimpan semua perubahan nilai');
-    } finally {
-      setIsSaving(false);
-    }
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    await persistBatchChanges({
+      subjectId: currentSubject.id,
+      rowsToSave: dirtyRows,
+      snapshotGrades: grades,
+      snapshotComp: compConfig,
+      snapshotBaseComp: baselineCompConfig,
+      silent: false,
+    });
   };
 
   const handleDiscardChanges = () => {
@@ -1321,6 +1433,17 @@ export default function GuruNilaiClient({
                 [{currentSubject?.code}] • {filteredGrades.length} Siswa Terdaftar
               </span>
             )}
+            {isAutoSaving ? (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
+                <Loader2 size={11} className="animate-spin" />
+                Auto-save ke DB...
+              </span>
+            ) : lastSavedLabel && !hasUnsavedChanges ? (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50">
+                <CheckCircle2 size={11} />
+                Tersimpan {lastSavedLabel}
+              </span>
+            ) : null}
           </div>
         </div>
 
