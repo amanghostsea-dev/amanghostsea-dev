@@ -23,6 +23,7 @@ import {
   formatPromotionStatusLabel,
   formatKokurikulerLevelLabel,
   formatStudentNisNisnLine,
+  formatWaliKelasSignatureLabel,
   inferLevelFromClass,
 } from '@/lib/eraport-types';
 import { formatTeacherIdentityPrint } from '@/lib/teacher-positions';
@@ -876,7 +877,7 @@ export default function ERaportDocumentView({
                 <div>
                   {city}, {dateText}
                 </div>
-                <div className="font-bold">Wali Kelas {student.studentClass}</div>
+                <div className="font-bold">{formatWaliKelasSignatureLabel(student.studentClass)}</div>
               </div>
               <div className="pt-12">
                 <div className="font-bold underline text-xs">{signatories.waliKelasName}</div>

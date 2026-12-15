@@ -1182,6 +1182,19 @@ export function formatStudentNisNisnLine(nis?: string | null, nisn?: string | nu
   return `${cleanNis || '-'} / ${cleanNisn || '-'}`;
 }
 
+/**
+ * Memformat label jabatan Wali Kelas pada tanda tangan E-Raport
+ * dengan menghilangkan akhiran angka " 1" tanpa mengubah data kelas di database.
+ * Contoh: "X MPLB 1" -> "Wali Kelas X MPLB".
+ */
+export function formatWaliKelasSignatureLabel(className?: string | null): string {
+  const normalized = String(className || '')
+    .trim()
+    .replace(/\s+1$/, '')
+    .trim();
+  return normalized ? `Wali Kelas ${normalized}` : 'Wali Kelas';
+}
+
 export interface BiodataCsvRowParsed {
   rowNumber: number;
   studentName: string;
