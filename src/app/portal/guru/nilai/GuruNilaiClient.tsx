@@ -177,7 +177,6 @@ export default function GuruNilaiClient({
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [restoringHistoryId, setRestoringHistoryId] = useState<string | null>(null);
   const [gradeHistory, setGradeHistory] = useState<GradeHistoryItem[]>([]);
-  const [isAutoSaving, setIsAutoSaving] = useState(false);
   const [lastSavedLabel, setLastSavedLabel] = useState<string | null>(null);
 
   const gradesCacheRef = useRef<Record<string, GradeRecord[]>>(
@@ -208,26 +207,40 @@ export default function GuruNilaiClient({
     syncedServerKey !== `${activeSubject?.id || ''}::${initialGrades.length}`
   ) {
     const subId = activeSubject?.id || '';
+    const isSameSubjectActive = !selectedSubjectId || selectedSubjectId === subId;
+    const hasActiveDraft =
+      JSON.stringify(grades) !== JSON.stringify(baselineGrades) ||
+      JSON.stringify(compConfig) !== JSON.stringify(baselineCompConfig);
+
     setSyncedInitialGrades(initialGrades);
     setSyncedInitialComp(initialCompetencyConfig);
     setSyncedServerKey(`${subId}::${initialGrades.length}`);
-    setGrades(initialGrades);
-    setBaselineGrades(initialGrades);
-    setCompConfig(initialCompetencyConfig);
-    setBaselineCompConfig(initialCompetencyConfig);
-    setSelectedSubjectId(subId);
-    setLoadedSubjectId(subId);
-    setIsLoadingSubject(false);
-    setIsRefreshingCached(false);
+
+    // Jangan menimpa state yang sedang diedit guru saat revalidatePath berjalan setelah klik Simpan
+    if (isSameSubjectActive && !hasActiveDraft) {
+      setGrades(initialGrades);
+      setBaselineGrades(initialGrades);
+      setCompConfig(initialCompetencyConfig);
+      setBaselineCompConfig(initialCompetencyConfig);
+      setSelectedSubjectId(subId);
+      setLoadedSubjectId(subId);
+      setIsLoadingSubject(false);
+      setIsRefreshingCached(false);
+    } else if (isSameSubjectActive) {
+      setBaselineGrades(initialGrades);
+      setBaselineCompConfig(initialCompetencyConfig);
+    }
   }
 
   useEffect(() => {
     const subId = activeSubject?.id || '';
     if (subId) {
-      gradesCacheRef.current[subId] = initialGrades;
       baselineGradesCacheRef.current[subId] = initialGrades;
-      compCacheRef.current[subId] = initialCompetencyConfig;
       baselineCompCacheRef.current[subId] = initialCompetencyConfig;
+      if (!dirtySubjectIdsRef.current.has(subId)) {
+        gradesCacheRef.current[subId] = initialGrades;
+        compCacheRef.current[subId] = initialCompetencyConfig;
+      }
     }
   }, [initialGrades, initialCompetencyConfig, activeSubject?.id]);
 
@@ -266,21 +279,19 @@ export default function GuruNilaiClient({
   const handleSubjectChange = async (newSubjectId: string) => {
     if (!newSubjectId || newSubjectId === selectedSubjectId) return;
 
-    // Jika masih ada perubahan yang belum tersimpan di mapel sebelumnya, langsung simpan ke DB sebelum pindah
-    if (loadedSubjectId && (dirtyRows.length > 0 || isTpListDirty) && !isSaving) {
-      await persistBatchChanges({
-        subjectId: loadedSubjectId,
-        rowsToSave: dirtyRows,
-        snapshotGrades: grades,
-        snapshotComp: compConfig,
-        snapshotBaseComp: baselineCompConfig,
-        silent: true,
-      });
-    } else if (loadedSubjectId) {
+    // Simpan draft perubahan mapel sebelumnya di cache memori sesi tanpa auto-save ke DB
+    if (loadedSubjectId) {
       gradesCacheRef.current[loadedSubjectId] = grades;
       baselineGradesCacheRef.current[loadedSubjectId] = baselineGrades;
       compCacheRef.current[loadedSubjectId] = compConfig;
       baselineCompCacheRef.current[loadedSubjectId] = baselineCompConfig;
+      if (dirtyRows.length > 0 || isTpListDirty) {
+        dirtySubjectIdsRef.current.add(loadedSubjectId);
+        showNotify(
+          'success',
+          'Draft mapel sebelumnya disimpan sementara di sesi. Kembali ke mapel tersebut lalu klik Simpan untuk menyimpan permanen.'
+        );
+      }
     }
 
     const reqId = ++latestRequestRef.current;
@@ -383,19 +394,32 @@ export default function GuruNilaiClient({
 
   const handleSaveCompetencyPanel = async () => {
     if (!currentSubject || isSubjectTransitioning) return;
+    const subjectId = currentSubject.id;
+    const snapshotComp = compConfig;
     setIsSavingTp(true);
     try {
-      const res = await saveSubjectCompetencyConfigAction(currentSubject.id, compConfig);
+      const res = await saveSubjectCompetencyConfigAction(subjectId, snapshotComp);
       if (res.error) {
         showNotify('error', res.error);
       } else if (res.competencyConfig) {
-        setCompConfig(res.competencyConfig);
-        setBaselineCompConfig(res.competencyConfig);
-        compCacheRef.current[currentSubject.id] = res.competencyConfig;
-        baselineCompCacheRef.current[currentSubject.id] = res.competencyConfig;
+        const synced = res.competencyConfig;
+        setBaselineCompConfig(synced);
+        baselineCompCacheRef.current[subjectId] = synced;
+        setCompConfig((prev) => {
+          if (JSON.stringify(prev) === JSON.stringify(snapshotComp)) {
+            compCacheRef.current[subjectId] = synced;
+            return synced;
+          }
+          const merged: SubjectCompetencyConfig = { ...prev, tpList: synced.tpList };
+          compCacheRef.current[subjectId] = merged;
+          return merged;
+        });
         if (dirtyRows.length === 0) {
-          dirtySubjectIdsRef.current.delete(currentSubject.id);
+          dirtySubjectIdsRef.current.delete(subjectId);
         }
+        setLastSavedLabel(
+          new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        );
         showNotify('success', 'Bank TP & pengaturan Capaian Kompetensi tersimpan dan tersinkron ke E-Raport!');
       }
     } catch {
@@ -510,7 +534,7 @@ export default function GuruNilaiClient({
   const misplacedCbtCount = grades.filter((g) => isMisplacedCbtRow(g)).length;
 
   useEffect(() => {
-    if (!hasUnsavedChanges) return;
+    if (!hasUnsavedChanges && dirtySubjectIdsRef.current.size === 0) return;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
@@ -590,12 +614,10 @@ export default function GuruNilaiClient({
   const persistBatchChanges = async (params: {
     subjectId: string;
     rowsToSave: GradeRecord[];
-    snapshotGrades: GradeRecord[];
     snapshotComp: SubjectCompetencyConfig;
     snapshotBaseComp: SubjectCompetencyConfig;
-    silent?: boolean;
   }): Promise<boolean> => {
-    const { subjectId, rowsToSave, snapshotGrades, snapshotComp, snapshotBaseComp, silent } = params;
+    const { subjectId, rowsToSave, snapshotComp, snapshotBaseComp } = params;
     const targetRows = rowsToSave.map((g) => ({
       id: g.id,
       assignment: g.assignment,
@@ -606,8 +628,7 @@ export default function GuruNilaiClient({
     const compChanged = JSON.stringify(snapshotComp) !== JSON.stringify(snapshotBaseComp);
     if (targetRows.length === 0 && !compChanged) return true;
 
-    if (silent) setIsAutoSaving(true);
-    else setIsSaving(true);
+    setIsSaving(true);
 
     try {
       const res = await batchSaveGrades(
@@ -616,8 +637,7 @@ export default function GuruNilaiClient({
         compChanged ? snapshotComp : undefined
       );
       if (res.error) {
-        if (!silent) showNotify('error', res.error);
-        else showNotify('error', `Gagal auto-save: ${res.error}`);
+        showNotify('error', res.error);
         return false;
       }
 
@@ -633,58 +653,37 @@ export default function GuruNilaiClient({
         return next;
       });
       setBaselineCompConfig(syncedComp);
-      compCacheRef.current[subjectId] = syncedComp;
       baselineCompCacheRef.current[subjectId] = syncedComp;
       if (compChanged) {
-        setCompConfig(syncedComp);
+        setCompConfig((prev) => {
+          const resolved =
+            JSON.stringify(prev) === JSON.stringify(snapshotComp) ? syncedComp : prev;
+          compCacheRef.current[subjectId] = resolved;
+          return resolved;
+        });
+      } else {
+        compCacheRef.current[subjectId] = syncedComp;
       }
       setLastSavedLabel(
         new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       );
 
-      if (!silent) {
-        showNotify(
-          'success',
-          targetRows.length > 0
-            ? `${targetRows.length} perubahan siswa & capaian kompetensi berhasil disimpan ke database!`
-            : 'Pengaturan TP & Capaian Kompetensi berhasil disimpan!'
-        );
-      }
+      showNotify(
+        'success',
+        targetRows.length > 0
+          ? `${targetRows.length} perubahan siswa & capaian kompetensi berhasil disimpan ke database!`
+          : 'Pengaturan TP & Capaian Kompetensi berhasil disimpan!'
+      );
       return true;
     } catch {
       showNotify('error', 'Gagal menyimpan perubahan nilai ke database');
       return false;
     } finally {
-      if (silent) setIsAutoSaving(false);
-      else setIsSaving(false);
+      setIsSaving(false);
     }
   };
 
-  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const autoSaveRunnerRef = useRef<() => void>(() => {});
-  autoSaveRunnerRef.current = () => {
-    if (
-      !currentSubject ||
-      isSubjectTransitioning ||
-      isSaving ||
-      isAutoSaving ||
-      isResetting ||
-      Boolean(rowSavingId) ||
-      !hasUnsavedChanges
-    ) {
-      return;
-    }
-    void persistBatchChanges({
-      subjectId: currentSubject.id,
-      rowsToSave: dirtyRows,
-      snapshotGrades: grades,
-      snapshotComp: compConfig,
-      snapshotBaseComp: baselineCompConfig,
-      silent: true,
-    });
-  };
-
-  // Sinkronkan status dirty mapel secara deterministik agar tidak pernah tertinggal saat save bersamaan
+  // Sinkronkan status dirty mapel secara deterministik
   useEffect(() => {
     if (!loadedSubjectId) return;
     if (hasUnsavedChanges) {
@@ -694,55 +693,38 @@ export default function GuruNilaiClient({
     }
   }, [loadedSubjectId, hasUnsavedChanges]);
 
-  // Auto-save otomatis ke database 1.5 detik setelah guru selesai mengetik agar nilai tidak pernah hilang saat relog
+  // Segarkan otomatis dari DB saat tab dibuka kembali hanya jika benar-benar tidak ada draft & tidak sedang fokus mengetik
   useEffect(() => {
-    if (
-      !hasUnsavedChanges ||
-      isSubjectTransitioning ||
-      isSaving ||
-      isAutoSaving ||
-      isResetting ||
-      rowSavingId
-    ) {
-      return;
-    }
-    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-    autoSaveTimerRef.current = setTimeout(() => {
-      autoSaveRunnerRef.current();
-    }, 1500);
-    return () => {
-      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-    };
-  }, [
-    grades,
-    compConfig,
-    hasUnsavedChanges,
-    isSubjectTransitioning,
-    isSaving,
-    isAutoSaving,
-    isResetting,
-    rowSavingId,
-  ]);
-
-  // Segarkan otomatis dari DB saat tab dibuka kembali jika tidak ada draft aktif
-  useEffect(() => {
+    const activeSubId = currentSubject?.id;
     const handleVisibility = async () => {
       if (document.visibilityState !== 'visible') return;
-      if (!currentSubject || hasUnsavedChanges || isSaving || isAutoSaving || isSubjectTransitioning) return;
+      if (
+        !activeSubId ||
+        hasUnsavedChanges ||
+        dirtySubjectIdsRef.current.has(activeSubId) ||
+        isSaving ||
+        isResetting ||
+        Boolean(rowSavingId) ||
+        isSubjectTransitioning
+      ) {
+        return;
+      }
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
       try {
-        const res = await getSubjectGradesFast(currentSubject.id);
+        const res = await getSubjectGradesFast(activeSubId);
         if (res?.success && res.grades) {
           const fresh = res.grades as GradeRecord[];
           setGrades(fresh);
           setBaselineGrades(fresh);
-          gradesCacheRef.current[currentSubject.id] = fresh;
-          baselineGradesCacheRef.current[currentSubject.id] = fresh;
+          gradesCacheRef.current[activeSubId] = fresh;
+          baselineGradesCacheRef.current[activeSubId] = fresh;
         }
       } catch {}
     };
     document.addEventListener('visibilitychange', handleVisibility);
     return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, [currentSubject?.id, hasUnsavedChanges, isSaving, isAutoSaving, isSubjectTransitioning]);
+  }, [currentSubject?.id, hasUnsavedChanges, isSaving, isResetting, rowSavingId, isSubjectTransitioning]);
 
   const handleSaveAll = async () => {
     if (!currentSubject || isSubjectTransitioning) return;
@@ -750,14 +732,11 @@ export default function GuruNilaiClient({
       showNotify('success', 'Semua nilai & capaian kompetensi sudah tersimpan.');
       return;
     }
-    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     await persistBatchChanges({
       subjectId: currentSubject.id,
       rowsToSave: dirtyRows,
-      snapshotGrades: grades,
       snapshotComp: compConfig,
       snapshotBaseComp: baselineCompConfig,
-      silent: false,
     });
   };
 
@@ -1457,12 +1436,11 @@ export default function GuruNilaiClient({
                 [{currentSubject?.code}] • {filteredGrades.length} Siswa Terdaftar
               </span>
             )}
-            {isAutoSaving ? (
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
-                <Loader2 size={11} className="animate-spin" />
-                Auto-save ke DB...
+            {hasUnsavedChanges ? (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
+                Belum disimpan ({dirtyRows.length > 0 ? `${dirtyRows.length} siswa` : 'TP'}) — klik Simpan
               </span>
-            ) : lastSavedLabel && !hasUnsavedChanges ? (
+            ) : lastSavedLabel ? (
               <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50">
                 <CheckCircle2 size={11} />
                 Tersimpan {lastSavedLabel}
