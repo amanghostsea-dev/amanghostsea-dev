@@ -1410,20 +1410,17 @@ export default function ERaportClient({
             >
               Kepsek: {classData.signatories.headmasterName}
             </p>
-            <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 truncate">
-              Identitas Kepsek:{' '}
-              <span className="font-mono font-semibold">
-                {formatTeacherIdentityPrint(
-                  classData.signatories.headmasterNip || classData.kopSuratConfig.headmasterNip,
-                  'Belum diisi'
-                )}
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+              Jabatan:{' '}
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                Kepala Sekolah
               </span>
             </p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-              Identitas Wali:{' '}
-              <span className="font-mono">
-                {formatTeacherIdentityPrint(classData.signatories.waliKelasNip, 'Belum diisi')}
-              </span>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 font-mono font-semibold break-all">
+              {formatTeacherIdentityPrint(
+                classData.signatories.headmasterNip || classData.kopSuratConfig.headmasterNip,
+                'NIP/NUPTK belum diisi'
+              )}
             </p>
           </div>
         </div>
