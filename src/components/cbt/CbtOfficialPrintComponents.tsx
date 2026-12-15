@@ -515,6 +515,8 @@ export function CbtPrintModalWrapper({
   onDownloadPdf,
   downloadPdfButtonText = 'Unduh File PDF',
   isDownloadingPdf = false,
+  headerExtra,
+  printPageStyle,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -528,6 +530,8 @@ export function CbtPrintModalWrapper({
   onDownloadPdf?: () => void;
   downloadPdfButtonText?: string;
   isDownloadingPdf?: boolean;
+  headerExtra?: React.ReactNode;
+  printPageStyle?: string;
 }) {
   const [mounted, setMounted] = React.useState(false);
 
@@ -542,6 +546,7 @@ export function CbtPrintModalWrapper({
       id="cbt-print-portal"
       className="fixed inset-0 z-[9999] bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 animate-in fade-in cbt-print-modal-backdrop"
     >
+      {printPageStyle ? <style dangerouslySetInnerHTML={{ __html: printPageStyle }} /> : null}
       <div
         className={`bg-white dark:bg-white rounded-3xl shadow-2xl ${maxWidth} w-full flex flex-col max-h-[92vh] overflow-hidden text-black font-serif cbt-print-modal-container border border-slate-200`}
       >
@@ -563,6 +568,12 @@ export function CbtPrintModalWrapper({
             ✕
           </button>
         </div>
+
+        {headerExtra && (
+          <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-100/80 font-sans print:hidden shrink-0">
+            {headerExtra}
+          </div>
+        )}
 
         {/* Scrollable Printable Paper Area (Unconstrained in Print) */}
         <div className="flex-1 overflow-y-auto overflow-x-auto p-2 sm:p-8 space-y-4 bg-white text-black cbt-print-scroll-area">

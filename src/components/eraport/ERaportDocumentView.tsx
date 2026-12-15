@@ -12,6 +12,11 @@ import {
   EReportSignatoryInfo,
   EReportSettingsConfig,
   EReportRankingConfig,
+  EReportPrintConfig,
+  EREPORT_PAPER_SPECS,
+  EREPORT_MARGIN_SPECS,
+  EREPORT_DENSITY_SPECS,
+  normalizePrintConfig,
   isRankVisible,
   computePklFinalScore,
   getPrintablePklItems,
@@ -30,6 +35,7 @@ export interface ERaportDocumentViewProps {
   jurusanName?: string;
   showRanking?: boolean;
   rankingConfig?: EReportRankingConfig | null;
+  printConfig?: EReportPrintConfig | null;
   totalClassStudents?: number;
   includeBiodata?: boolean;
   pageBreakAfter?: boolean;
@@ -43,6 +49,7 @@ export default function ERaportDocumentView({
   jurusanName = 'Program Keahlian Terpadu',
   showRanking = false,
   rankingConfig,
+  printConfig,
   totalClassStudents,
   includeBiodata = true,
   pageBreakAfter = false,
@@ -51,6 +58,12 @@ export default function ERaportDocumentView({
     ...DEFAULT_KOP_SURAT_CONFIG,
     ...kopSuratConfig,
   };
+  const resolvedPrint = normalizePrintConfig(printConfig);
+  const paperSpec = EREPORT_PAPER_SPECS[resolvedPrint.paperSize];
+  const marginSpec = EREPORT_MARGIN_SPECS[resolvedPrint.marginPreset];
+  const densitySpec = EREPORT_DENSITY_SPECS[resolvedPrint.density];
+  const showDigitalStampAndSign = resolvedPrint.showDigitalStampAndSign;
+  const sheetWidthClass = resolvedPrint.paperSize === 'F4' ? 'max-w-[945px]' : 'max-w-[910px]';
 
   const isHybridMode = settings.reportMode === 'hybrid';
   const canShowRank = rankingConfig
@@ -107,7 +120,11 @@ export default function ERaportDocumentView({
       {/* HALAMAN PEMBUKA: IDENTITAS SEKOLAH & BIODATA PESERTA DIDIK */}
       {/* ================================================================== */}
       {includeBiodata && (
-        <div className="mb-6 print:mb-0 bg-white text-black font-serif p-6 sm:p-8 rounded-xl border border-slate-300 print:border-0 print:p-0 print:rounded-none shadow-sm print:shadow-none max-w-[920px] mx-auto space-y-4">
+        <div
+          data-paper={resolvedPrint.paperSize}
+          data-density={resolvedPrint.density}
+          className={`eraport-sheet mb-6 print:mb-0 bg-white text-black font-serif ${marginSpec.screenPadClass} rounded-xl border border-slate-300 print:border-0 print:p-0 print:rounded-none shadow-sm print:shadow-none ${sheetWidthClass} mx-auto space-y-4`}
+        >
           <CbtOfficialKopSurat
             config={cfg}
             documentTitle="IDENTITAS SATUAN PENDIDIKAN & KETERANGAN TENTANG DIRI PESERTA DIDIK"
@@ -371,7 +388,7 @@ export default function ERaportDocumentView({
                 </div>
                 <div className="font-bold whitespace-nowrap">Kepala {cfg.schoolName}</div>
                 <div className="relative h-[108px] w-full flex items-center justify-center my-1">
-                  {cfg.stampUrl && cfg.stampUrl.trim() !== '' && (
+                  {showDigitalStampAndSign && cfg.stampUrl && cfg.stampUrl.trim() !== '' && (
                     <div className="absolute left-0 top-1/2 -translate-y-1/2 pointer-events-none z-10">
                       <CbtDigitalStamp
                         schoolName={cfg.schoolName}
@@ -381,14 +398,16 @@ export default function ERaportDocumentView({
                       />
                     </div>
                   )}
-                  <div className="z-20 w-full h-full flex items-center justify-center">
-                    <HeadmasterSignatureStroke
-                      signatureUrl={cfg.signatureUrl}
-                      maxWidth="100%"
-                      maxHeight={106}
-                      fillWidth
-                    />
-                  </div>
+                  {showDigitalStampAndSign && (
+                    <div className="z-20 w-full h-full flex items-center justify-center">
+                      <HeadmasterSignatureStroke
+                        signatureUrl={cfg.signatureUrl}
+                        maxWidth="100%"
+                        maxHeight={106}
+                        fillWidth
+                      />
+                    </div>
+                  )}
                 </div>
                 <div className="font-bold underline text-xs whitespace-nowrap">{signatories.headmasterName}</div>
                 <div className="text-[10px] text-slate-700">
@@ -404,10 +423,20 @@ export default function ERaportDocumentView({
       {/* HALAMAN UTAMA: RAPOR INTRAKURIKULER & KOKURIKULER SMK */}
       {/* ================================================================== */}
       <div
-        className={`bg-white text-black font-serif p-6 sm:p-8 rounded-xl border border-slate-300 print:border-0 print:p-0 print:rounded-none shadow-sm print:shadow-none max-w-[920px] mx-auto space-y-5 ${
+        data-paper={resolvedPrint.paperSize}
+        data-density={resolvedPrint.density}
+        className={`eraport-sheet bg-white text-black font-serif ${marginSpec.screenPadClass} rounded-xl border border-slate-300 print:border-0 print:p-0 print:rounded-none shadow-sm print:shadow-none ${sheetWidthClass} mx-auto space-y-5 ${
           includeBiodata ? 'print:break-before-page print-page-break' : ''
         }`}
       >
+        <div className="hidden sm:flex items-center justify-between text-[10px] font-sans text-slate-500 border-b border-dashed border-slate-200 pb-1.5 print:hidden">
+          <span className="font-semibold text-slate-700">
+            Pratinjau Kertas: <strong>{paperSpec.label}</strong> ({paperSpec.dimensionsText})
+          </span>
+          <span>
+            Margin: <strong>{marginSpec.label}</strong> ({marginSpec.detail}) • Kepadatan: <strong>{densitySpec.shortLabel} ({densitySpec.percentText})</strong>
+          </span>
+        </div>
         {/* 1. KOP SURAT RESMI SEKOLAH */}
         <CbtOfficialKopSurat
           config={cfg}
@@ -862,8 +891,8 @@ export default function ERaportDocumentView({
             <div className="inline-flex flex-col items-center text-center min-w-[220px]">
               <div>Mengetahui,</div>
               <div className="font-bold whitespace-nowrap">Kepala {cfg.schoolName}</div>
-              <div className="relative h-[112px] w-full flex items-center justify-center my-1">
-                {cfg.stampUrl && cfg.stampUrl.trim() !== '' && (
+              <div className={`relative ${resolvedPrint.density === 'ultra' ? 'h-[82px]' : resolvedPrint.density === 'compact' ? 'h-[96px]' : 'h-[112px]'} w-full flex items-center justify-center my-1`}>
+                {showDigitalStampAndSign && cfg.stampUrl && cfg.stampUrl.trim() !== '' && (
                   <div className="absolute left-0 top-1/2 -translate-y-1/2 pointer-events-none z-10">
                     <CbtDigitalStamp
                       schoolName={cfg.schoolName}
@@ -873,14 +902,16 @@ export default function ERaportDocumentView({
                     />
                   </div>
                 )}
-                <div className="z-20 w-full h-full flex items-center justify-center">
-                  <HeadmasterSignatureStroke
-                    signatureUrl={cfg.signatureUrl}
-                    maxWidth="100%"
-                    maxHeight={110}
-                    fillWidth
-                  />
-                </div>
+                {showDigitalStampAndSign && (
+                  <div className="z-20 w-full h-full flex items-center justify-center">
+                    <HeadmasterSignatureStroke
+                      signatureUrl={cfg.signatureUrl}
+                      maxWidth="100%"
+                      maxHeight={resolvedPrint.density === 'ultra' ? 80 : resolvedPrint.density === 'compact' ? 94 : 110}
+                      fillWidth
+                    />
+                  </div>
+                )}
               </div>
               <div className="font-bold underline text-xs whitespace-nowrap">{signatories.headmasterName}</div>
               <div className="text-[10px] text-slate-700">

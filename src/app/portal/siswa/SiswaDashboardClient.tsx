@@ -37,6 +37,10 @@ import { parseSusulanGradeNote } from '@/lib/cbt-susulan';
 import {
   computePklFinalScore,
   getPrintablePklItems,
+  DEFAULT_ERAPORT_PRINT_CONFIG,
+  EREPORT_PAPER_SPECS,
+  buildEReportPageCss,
+  type EReportPrintConfig,
   type EReportRankingConfig,
   type EReportSettingsConfig,
   type EReportSignatoryInfo,
@@ -44,6 +48,7 @@ import {
 } from '@/lib/eraport-types';
 import type { KopSuratConfig } from '@/app/admin/settings/types';
 import ERaportDocumentView from '@/components/eraport/ERaportDocumentView';
+import ERaportPrintControlsBar from '@/components/eraport/ERaportPrintControlsBar';
 import { CbtPrintModalWrapper } from '@/components/cbt/CbtOfficialPrintComponents';
 
 interface ExamItem {
@@ -103,6 +108,7 @@ interface StudentEReportBundle {
   signatories: EReportSignatoryInfo;
   settings: EReportSettingsConfig;
   rankingConfig?: EReportRankingConfig;
+  printConfig?: EReportPrintConfig;
   kopSuratConfig: KopSuratConfig;
   jurusanName: string;
   totalClassStudents: number;
@@ -138,6 +144,9 @@ export default function SiswaDashboardClient({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isEReportPrintOpen, setIsEReportPrintOpen] = useState(false);
   const [includeBiodataInRaport, setIncludeBiodataInRaport] = useState(true);
+  const [studentPrintConfig, setStudentPrintConfig] = useState<EReportPrintConfig>(
+    eReportData?.printConfig || DEFAULT_ERAPORT_PRINT_CONFIG
+  );
 
   // Absensi Modal State
   const [isAbsensiModalOpen, setIsAbsensiModalOpen] = useState(false);
@@ -1382,6 +1391,7 @@ export default function SiswaDashboardClient({
                   kopSuratConfig={eReportData.kopSuratConfig}
                   jurusanName={eReportData.jurusanName}
                   rankingConfig={eReportData.rankingConfig}
+                  printConfig={studentPrintConfig}
                   totalClassStudents={eReportData.totalClassStudents}
                   includeBiodata={includeBiodataInRaport}
                 />
@@ -1397,9 +1407,19 @@ export default function SiswaDashboardClient({
           isOpen={isEReportPrintOpen}
           onClose={() => setIsEReportPrintOpen(false)}
           title={`E-Raport Resmi — ${eReportData.student.studentName}`}
-          subtitle={`${eReportData.settings.academicYear} • Semester ${eReportData.settings.semester}`}
-          printButtonText="Cetak / Simpan sebagai PDF"
+          subtitle={`${EREPORT_PAPER_SPECS[studentPrintConfig.paperSize].label} (${EREPORT_PAPER_SPECS[studentPrintConfig.paperSize].dimensionsText}) • ${eReportData.settings.academicYear} • Semester ${eReportData.settings.semester}`}
+          printButtonText={`Cetak / Simpan PDF (${EREPORT_PAPER_SPECS[studentPrintConfig.paperSize].shortLabel})`}
           maxWidth="max-w-5xl"
+          printPageStyle={buildEReportPageCss(studentPrintConfig)}
+          headerExtra={
+            <ERaportPrintControlsBar
+              config={studentPrintConfig}
+              onChange={setStudentPrintConfig}
+              compact
+              subjectCount={eReportData.student.subjects?.length || 0}
+              hasPkl={(eReportData.student.pklItems?.length || 0) > 0}
+            />
+          }
         >
           <ERaportDocumentView
             student={eReportData.student}
@@ -1408,6 +1428,7 @@ export default function SiswaDashboardClient({
             kopSuratConfig={eReportData.kopSuratConfig}
             jurusanName={eReportData.jurusanName}
             rankingConfig={eReportData.rankingConfig}
+            printConfig={studentPrintConfig}
             totalClassStudents={eReportData.totalClassStudents}
             includeBiodata={includeBiodataInRaport}
           />

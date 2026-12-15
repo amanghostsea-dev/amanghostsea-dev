@@ -44,6 +44,11 @@ import {
   EReportSettingsConfig,
   EReportRankingConfig,
   DEFAULT_ERAPORT_RANKING,
+  DEFAULT_ERAPORT_PRINT_CONFIG,
+  EReportPrintConfig,
+  EREPORT_PAPER_SPECS,
+  EREPORT_MARGIN_SPECS,
+  buildEReportPageCss,
   RANKING_LIMIT_PRESETS,
   formatRankingLimitLabel,
   isRankVisible,
@@ -82,6 +87,7 @@ import {
   batchSaveClassPklAction,
   getClassEReportFast,
   saveClassRankingConfigAction,
+  saveClassPrintConfigAction,
   saveEReportSettingsAction,
   saveStudentBiodataAction,
   saveStudentEReportAction,
@@ -89,6 +95,7 @@ import {
   togglePublishClassEReportsAction,
 } from './actions';
 import ERaportDocumentView from '@/components/eraport/ERaportDocumentView';
+import ERaportPrintControlsBar from '@/components/eraport/ERaportPrintControlsBar';
 import PklBatchManagerModal from '@/components/eraport/PklBatchManagerModal';
 import StudentBiodataPanel from '@/components/eraport/StudentBiodataPanel';
 import {
@@ -112,6 +119,7 @@ interface ClassEReportData {
   className: string;
   settings: EReportSettingsConfig;
   rankingConfig?: EReportRankingConfig;
+  printConfig?: EReportPrintConfig;
   signatories: EReportSignatoryInfo;
   kopSuratConfig: KopSuratConfig;
   jurusans: { code?: string | null; name: string; fullName?: string | null }[];
@@ -188,6 +196,10 @@ export default function ERaportClient({
   const [customRankInput, setCustomRankInput] = useState<string>(
     String((initialClassData?.rankingConfig?.limit ?? DEFAULT_ERAPORT_RANKING.limit) || '')
   );
+  const [printConfig, setPrintConfig] = useState<EReportPrintConfig>(
+    initialClassData?.printConfig || DEFAULT_ERAPORT_PRINT_CONFIG
+  );
+  const [isSavingPrintConfig, setIsSavingPrintConfig] = useState(false);
 
   // Sinkronkan draft map & pengaturan saat props SSR dari server berubah
   const [syncedInitialClassData, setSyncedInitialClassData] = useState(initialClassData);
@@ -404,6 +416,7 @@ export default function ERaportClient({
     const nextRank = data.rankingConfig || DEFAULT_ERAPORT_RANKING;
     setRankingConfig(nextRank);
     setCustomRankInput(nextRank.limit > 0 ? String(nextRank.limit) : '');
+    setPrintConfig(data.printConfig || DEFAULT_ERAPORT_PRINT_CONFIG);
     const fresh: Record<string, EReportStudentRow> = {};
     (data.students || []).forEach((st) => {
       fresh[st.studentKey] = st;
@@ -424,6 +437,7 @@ export default function ERaportClient({
     const nextRank = data.rankingConfig || DEFAULT_ERAPORT_RANKING;
     setRankingConfig(nextRank);
     setCustomRankInput(nextRank.limit > 0 ? String(nextRank.limit) : '');
+    setPrintConfig(data.printConfig || DEFAULT_ERAPORT_PRINT_CONFIG);
     setStudentEdits((prev) => {
       const next: Record<string, EReportStudentRow> = {};
       (data.students || []).forEach((freshSt) => {
@@ -879,6 +893,46 @@ export default function ERaportClient({
       }
     } finally {
       setIsSavingRanking(false);
+    }
+  };
+
+  const handleUpdatePrintConfig = async (nextConfig: EReportPrintConfig) => {
+    if (!selectedClass) return;
+    const prevConfig = printConfig;
+    setPrintConfig(nextConfig);
+    setClassData((prev) => (prev ? { ...prev, printConfig: nextConfig } : prev));
+    const cacheKey = buildCacheKey(selectedClass, selectedYear, selectedSemester);
+    if (classCacheRef.current[cacheKey]) {
+      classCacheRef.current[cacheKey] = {
+        ...classCacheRef.current[cacheKey],
+        printConfig: nextConfig,
+      };
+    }
+
+    setIsSavingPrintConfig(true);
+    try {
+      const res = await saveClassPrintConfigAction({
+        className: selectedClass,
+        config: nextConfig,
+      });
+      if (res.error) {
+        setPrintConfig(prevConfig);
+        setClassData((prev) => (prev ? { ...prev, printConfig: prevConfig } : prev));
+        showFeedback('error', res.error);
+      } else if (res.data) {
+        setPrintConfig(res.data);
+        const paperLabel = EREPORT_PAPER_SPECS[res.data.paperSize].shortLabel;
+        const marginLabel = EREPORT_MARGIN_SPECS[res.data.marginPreset].label;
+        showFeedback(
+          'success',
+          `Format cetak kelas ${selectedClass} disimpan: ${paperLabel} • Margin ${marginLabel}.`
+        );
+      }
+    } catch {
+      setPrintConfig(prevConfig);
+      showFeedback('error', 'Gagal menyimpan pengaturan cetak raport.');
+    } finally {
+      setIsSavingPrintConfig(false);
     }
   };
 
@@ -3179,6 +3233,17 @@ export default function ERaportClient({
                 </button>
               </div>
             </div>
+
+            {/* Pengaturan Ukuran Kertas Canggih (A4 / F4, Margin, Kepadatan, TTD) */}
+            <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800">
+              <ERaportPrintControlsBar
+                config={printConfig}
+                onChange={(next) => void handleUpdatePrintConfig(next)}
+                isSaving={isSavingPrintConfig}
+                subjectCount={activeStudent?.subjects?.length || 0}
+                hasPkl={Boolean(activeStudent && (activeStudent.pklItems?.length || 0) > 0)}
+              />
+            </div>
           </div>
 
           {activeStudent ? (
@@ -3189,6 +3254,7 @@ export default function ERaportClient({
               kopSuratConfig={classData.kopSuratConfig}
               jurusanName={jurusanName}
               rankingConfig={rankingConfig}
+              printConfig={printConfig}
               totalClassStudents={mergedStudents.length}
               includeBiodata={includeBiodataOnPrint}
             />
@@ -3625,9 +3691,20 @@ export default function ERaportClient({
               ? `Cetak Massal E-Raport Kelas ${classData.className} (${mergedStudents.length} Siswa)`
               : `Cetak E-Raport Resmi — ${activeStudent?.studentName || ''}`
           }
-          subtitle={`Ukuran A4 Portrait • ${selectedYear} Semester ${selectedSemester}`}
-          printButtonText="Cetak / Simpan sebagai PDF"
+          subtitle={`Ukuran ${EREPORT_PAPER_SPECS[printConfig.paperSize].label} (${EREPORT_PAPER_SPECS[printConfig.paperSize].dimensionsText}) • Margin ${EREPORT_MARGIN_SPECS[printConfig.marginPreset].label} • ${selectedYear} Semester ${selectedSemester}`}
+          printButtonText={`Cetak / Simpan PDF (${EREPORT_PAPER_SPECS[printConfig.paperSize].shortLabel})`}
           maxWidth="max-w-5xl"
+          printPageStyle={buildEReportPageCss(printConfig)}
+          headerExtra={
+            <ERaportPrintControlsBar
+              config={printConfig}
+              onChange={(next) => void handleUpdatePrintConfig(next)}
+              isSaving={isSavingPrintConfig}
+              compact
+              subjectCount={activeStudent?.subjects?.length || 0}
+              hasPkl={Boolean(activeStudent && (activeStudent.pklItems?.length || 0) > 0)}
+            />
+          }
         >
           <div className="space-y-8 print:space-y-0">
             {printMode === 'batch' ? (
@@ -3640,6 +3717,7 @@ export default function ERaportClient({
                   kopSuratConfig={classData.kopSuratConfig}
                   jurusanName={jurusanName}
                   rankingConfig={rankingConfig}
+                  printConfig={printConfig}
                   totalClassStudents={mergedStudents.length}
                   includeBiodata={includeBiodataOnPrint}
                   pageBreakAfter={idx < mergedStudents.length - 1}
@@ -3653,6 +3731,7 @@ export default function ERaportClient({
                 kopSuratConfig={classData.kopSuratConfig}
                 jurusanName={jurusanName}
                 rankingConfig={rankingConfig}
+                printConfig={printConfig}
                 totalClassStudents={mergedStudents.length}
                 includeBiodata={includeBiodataOnPrint}
               />

@@ -44,6 +44,10 @@ import {
   DEFAULT_ERAPORT_RANKING,
   getRankingSettingKey,
   normalizeRankingConfig,
+  EReportPrintConfig,
+  DEFAULT_ERAPORT_PRINT_CONFIG,
+  getPrintSettingKey,
+  normalizePrintConfig,
   assignUniqueClassRanks,
 } from './eraport-types';
 
@@ -78,6 +82,49 @@ export async function saveClassRankingConfigToDb(
         key: getRankingSettingKey(clean),
         value: JSON.stringify(next),
         description: `Pengaturan tampilan & batas ranking E-Raport kelas ${clean}`,
+      },
+    });
+  }
+
+  return next;
+}
+
+export async function getClassPrintConfig(className: string): Promise<EReportPrintConfig> {
+  try {
+    const clean = (className || '').trim();
+    if (!clean) return { ...DEFAULT_ERAPORT_PRINT_CONFIG };
+    const setting = await prisma.setting.findUnique({ where: { key: getPrintSettingKey(clean) } });
+    if (!setting?.value) return { ...DEFAULT_ERAPORT_PRINT_CONFIG };
+    return normalizePrintConfig(JSON.parse(setting.value));
+  } catch {
+    return { ...DEFAULT_ERAPORT_PRINT_CONFIG };
+  }
+}
+
+export async function saveClassPrintConfigToDb(
+  className: string,
+  input: Partial<EReportPrintConfig>
+): Promise<EReportPrintConfig> {
+  const clean = (className || '').trim();
+  const current = await getClassPrintConfig(clean);
+  const next = normalizePrintConfig({
+    paperSize: input.paperSize !== undefined ? input.paperSize : current.paperSize,
+    marginPreset: input.marginPreset !== undefined ? input.marginPreset : current.marginPreset,
+    density: input.density !== undefined ? input.density : current.density,
+    showDigitalStampAndSign:
+      input.showDigitalStampAndSign !== undefined
+        ? input.showDigitalStampAndSign
+        : current.showDigitalStampAndSign,
+  });
+
+  if (clean) {
+    await prisma.setting.upsert({
+      where: { key: getPrintSettingKey(clean) },
+      update: { value: JSON.stringify(next) },
+      create: {
+        key: getPrintSettingKey(clean),
+        value: JSON.stringify(next),
+        description: `Pengaturan ukuran kertas (A4/F4) & tata letak cetak E-Raport kelas ${clean}`,
       },
     });
   }
@@ -441,6 +488,7 @@ export async function buildClassEReportData(params: {
   const [
     settings,
     rankingConfig,
+    printConfig,
     candidateStudents,
     allActiveSubjects,
     managedClasses,
@@ -450,6 +498,7 @@ export async function buildClassEReportData(params: {
   ] = await Promise.all([
     params.preloadedSettings ? Promise.resolve(params.preloadedSettings) : getEReportSettings(),
     getClassRankingConfig(targetClass),
+    getClassPrintConfig(targetClass),
     prisma.user.findMany({
       where: {
         role: 'Siswa',
@@ -915,6 +964,7 @@ export async function buildClassEReportData(params: {
     className: targetClass,
     settings: { ...settings, academicYear, semester },
     rankingConfig,
+    printConfig,
     signatories,
     kopSuratConfig,
     jurusans,
@@ -971,6 +1021,7 @@ export async function buildSingleStudentEReport(params: {
     signatories: classData.signatories,
     settings: classData.settings,
     rankingConfig: classData.rankingConfig,
+    printConfig: classData.printConfig,
     kopSuratConfig: classData.kopSuratConfig,
     jurusanName: resolveJurusanNameForClass(classData.className, classData.jurusans),
     totalClassStudents: classData.students.length,

@@ -181,6 +181,113 @@ export const DEFAULT_ERAPORT_RANKING: EReportRankingConfig = {
 
 export const RANKING_LIMIT_PRESETS = [3, 5, 10, 0] as const;
 
+export type EReportPaperSize = 'A4' | 'F4';
+export type EReportPrintMargin = 'standard' | 'compact' | 'binding';
+export type EReportPrintDensity = 'normal' | 'compact' | 'ultra';
+
+export interface EReportPrintConfig {
+  paperSize: EReportPaperSize;
+  marginPreset: EReportPrintMargin;
+  density: EReportPrintDensity;
+  showDigitalStampAndSign: boolean;
+}
+
+export const DEFAULT_ERAPORT_PRINT_CONFIG: EReportPrintConfig = {
+  paperSize: 'A4',
+  marginPreset: 'standard',
+  density: 'normal',
+  showDigitalStampAndSign: true,
+};
+
+export const EREPORT_PAPER_SPECS: Record<
+  EReportPaperSize,
+  {
+    label: string;
+    shortLabel: string;
+    widthMm: number;
+    heightMm: number;
+    cssSize: string;
+    dimensionsText: string;
+  }
+> = {
+  A4: {
+    label: 'A4 Standar',
+    shortLabel: 'A4',
+    widthMm: 210,
+    heightMm: 297,
+    cssSize: '210mm 297mm portrait',
+    dimensionsText: '210 × 297 mm',
+  },
+  F4: {
+    label: 'F4 / Folio Indonesia',
+    shortLabel: 'F4 / Folio',
+    widthMm: 215,
+    heightMm: 330,
+    cssSize: '215mm 330mm portrait',
+    dimensionsText: '215 × 330 mm',
+  },
+};
+
+export const EREPORT_MARGIN_SPECS: Record<
+  EReportPrintMargin,
+  { label: string; detail: string; cssMargin: string; screenPadClass: string }
+> = {
+  standard: {
+    label: 'Standar',
+    detail: '10 / 12 mm',
+    cssMargin: '10mm 12mm 10mm 12mm',
+    screenPadClass: 'p-6 sm:p-8',
+  },
+  compact: {
+    label: 'Rapat (Hemat)',
+    detail: '7 / 9 mm',
+    cssMargin: '7mm 9mm 7mm 9mm',
+    screenPadClass: 'p-4 sm:p-6',
+  },
+  binding: {
+    label: 'Jilid Raport',
+    detail: '12 / 18 mm',
+    cssMargin: '12mm 12mm 12mm 18mm',
+    screenPadClass: 'p-6 sm:p-8 sm:pl-11',
+  },
+};
+
+export const EREPORT_DENSITY_SPECS: Record<
+  EReportPrintDensity,
+  { label: string; shortLabel: string; percentText: string }
+> = {
+  normal: { label: 'Normal (100%)', shortLabel: 'Normal', percentText: '100%' },
+  compact: { label: 'Padat (92%)', shortLabel: 'Padat', percentText: '92%' },
+  ultra: { label: 'Ringkas (85%)', shortLabel: 'Ringkas', percentText: '85%' },
+};
+
+export function getPrintSettingKey(className: string): string {
+  return `eraport_print::${(className || '').trim().toUpperCase()}`;
+}
+
+export function normalizePrintConfig(input: unknown): EReportPrintConfig {
+  if (!input || typeof input !== 'object') return { ...DEFAULT_ERAPORT_PRINT_CONFIG };
+  const raw = input as Partial<Record<keyof EReportPrintConfig, unknown>>;
+  const paperSize: EReportPaperSize = raw.paperSize === 'F4' ? 'F4' : 'A4';
+  const marginPreset: EReportPrintMargin =
+    raw.marginPreset === 'compact' || raw.marginPreset === 'binding' ? raw.marginPreset : 'standard';
+  const density: EReportPrintDensity =
+    raw.density === 'compact' || raw.density === 'ultra' ? raw.density : 'normal';
+  return {
+    paperSize,
+    marginPreset,
+    density,
+    showDigitalStampAndSign: raw.showDigitalStampAndSign !== false,
+  };
+}
+
+export function buildEReportPageCss(config?: EReportPrintConfig | null): string {
+  const cfg = normalizePrintConfig(config);
+  const paper = EREPORT_PAPER_SPECS[cfg.paperSize];
+  const margin = EREPORT_MARGIN_SPECS[cfg.marginPreset];
+  return `@media print { @page { size: ${paper.cssSize}; margin: ${margin.cssMargin}; } }`;
+}
+
 export function getRankingSettingKey(className: string): string {
   return `eraport_ranking::${(className || '').trim().toUpperCase()}`;
 }

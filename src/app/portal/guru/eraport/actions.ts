@@ -8,6 +8,7 @@ import {
   getTeacherEReportAccess,
   saveEReportSettingsToDb,
   saveClassRankingConfigToDb,
+  saveClassPrintConfigToDb,
   resolveSchoolHeadmaster,
   resolveClassWaliKelas,
   getEReportSettings,
@@ -22,6 +23,7 @@ import {
   StudentBiodata,
   EReportSettingsConfig,
   EReportRankingConfig,
+  EReportPrintConfig,
   inferFaseFromClass,
   serializePklItems,
   normalizeKokurikulerLevel,
@@ -471,6 +473,38 @@ export async function saveClassRankingConfigAction(params: {
     return { success: true, data: updated };
   } catch (error: unknown) {
     return { error: getEReportActionErrorMessage(error, 'Gagal menyimpan pengaturan ranking kelas.') };
+  }
+}
+
+export async function saveClassPrintConfigAction(params: {
+  className: string;
+  config: Partial<EReportPrintConfig>;
+}): Promise<{ success?: boolean; data?: EReportPrintConfig; error?: string }> {
+  try {
+    const auth = await getCurrentAuthParams();
+    if (!auth.authRole) {
+      return { error: 'Sesi login tidak valid.' };
+    }
+    const access = await getTeacherEReportAccess(auth);
+    const cleanClass = (params.className || '').trim();
+    if (!cleanClass) {
+      return { error: 'Kelas belum dipilih.' };
+    }
+
+    const isAllowedClass =
+      access.isFullSchoolAccess ||
+      access.allowedClasses.some((c) => c.trim().toUpperCase() === cleanClass.toUpperCase());
+
+    if ((!access.isSuperAdmin && !access.isWaliKelas) || !isAllowedClass) {
+      return { error: `Anda tidak memiliki otorisasi mengatur format cetak untuk kelas ${cleanClass}.` };
+    }
+
+    const updated = await saveClassPrintConfigToDb(cleanClass, params.config || {});
+    revalidatePath('/portal/guru/eraport');
+    revalidatePath('/portal/siswa');
+    return { success: true, data: updated };
+  } catch (error: unknown) {
+    return { error: getEReportActionErrorMessage(error, 'Gagal menyimpan pengaturan cetak raport.') };
   }
 }
 

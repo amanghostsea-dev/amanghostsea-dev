@@ -382,5 +382,32 @@ button:active:not(:disabled),
   }
 }
 
+/* E-Raport Smart Density Scaling (Preview & Print) */
+.eraport-sheet[data-density="compact"] {
+  font-size: 92%;
+}
+.eraport-sheet[data-density="compact"] > * + * {
+  margin-top: 0.7rem !important;
+}
+.eraport-sheet[data-density="compact"] table th,
+.eraport-sheet[data-density="compact"] table td {
+  padding-top: 0.2rem !important;
+  padding-bottom: 0.2rem !important;
+  line-height: 1.28 !important;
+}
+
+.eraport-sheet[data-density="ultra"] {
+  font-size: 86%;
+}
+.eraport-sheet[data-density="ultra"] > * + * {
+  margin-top: 0.45rem !important;
+}
+.eraport-sheet[data-density="ultra"] table th,
+.eraport-sheet[data-density="ultra"] table td {
+  padding-top: 0.14rem !important;
+  padding-bottom: 0.14rem !important;
+  line-height: 1.22 !important;
+}
+
 
 
