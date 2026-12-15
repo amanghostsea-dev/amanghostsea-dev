@@ -187,6 +187,17 @@ export async function syncSingleStudentExamToGrade(params: {
   studentClass?: string | null;
   updatedByLabel?: string;
 }): Promise<boolean> {
+  const syncedCount = await syncSingleStudentExamInternal(params);
+  return syncedCount;
+}
+
+async function syncSingleStudentExamInternal(params: {
+  exam: GradeSyncExamMeta;
+  studentName: string;
+  studentNis?: string | null;
+  studentClass?: string | null;
+  updatedByLabel?: string;
+}): Promise<boolean> {
   const cleanName = (params.studentName || '').trim();
   if (!cleanName) return false;
 
@@ -265,6 +276,10 @@ export async function syncSingleStudentExamToGrade(params: {
     effectiveScore,
     existing: existingGrade,
   });
+
+  if (isGradeLockedByTeacherEdit(existingGrade, resolved.finalUasScore)) {
+    return false;
+  }
 
   const slots = buildUasGradeSlotValues({
     uasScore: resolved.finalUasScore,
@@ -405,6 +420,11 @@ export async function syncExamAttemptsBatchToGrades(params: {
       existing: existingGrade,
     });
 
+    // Lindungi nilai UAS yang sudah disesuaikan manual oleh guru mapel agar tidak tertimpa balik ke skor CBT
+    if (isGradeLockedByTeacherEdit(existingGrade, resolved.finalUasScore)) {
+      continue;
+    }
+
     const slots = buildUasGradeSlotValues({
       uasScore: resolved.finalUasScore,
       existing: existingGrade,
@@ -459,9 +479,17 @@ export async function syncExamAttemptsBatchToGrades(params: {
   return syncedCount;
 }
 
+export const MANUAL_GRADE_NOTE_PREFIX = 'Penyesuaian Manual Guru';
+const SYSTEM_GRADE_UPDATER_RE =
+  /^(Sistem CBT|Sinkron CBT|E-Raport Sync|Auto-Repair|Admin Utama|Auto-Sync)/i;
+
 export function extractCbtSyncedScoreFromNotes(notes?: string | null): number | null {
   const raw = (notes || '').trim();
-  if (!raw.startsWith('Sinkronisasi Otomatis CBT:')) return null;
+  if (!raw.startsWith('Sinkronisasi Otomatis CBT:') && !raw.startsWith(MANUAL_GRADE_NOTE_PREFIX)) {
+    return null;
+  }
+  const manualMatch = raw.match(/Skor CBT awal:\s*(\d+)/i);
+  if (manualMatch) return Number(manualMatch[1]);
   const dualMatch = raw.match(/Final\s*\([A-Z_]+\):\s*(\d+)/i);
   if (dualMatch) return Number(dualMatch[1]);
   const pureMatch = raw.match(/Susulan Murni:\s*(\d+)/i);
@@ -469,6 +497,63 @@ export function extractCbtSyncedScoreFromNotes(notes?: string | null): number | 
   const singleMatch = raw.match(/Skor:\s*(\d+)/i);
   if (singleMatch) return Number(singleMatch[1]);
   return null;
+}
+
+/**
+ * Mengubah catatan otomatis CBT menjadi penanda manual saat guru mengubah UAS secara langsung,
+ * sehingga nilai UAS hasil penyesuaian guru tidak tertimpa balik oleh sinkronisasi atau auto-repair CBT.
+ */
+export function normalizeNotesOnManualTeacherSave(
+  rawNotes: string | null | undefined,
+  savedFinalExam: number
+): string {
+  const trimmed = (rawNotes || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith(MANUAL_GRADE_NOTE_PREFIX)) return trimmed;
+  if (trimmed.startsWith('Sinkronisasi Otomatis CBT:')) {
+    const synced = extractCbtSyncedScoreFromNotes(trimmed);
+    if (synced !== null && Math.round(savedFinalExam) !== synced) {
+      return `${MANUAL_GRADE_NOTE_PREFIX} (Skor CBT awal: ${synced})`;
+    }
+  }
+  return trimmed;
+}
+
+/**
+ * Menentukan apakah nilai UAS pada baris nilai sudah disesuaikan secara manual oleh guru mapel
+ * sehingga sinkronisasi CBT otomatis / E-Raport Sync tidak boleh menimpanya turun.
+ */
+export function isGradeLockedByTeacherEdit(
+  existing?: {
+    finalExam: number;
+    notes: string | null;
+    updatedBy?: string | null;
+  } | null,
+  incomingCbtScore?: number
+): boolean {
+  if (!existing || existing.finalExam <= 0) return false;
+  const note = (existing.notes || '').trim();
+  if (note.startsWith(MANUAL_GRADE_NOTE_PREFIX)) return true;
+
+  const updater = (existing.updatedBy || '').trim();
+  const isTeacherUpdater = Boolean(updater) && !SYSTEM_GRADE_UPDATER_RE.test(updater);
+  if (!isTeacherUpdater) return false;
+
+  const syncedNoteScore = extractCbtSyncedScoreFromNotes(note);
+  if (syncedNoteScore !== null && Math.round(existing.finalExam) !== syncedNoteScore) {
+    return true;
+  }
+  if (!note.startsWith('Sinkronisasi Otomatis CBT:')) {
+    if (note.length > 0) return true;
+    if (Math.round(existing.finalExam) !== 85) return true;
+  }
+  if (
+    incomingCbtScore !== undefined &&
+    Math.round(existing.finalExam) > Math.round(incomingCbtScore)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export interface GradeRowForCbtRepair {
@@ -481,9 +566,8 @@ export interface GradeRowForCbtRepair {
 }
 
 /**
- * Automatically repair legacy StudentGrade rows whose CBT regular/susulan score was previously
- * stored in Tugas (`assignment`) or UTS (`midExam`), moving that score to UAS (`finalExam`)
- * and clearing untouched legacy dummy (`85 / 80 / 85`) values.
+ * Hanya memperbaiki baris lama yang kolom UAS-nya benar-benar masih 0 sementara skor CBT tersasar di Tugas/UTS.
+ * Tidak pernah mengubah Tugas/UTS maupun menurunkan UAS yang sudah terisi (> 0) oleh guru mapel.
  */
 export async function repairMisplacedCbtGradesInPlace<T extends GradeRowForCbtRepair>(
   rows: T[],
@@ -499,29 +583,21 @@ export async function repairMisplacedCbtGradesInPlace<T extends GradeRowForCbtRe
   const updateMap = new Map<string, (typeof updates)[number]>();
 
   for (const row of rows) {
-    const syncedCbtScore = extractCbtSyncedScoreFromNotes(row.notes);
-    if (syncedCbtScore === null) continue;
+    const note = (row.notes || '').trim();
+    if (!note.startsWith('Sinkronisasi Otomatis CBT:')) continue;
+    // Jangan pernah menyentuh baris yang kolom UAS-nya sudah terisi (> 0)
+    if (Math.round(row.finalExam) > 0) continue;
 
-    const hasDummyPair = row.midExam === 80 && row.finalExam === 85;
-    const misplacedInAssignment =
-      Math.round(row.assignment) === syncedCbtScore &&
-      (Math.round(row.finalExam) !== syncedCbtScore || hasDummyPair);
-    const misplacedInMidExam =
-      !misplacedInAssignment &&
-      Math.round(row.midExam) === syncedCbtScore &&
-      (Math.round(row.finalExam) !== syncedCbtScore ||
-        (row.assignment === 85 && row.finalExam === 85));
+    const syncedCbtScore = extractCbtSyncedScoreFromNotes(note);
+    if (syncedCbtScore === null || syncedCbtScore <= 0) continue;
+
+    const misplacedInAssignment = Math.round(row.assignment) === syncedCbtScore;
+    const misplacedInMidExam = !misplacedInAssignment && Math.round(row.midExam) === syncedCbtScore;
 
     if (!misplacedInAssignment && !misplacedInMidExam) continue;
 
-    const nextAssignment =
-      misplacedInAssignment || (misplacedInMidExam && row.assignment === 85)
-        ? 0
-        : row.assignment;
-    const nextMidExam =
-      misplacedInMidExam || (misplacedInAssignment && row.midExam === 80)
-        ? 0
-        : row.midExam;
+    const nextAssignment = misplacedInAssignment ? 0 : row.assignment;
+    const nextMidExam = misplacedInMidExam ? 0 : row.midExam;
     const nextFinalExam = syncedCbtScore;
     const nextNumeric = computeSmartReportScore(nextAssignment, nextMidExam, nextFinalExam);
 

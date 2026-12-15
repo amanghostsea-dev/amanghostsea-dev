@@ -558,8 +558,8 @@ export async function syncClassCbtGradesToEReportAction(className: string) {
       syncedCount,
       message:
         syncedCount > 0
-          ? `Berhasil menyinkronkan ${syncedCount} nilai ujian CBT ke Buku Nilai & E-Raport kelas ${className}!`
-          : `Semua data CBT kelas ${className} sudah sinkron atau belum ada paket ujian yang terhubung ke Mata Pelajaran aktif.`,
+          ? `Berhasil menyinkronkan ${syncedCount} nilai ujian CBT ke Buku Nilai & E-Raport kelas ${className} (nilai UAS yang sudah diubah guru tetap dilindungi).`
+          : `Semua nilai CBT kelas ${className} sudah sinkron atau sudah disesuaikan oleh guru mapel.`,
     };
   } catch (error: unknown) {
     return { error: getEReportActionErrorMessage(error, 'Gagal menyinkronkan nilai CBT.') };

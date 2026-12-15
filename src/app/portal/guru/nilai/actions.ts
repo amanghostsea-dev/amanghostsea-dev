@@ -5,7 +5,11 @@ import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 import { isClassOverlap, isClassTargetMatch } from '@/lib/cbt-schedule';
-import { syncExamAttemptsBatchToGrades, repairMisplacedCbtGradesInPlace } from '@/lib/cbt-grade-sync';
+import {
+  syncExamAttemptsBatchToGrades,
+  repairMisplacedCbtGradesInPlace,
+  normalizeNotesOnManualTeacherSave,
+} from '@/lib/cbt-grade-sync';
 import { findBestSubjectMatch } from '@/lib/subject-code';
 import { isCorruptedStudentName } from '@/lib/bulk-student-parser';
 import { isSubjectMatchingStudentReligion } from '@/lib/eraport-types';
@@ -415,6 +419,14 @@ export async function updateSingleGrade(
     const finalExam = clampScore(data.finalExam);
     const finalScore = computeSmartReportScore(assignment, midExam, finalExam);
     const finalGrade = computeGradePredicate(finalScore);
+    const existingRow = await prisma.studentGrade.findUnique({
+      where: { id: gradeId },
+      select: { notes: true },
+    });
+    const normalizedNotes = normalizeNotesOnManualTeacherSave(
+      data.notes !== undefined ? data.notes : existingRow?.notes,
+      finalExam
+    );
 
     const updated = await prisma.studentGrade.update({
       where: { id: gradeId },
@@ -423,7 +435,7 @@ export async function updateSingleGrade(
         midExam,
         finalExam,
         finalGrade,
-        notes: data.notes || '',
+        notes: normalizedNotes,
         updatedBy: updaterName,
       },
     });
@@ -494,6 +506,7 @@ export async function batchSaveGrades(
           const finalExam = clampScore(row.finalExam);
           const finalScore = computeSmartReportScore(assignment, midExam, finalExam);
           const finalGrade = computeGradePredicate(finalScore);
+          const normalizedNotes = normalizeNotesOnManualTeacherSave(row.notes, finalExam);
           return prisma.studentGrade.update({
             where: { id: row.id },
             data: {
@@ -501,7 +514,7 @@ export async function batchSaveGrades(
               midExam,
               finalExam,
               finalGrade,
-              notes: row.notes || '',
+              notes: normalizedNotes,
               updatedBy: auth.updaterName,
             },
           });

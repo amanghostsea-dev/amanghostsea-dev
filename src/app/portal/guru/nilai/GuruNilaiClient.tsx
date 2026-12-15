@@ -108,18 +108,15 @@ function isLegacyDummyRow(g: GradeRecord): boolean {
 function isMisplacedCbtRow(g: GradeRecord): boolean {
   const raw = (g.notes || '').trim();
   if (!raw.startsWith('Sinkronisasi Otomatis CBT:')) return false;
+  if (Math.round(g.finalExam) > 0) return false;
   const m =
     raw.match(/Final\s*\([A-Z_]+\):\s*(\d+)/i) ||
     raw.match(/Susulan Murni:\s*(\d+)/i) ||
     raw.match(/Skor:\s*(\d+)/i);
   if (!m) return false;
   const synced = Number(m[1]);
-  const hasDummyPair = g.midExam === 80 && g.finalExam === 85;
-  return (
-    (Math.round(g.assignment) === synced && (Math.round(g.finalExam) !== synced || hasDummyPair)) ||
-    (Math.round(g.midExam) === synced &&
-      (Math.round(g.finalExam) !== synced || (g.assignment === 85 && g.finalExam === 85)))
-  );
+  if (synced <= 0) return false;
+  return Math.round(g.assignment) === synced || Math.round(g.midExam) === synced;
 }
 
 export default function GuruNilaiClient({
