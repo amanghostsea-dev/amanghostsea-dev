@@ -241,35 +241,6 @@ export default function ERaportClient({
     return access.isFullSchoolAccess ? access.allClasses : access.allowedClasses;
   }, [access]);
 
-  useEffect(() => {
-    if (!selectedClass || classOptions.length <= 1) return;
-    const idx = classOptions.findIndex(
-      (c) => c.trim().toUpperCase() === selectedClass.trim().toUpperCase()
-    );
-    const orderedCandidates =
-      idx >= 0
-        ? [classOptions[idx + 1], classOptions[idx + 2], classOptions[idx - 1]]
-        : classOptions.slice(0, 2);
-    const nextCandidates = Array.from(new Set(orderedCandidates.filter(Boolean))).slice(0, 2);
-
-    const timer = setTimeout(() => {
-      nextCandidates.forEach(async (cand) => {
-        const key = buildCacheKey(cand, selectedYear, selectedSemester);
-        if (classCacheRef.current[key]) return;
-        const res = await getClassEReportFast({
-          className: cand,
-          academicYear: selectedYear,
-          semester: selectedSemester,
-        });
-        if (res?.success && res.classData && !classCacheRef.current[key]) {
-          classCacheRef.current[key] = res.classData as ClassEReportData;
-        }
-      });
-    }, 350);
-
-    return () => clearTimeout(timer);
-  }, [selectedClass, selectedYear, selectedSemester, classOptions]);
-
   const [syncedDefaultSettings, setSyncedDefaultSettings] = useState(defaultSettings);
   if (defaultSettings !== syncedDefaultSettings) {
     setSyncedDefaultSettings(defaultSettings);
@@ -497,19 +468,30 @@ export default function ERaportClient({
     }
   };
 
-  // Segarkan otomatis nilai mapel dari DB saat tab E-Raport kembali aktif agar selalu sinkron sebelum & sesudah relog
+  // Segarkan otomatis nilai mapel dari DB saat tab E-Raport kembali aktif & polling ringan tiap 15 detik di Tab Leger/Cetak
   useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState !== 'visible') return;
+    const syncIfDue = (minGapMs: number) => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       if (!selectedClass || isPending || isLoadingClass) return;
       const now = Date.now();
-      if (now - lastAutoSyncAtRef.current < 5000) return;
+      if (now - lastAutoSyncAtRef.current < minGapMs) return;
       lastAutoSyncAtRef.current = now;
       void reloadActiveClassData(selectedClass, selectedYear, selectedSemester, true);
     };
+
+    const onVisible = () => syncIfDue(4000);
     document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [selectedClass, selectedYear, selectedSemester, isPending, isLoadingClass]);
+
+    const intervalId =
+      activeTab === 'leger' || activeTab === 'cetak'
+        ? setInterval(() => syncIfDue(14000), 15000)
+        : null;
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [selectedClass, selectedYear, selectedSemester, activeTab, isPending, isLoadingClass]);
 
   const navigateWithParams = async (
     nextClass: string,
@@ -557,7 +539,7 @@ export default function ERaportClient({
 
     const targetKey = buildCacheKey(cleanClass, nextYear, nextSem);
     const cached = classCacheRef.current[targetKey];
-    if (cached) {
+    if (cached && dirtyDraftKeysRef.current.has(targetKey)) {
       applyClassSnapshot(cached);
       setIsLoadingClass(false);
       setIsRefreshingCached(true);

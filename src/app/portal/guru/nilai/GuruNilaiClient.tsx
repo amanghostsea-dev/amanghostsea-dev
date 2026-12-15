@@ -632,14 +632,12 @@ export default function GuruNilaiClient({
         baselineGradesCacheRef.current[subjectId] = next;
         return next;
       });
-      gradesCacheRef.current[subjectId] = snapshotGrades;
       setBaselineCompConfig(syncedComp);
       compCacheRef.current[subjectId] = syncedComp;
       baselineCompCacheRef.current[subjectId] = syncedComp;
       if (compChanged) {
         setCompConfig(syncedComp);
       }
-      dirtySubjectIdsRef.current.delete(subjectId);
       setLastSavedLabel(
         new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       );
@@ -686,9 +684,26 @@ export default function GuruNilaiClient({
     });
   };
 
+  // Sinkronkan status dirty mapel secara deterministik agar tidak pernah tertinggal saat save bersamaan
+  useEffect(() => {
+    if (!loadedSubjectId) return;
+    if (hasUnsavedChanges) {
+      dirtySubjectIdsRef.current.add(loadedSubjectId);
+    } else {
+      dirtySubjectIdsRef.current.delete(loadedSubjectId);
+    }
+  }, [loadedSubjectId, hasUnsavedChanges]);
+
   // Auto-save otomatis ke database 1.5 detik setelah guru selesai mengetik agar nilai tidak pernah hilang saat relog
   useEffect(() => {
-    if (!hasUnsavedChanges || isSubjectTransitioning || isSaving || isResetting || rowSavingId) {
+    if (
+      !hasUnsavedChanges ||
+      isSubjectTransitioning ||
+      isSaving ||
+      isAutoSaving ||
+      isResetting ||
+      rowSavingId
+    ) {
       return;
     }
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
@@ -698,7 +713,16 @@ export default function GuruNilaiClient({
     return () => {
       if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     };
-  }, [grades, compConfig, hasUnsavedChanges, isSubjectTransitioning, isSaving, isResetting, rowSavingId]);
+  }, [
+    grades,
+    compConfig,
+    hasUnsavedChanges,
+    isSubjectTransitioning,
+    isSaving,
+    isAutoSaving,
+    isResetting,
+    rowSavingId,
+  ]);
 
   // Segarkan otomatis dari DB saat tab dibuka kembali jika tidak ada draft aktif
   useEffect(() => {
