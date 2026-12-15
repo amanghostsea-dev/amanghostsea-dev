@@ -1,6 +1,8 @@
 import prisma from './prisma';
 import { getManagedClasses, saveManagedClasses, SchoolClassItem } from './kelas-service';
 import { isClassTargetMatch } from './cbt-schedule';
+import { normalizeReligion } from './cbt-religion';
+import { detectSubjectReligionTag } from './eraport-types';
 import {
   parseJabatanList,
   serializeJabatanList,
@@ -259,6 +261,7 @@ export interface TeacherPortalScope {
   waliClasses: string[];
   teachingClasses: string[];
   allowedClasses: string[];
+  religionScopeByClass?: Record<string, string[]>;
   isUnrestricted: boolean;
   scopeMode: TeacherPortalScopeMode;
 }
@@ -346,8 +349,9 @@ export async function getTeacherStudentClassScope(params: {
     .map((c) => c.name);
   const waliClasses = sortClassNames([...userWaliList, ...managedWaliList]);
 
-  // 2. Kelas dari Mata Pelajaran yang diampu guru
+  // 2. Kelas dari Mata Pelajaran yang diampu guru (+ filter agama jika guru khusus mengampu mapel agama di kelas tsb)
   let teachingClasses: string[] = [];
+  const religionScopeByClass: Record<string, string[]> = {};
   if (teacherUser?.id || (teacherName && teacherName !== 'Guru Mata Pelajaran')) {
     try {
       const subjects = await prisma.subject.findMany({
@@ -358,14 +362,25 @@ export async function getTeacherStudentClassScope(params: {
             ...(teacherName ? [{ teacherName: { equals: teacherName, mode: 'insensitive' as const } }] : []),
           ],
         },
-        select: { classTarget: true },
+        select: { code: true, name: true, classTarget: true },
       });
 
       const expanded = new Set<string>();
+      const tagsByClass = new Map<string, Set<string>>();
+      const addTagForClass = (clsName: string, tag: string) => {
+        const key = clsName.trim().toUpperCase();
+        if (!key) return;
+        const set = tagsByClass.get(key) || new Set<string>();
+        set.add(tag);
+        tagsByClass.set(key, set);
+      };
+
       for (const s of subjects) {
+        const tag = detectSubjectReligionTag(s.name, s.code);
         for (const clsName of allManagedNames) {
           if (isClassTargetMatch(s.classTarget, clsName)) {
             expanded.add(clsName);
+            addTagForClass(clsName, tag);
           }
         }
         // Tambahkan jika classTarget spesifik belum tercatat di managedClasses
@@ -373,9 +388,17 @@ export async function getTeacherStudentClassScope(params: {
           .split(',')
           .map((t) => t.trim())
           .filter((t) => t && !t.toLowerCase().startsWith('semua'))
-          .forEach((t) => expanded.add(t));
+          .forEach((t) => {
+            expanded.add(t);
+            addTagForClass(t, tag);
+          });
       }
       teachingClasses = sortClassNames(Array.from(expanded));
+      for (const [clsKey, tagSet] of tagsByClass.entries()) {
+        if (!tagSet.has('ALL') && tagSet.size > 0) {
+          religionScopeByClass[clsKey] = Array.from(tagSet);
+        }
+      }
     } catch {}
   }
 
@@ -416,6 +439,7 @@ export async function getTeacherStudentClassScope(params: {
       waliClasses,
       teachingClasses,
       allowedClasses: teachingClasses,
+      religionScopeByClass,
       isUnrestricted: false,
       scopeMode: 'MAPEL',
     };
@@ -446,6 +470,7 @@ export async function getScopedStudentsForPortal(scope: TeacherPortalScope) {
         role: true,
         status: true,
         studentClass: true,
+        religion: true,
         createdAt: true,
       },
       orderBy: { name: 'asc' },
@@ -518,7 +543,18 @@ export async function getScopedStudentsForPortal(scope: TeacherPortalScope) {
     return resolvedStudents;
   }
 
-  return resolvedStudents.filter(
-    (s) => s.studentClass && allowedUpperSet.has(s.studentClass.trim().toUpperCase())
-  );
+  const waliUpperSet = new Set(scope.waliClasses.map((c) => c.trim().toUpperCase()));
+
+  return resolvedStudents.filter((s) => {
+    if (!s.studentClass) return false;
+    const clsUpper = s.studentClass.trim().toUpperCase();
+    if (!allowedUpperSet.has(clsUpper)) return false;
+
+    const scopedReligions = scope.religionScopeByClass?.[clsUpper];
+    if (!waliUpperSet.has(clsUpper) && scopedReligions && scopedReligions.length > 0) {
+      const stuRel = normalizeReligion(s.religion);
+      if (stuRel === 'ALL' || !scopedReligions.includes(stuRel)) return false;
+    }
+    return true;
+  });
 }

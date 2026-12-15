@@ -38,6 +38,7 @@ import {
   classifyKurmerSubjectGroup,
   formatEReportSubjectDisplayName,
   detectSubjectReligionTag,
+  isSubjectMatchingStudentReligion,
   resolveJurusanNameForClass,
   EReportRankingConfig,
   DEFAULT_ERAPORT_RANKING,
@@ -415,32 +416,11 @@ export async function getTeacherEReportAccess(params: {
   };
 }
 
-function isSubjectMatchingStudentReligion(
+function isClassSubjectMatchingStudent(
   subject: { name: string; code: string },
-  studentReligion: string,
-  allClassSubjects: Array<{ name: string; code: string }>
+  studentReligion: string
 ): boolean {
-  const rel = normalizeReligion(studentReligion);
-  if (rel === 'ALL') return true;
-
-  const explicitTag = detectSubjectReligionTag(subject.name, subject.code);
-  if (explicitTag !== 'ALL') {
-    return explicitTag === rel;
-  }
-
-  // Jika nama mapel mengandung "PABP" (tanpa menyebut Kristen/Katolik/Hindu/Buddha/Khonghucu)
-  // dan di kelas tersebut terdapat mapel khusus agama siswa (misal KRISTEN), maka PABP dikhususkan untuk ISLAM.
-  const upperName = (subject.name || '').toUpperCase();
-  if (/\bPABP\b/.test(upperName) && rel !== 'ISLAM') {
-    const hasSpecificSibling = allClassSubjects.some(
-      (s) => detectSubjectReligionTag(s.name, s.code) === rel
-    );
-    if (hasSpecificSibling) {
-      return false;
-    }
-  }
-
-  return true;
+  return isSubjectMatchingStudentReligion(subject, studentReligion);
 }
 
 export async function buildClassEReportData(params: {
@@ -780,12 +760,12 @@ export async function buildClassEReportData(params: {
 
   const studentRows: EReportStudentRow[] = classStudents.map((st) => {
     const studentNis = st.nisn || st.username;
-    const studentReligion = st.religion || 'ISLAM';
+    const studentReligion = st.religion || '-';
     const stNameLower = st.name.trim().toLowerCase();
     const stNisLower = studentNis.trim().toLowerCase();
 
     const relevantSubjects = classSubjects.filter((subj) =>
-      isSubjectMatchingStudentReligion(subj, studentReligion, classSubjects)
+      isClassSubjectMatchingStudent(subj, st.religion || '')
     );
 
     const subjectItems: EReportSubjectGradeItem[] = relevantSubjects.map((subj) => {

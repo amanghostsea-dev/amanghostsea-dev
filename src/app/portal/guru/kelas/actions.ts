@@ -3,6 +3,8 @@
 import prisma from '@/lib/prisma';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
+import { isClassTargetMatch } from '@/lib/cbt-schedule';
+import { isSubjectMatchingStudentReligion } from '@/lib/eraport-types';
 
 async function requireGuruOrAdmin() {
   const cookieStore = await cookies();
@@ -76,20 +78,27 @@ export async function createStudentByGuru(data: {
       },
     });
 
-    // Otomatis sinkronkan buku nilai siswa baru secara cepat
+    // Otomatis sinkronkan buku nilai siswa baru secara cepat sesuai kelas & agama
     try {
       const activeSubjects = await prisma.subject.findMany({
         where: { status: 'ACTIVE' },
-        select: { id: true, classTarget: true, teacherName: true },
+        select: { id: true, code: true, name: true, classTarget: true, teacherName: true },
       });
+      const assignedClass = data.studentClass?.trim() || '';
+      const matchedSubjects = activeSubjects.filter(
+        (subj) =>
+          (!assignedClass || isClassTargetMatch(subj.classTarget, assignedClass)) &&
+          isSubjectMatchingStudentReligion(subj, newStudent.religion)
+      );
 
-      if (activeSubjects.length > 0) {
+      if (matchedSubjects.length > 0) {
         await prisma.studentGrade.createMany({
-          data: activeSubjects.map((subj) => ({
+          data: matchedSubjects.map((subj) => ({
             subjectId: subj.id,
+            studentId: newStudent.id,
             studentName: name,
             studentNis: nisn || username,
-            studentClass: data.studentClass || subj.classTarget || 'XI TJKT 1',
+            studentClass: assignedClass || subj.classTarget || 'XI TJKT 1',
             assignment: 0,
             midExam: 0,
             finalExam: 0,
@@ -188,18 +197,20 @@ export async function importStudentsByGuru(
       successCount++;
     }
 
-    // Bulk create grades for all created students
+    // Bulk create grades for all created students sesuai kelas & agama
     if (createdStudents.length > 0) {
       try {
         const activeSubjects = await prisma.subject.findMany({
           where: { status: 'ACTIVE' },
-          select: { id: true, classTarget: true, teacherName: true },
+          select: { id: true, code: true, name: true, classTarget: true, teacherName: true },
         });
 
         if (activeSubjects.length > 0) {
           const gradesData = [];
           for (const st of createdStudents) {
             for (const subj of activeSubjects) {
+              if (!isClassTargetMatch(subj.classTarget, st.studentClass)) continue;
+              if (!isSubjectMatchingStudentReligion(subj, null)) continue;
               gradesData.push({
                 subjectId: subj.id,
                 studentName: st.name,
@@ -215,10 +226,12 @@ export async function importStudentsByGuru(
             }
           }
 
-          await prisma.studentGrade.createMany({
-            data: gradesData,
-            skipDuplicates: true,
-          });
+          if (gradesData.length > 0) {
+            await prisma.studentGrade.createMany({
+              data: gradesData,
+              skipDuplicates: true,
+            });
+          }
         }
       } catch (gradeBulkErr) {
         console.warn('Non-fatal bulk grade creation error:', gradeBulkErr);

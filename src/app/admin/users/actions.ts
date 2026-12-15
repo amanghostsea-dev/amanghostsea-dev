@@ -18,6 +18,84 @@ import {
 } from '@/lib/teacher-sync-service'
 import { isClassTargetMatch } from '@/lib/cbt-schedule'
 import { isCorruptedStudentName } from '@/lib/bulk-student-parser'
+import { isSubjectMatchingStudentReligion } from '@/lib/eraport-types'
+
+async function reconcileStudentReligionGrades(params: {
+  studentId: string;
+  studentName: string;
+  studentNis: string;
+  studentClass?: string | null;
+  religion?: string | null;
+}) {
+  const cleanName = params.studentName.trim();
+  const cleanClass = params.studentClass?.trim() || null;
+  if (!cleanName) return;
+
+  const existingGrades = await prisma.studentGrade.findMany({
+    where: {
+      OR: [
+        { studentId: params.studentId },
+        { studentName: cleanName },
+      ],
+    },
+    select: {
+      id: true,
+      assignment: true,
+      midExam: true,
+      finalExam: true,
+      subject: {
+        select: { id: true, code: true, name: true, classTarget: true },
+      },
+    },
+  });
+
+  const mismatchedEmptyIds = existingGrades
+    .filter(
+      (g) =>
+        g.assignment === 0 &&
+        g.midExam === 0 &&
+        g.finalExam === 0 &&
+        g.subject &&
+        !isSubjectMatchingStudentReligion(g.subject, params.religion)
+    )
+    .map((g) => g.id);
+
+  if (mismatchedEmptyIds.length > 0) {
+    await prisma.studentGrade.deleteMany({
+      where: { id: { in: mismatchedEmptyIds } },
+    });
+  }
+
+  if (cleanClass) {
+    const activeSubjects = await prisma.subject.findMany({
+      where: { status: 'ACTIVE' },
+      select: { id: true, code: true, name: true, classTarget: true },
+    });
+    const matchedSubjects = activeSubjects.filter(
+      (s) =>
+        isClassTargetMatch(s.classTarget, cleanClass) &&
+        isSubjectMatchingStudentReligion(s, params.religion)
+    );
+    if (matchedSubjects.length > 0) {
+      await prisma.studentGrade.createMany({
+        data: matchedSubjects.map((s) => ({
+          subjectId: s.id,
+          studentId: params.studentId,
+          studentName: cleanName,
+          studentNis: params.studentNis,
+          studentClass: cleanClass,
+          assignment: 0,
+          midExam: 0,
+          finalExam: 0,
+          finalGrade: '-',
+          notes: '',
+          updatedBy: 'Admin Utama',
+        })),
+        skipDuplicates: true,
+      });
+    }
+  }
+}
 
 async function syncStudentIdentityAcrossRecords(params: {
   userId: string;
@@ -233,15 +311,18 @@ export async function createUser(data: {
       });
     }
 
-    // Jika role Siswa dan ada kelas/jurusan, sinkronkan ke buku nilai rapor (StudentGrade) sesuai classTarget
+    // Jika role Siswa dan ada kelas/jurusan, sinkronkan ke buku nilai rapor (StudentGrade) sesuai classTarget & agama
     if (data.role === 'Siswa' && data.studentClass) {
       try {
         const activeSubjects = await prisma.subject.findMany({
           where: { status: 'ACTIVE' },
-          select: { id: true, classTarget: true },
+          select: { id: true, code: true, name: true, classTarget: true },
         });
-        const matchedSubjects = activeSubjects.filter((s) =>
-          isClassTargetMatch(s.classTarget, data.studentClass!)
+        const studentReligionValue = data.religion?.trim() || null;
+        const matchedSubjects = activeSubjects.filter(
+          (s) =>
+            isClassTargetMatch(s.classTarget, data.studentClass!) &&
+            isSubjectMatchingStudentReligion(s, studentReligionValue)
         );
 
         if (matchedSubjects.length > 0) {
@@ -408,7 +489,7 @@ export async function updateUser(id: string, data: {
       waliKelasTarget: updated.waliKelasTarget,
     });
 
-    // Jika role Siswa, sinkronkan nama/NIS/kelas ke StudentGrade & ExamAttempt (anti duplikasi nama lama)
+    // Jika role Siswa, sinkronkan nama/NIS/kelas & kecocokan agama ke StudentGrade & ExamAttempt
     if (data.role === 'Siswa') {
       try {
         await syncStudentIdentityAcrossRecords({
@@ -421,6 +502,13 @@ export async function updateUser(id: string, data: {
             username: updated.username,
             studentClass: updated.studentClass,
           },
+        });
+        await reconcileStudentReligionGrades({
+          studentId: updated.id,
+          studentName: updated.name,
+          studentNis: updated.nisn || updated.username,
+          studentClass: updated.studentClass,
+          religion: updated.religion,
         });
       } catch (gradeErr) {
         console.error('Error syncing student identity in StudentGrade:', gradeErr);
@@ -643,8 +731,24 @@ export async function updateStudentReligion(userId: string, religion: string) {
       },
     });
 
+    if (updated.role === 'Siswa') {
+      try {
+        await reconcileStudentReligionGrades({
+          studentId: updated.id,
+          studentName: updated.name,
+          studentNis: updated.nisn || updated.username,
+          studentClass: updated.studentClass,
+          religion: updated.religion,
+        });
+      } catch (gradeErr) {
+        console.error('Error reconciling grades after religion update:', gradeErr);
+      }
+    }
+
     revalidatePath('/admin/users');
     revalidatePath('/admin/cbt');
+    revalidatePath('/portal/guru/nilai');
+    revalidatePath('/portal/guru/eraport');
     revalidatePath('/portal/siswa');
     revalidatePath('/ujian');
 
@@ -890,12 +994,12 @@ export async function createBulkStudents(
       }
     }
 
-    // Auto-sync StudentGrade untuk siswa yang baru dibuat massal sesuai kelas masing-masing
+    // Auto-sync StudentGrade untuk siswa yang baru dibuat massal sesuai kelas & agama masing-masing
     if (createdUsers.length > 0) {
       try {
         const activeSubjects = await prisma.subject.findMany({
           where: { status: 'ACTIVE' },
-          select: { id: true, classTarget: true, teacherName: true },
+          select: { id: true, code: true, name: true, classTarget: true, teacherName: true },
         });
 
         if (activeSubjects.length > 0) {
@@ -915,6 +1019,7 @@ export async function createBulkStudents(
           for (const u of createdUsers) {
             for (const subj of activeSubjects) {
               if (!isClassTargetMatch(subj.classTarget, u.studentClass)) continue;
+              if (!isSubjectMatchingStudentReligion(subj, u.religion)) continue;
               gradesData.push({
                 subjectId: subj.id,
                 studentId: u.id,

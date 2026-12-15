@@ -8,6 +8,7 @@ import { isClassOverlap, isClassTargetMatch } from '@/lib/cbt-schedule';
 import { syncExamAttemptsBatchToGrades, repairMisplacedCbtGradesInPlace } from '@/lib/cbt-grade-sync';
 import { findBestSubjectMatch } from '@/lib/subject-code';
 import { isCorruptedStudentName } from '@/lib/bulk-student-parser';
+import { isSubjectMatchingStudentReligion } from '@/lib/eraport-types';
 import {
   EMPTY_COMPETENCY_CONFIG,
   SubjectCompetencyConfig,
@@ -16,14 +17,14 @@ import {
 } from '@/lib/competency';
 
 async function resolveFastGradesForSubject(
-  activeSubject: { id: string; classTarget: string },
+  activeSubject: { id: string; code: string; name: string; classTarget: string },
   teacherName: string
 ) {
   const compKey = getCompetencySettingKey(activeSubject.id);
   const [allStudents, existingSubjectGrades, competencyRow] = await Promise.all([
     prisma.user.findMany({
       where: { role: 'Siswa', status: 'Aktif' },
-      select: { id: true, name: true, nisn: true, username: true, studentClass: true },
+      select: { id: true, name: true, nisn: true, username: true, studentClass: true, religion: true },
       orderBy: { name: 'asc' },
     }),
     prisma.studentGrade.findMany({
@@ -40,14 +41,14 @@ async function resolveFastGradesForSubject(
     existingSubjectGrades.map((g) => [g.studentName.trim().toLowerCase(), g])
   );
 
-  // Filter siswa yang berada di kelas target mapel ini tanpa N+1 query
+  // Filter siswa yang berada di kelas target DAN agamanya sesuai mapel tanpa N+1 query
   const targetStudents = allStudents.filter((st) => {
     const sClass =
       st.studentClass ||
       existingByName.get(st.name.trim().toLowerCase())?.studentClass ||
       '';
-    if (!sClass) return true;
-    return isClassTargetMatch(activeSubject.classTarget, sClass);
+    if (sClass && !isClassTargetMatch(activeSubject.classTarget, sClass)) return false;
+    return isSubjectMatchingStudentReligion(activeSubject, st.religion);
   });
 
   const missingRowsToCreate = targetStudents
@@ -78,13 +79,14 @@ async function resolveFastGradesForSubject(
     });
   }
 
-  // Ambil data nilai HANYA untuk siswa aktif ber-role Siswa di kelas terkait (cocok nama & bukan baris CSV yatim)
+  // Ambil data nilai HANYA untuk siswa aktif ber-role Siswa di kelas & agama terkait (cocok nama & bukan baris CSV yatim)
   const filteredGrades = allGrades.filter((g) => {
     if (isCorruptedStudentName(g.studentName)) return false;
     const matchedStudent = studentByName.get(g.studentName.trim().toLowerCase());
     if (!matchedStudent) return false;
     const effectiveClass = matchedStudent.studentClass || g.studentClass;
-    return isClassTargetMatch(activeSubject.classTarget, effectiveClass);
+    if (!isClassTargetMatch(activeSubject.classTarget, effectiveClass)) return false;
+    return isSubjectMatchingStudentReligion(activeSubject, matchedStudent.religion);
   });
 
   // Otomatis pindahkan nilai CBT lama yang nyasar di kolom Tugas/UTS ke kolom UAS (40%) saat halaman dibuka

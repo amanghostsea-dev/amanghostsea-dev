@@ -6,9 +6,12 @@ import { revalidatePath } from 'next/cache';
 import { ensureDefaultSubjectsAndGrades, cleanupLegacyDummySubjects } from '@/lib/subject-seed';
 import { ensureDefaultJurusans, getDynamicClassTargets } from '@/lib/jurusan-service';
 import { isClassTargetMatch } from '@/lib/cbt-schedule';
+import { isSubjectMatchingStudentReligion } from '@/lib/eraport-types';
 
 async function syncSubjectInitialStudentGrades(params: {
   subjectId: string;
+  subjectCode: string;
+  subjectName: string;
   targetClass: string;
   updatedBy: string;
   initialStudents?: Array<{
@@ -17,6 +20,7 @@ async function syncSubjectInitialStudentGrades(params: {
     nisn: string | null;
     username: string;
     studentClass: string | null;
+    religion?: string | null;
   }>;
   fallbackClassMap?: Map<string, string>;
 }) {
@@ -25,7 +29,7 @@ async function syncSubjectInitialStudentGrades(params: {
       ? Promise.resolve(params.initialStudents)
       : prisma.user.findMany({
           where: { role: 'Siswa', status: 'Aktif' },
-          select: { id: true, name: true, nisn: true, username: true, studentClass: true },
+          select: { id: true, name: true, nisn: true, username: true, studentClass: true, religion: true },
         }),
     prisma.studentGrade.findMany({
       where: { subjectId: params.subjectId },
@@ -55,6 +59,14 @@ async function syncSubjectInitialStudentGrades(params: {
     const studentClass = st.studentClass || params.fallbackClassMap?.get(st.name) || '';
     if (!studentClass) continue;
     if (!isClassTargetMatch(params.targetClass, studentClass)) continue;
+    if (
+      !isSubjectMatchingStudentReligion(
+        { name: params.subjectName, code: params.subjectCode },
+        st.religion
+      )
+    ) {
+      continue;
+    }
 
     rowsToCreate.push({
       subjectId: params.subjectId,
@@ -274,6 +286,8 @@ export async function saveSubject(data: {
     try {
       await syncSubjectInitialStudentGrades({
         subjectId: subject.id,
+        subjectCode: code,
+        subjectName: name,
         targetClass: data.classTarget,
         updatedBy: teacherName || auth.name || 'Guru Pengampu',
       });
@@ -460,7 +474,7 @@ export async function saveSubjectsBulk(dataList: BulkSubjectInput[]) {
     // Ambil data siswa & kelas untuk inisialisasi studentGrade
     const allStudents = await prisma.user.findMany({
       where: { role: 'Siswa', status: 'Aktif' },
-      select: { id: true, name: true, nisn: true, username: true, studentClass: true },
+      select: { id: true, name: true, nisn: true, username: true, studentClass: true, religion: true },
     });
 
     const studentGrades = await prisma.studentGrade.findMany({
@@ -499,6 +513,8 @@ export async function saveSubjectsBulk(dataList: BulkSubjectInput[]) {
       try {
         await syncSubjectInitialStudentGrades({
           subjectId: subject.id,
+          subjectCode: code,
+          subjectName: name,
           targetClass: item.classTarget || 'Semua Kelas',
           updatedBy: item.teacherName || auth.name || 'Admin Utama',
           initialStudents: allStudents,

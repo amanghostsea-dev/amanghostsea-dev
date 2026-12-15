@@ -1,6 +1,7 @@
 /**
  * Shared Types & Helpers for E-Raport SMK Module
  */
+import { normalizeReligion } from './cbt-religion';
 
 export interface ExtracurricularItem {
   name: string;
@@ -867,13 +868,31 @@ export function generateKokurikulerDescription(
 
 export function detectSubjectReligionTag(subjectName: string, subjectCode?: string): string {
   const text = `${subjectName || ''} ${subjectCode || ''}`.toUpperCase();
-  if (/\b(KRISTEN|PROTESTAN|PAK)\b/.test(text)) return 'KRISTEN';
-  if (/\bKATOLIK\b/.test(text)) return 'KATOLIK';
-  if (/\bHINDU\b/.test(text)) return 'HINDU';
-  if (/\b(BUDDHA|BUDHA)\b/.test(text)) return 'BUDDHA';
+  if (/\b(KRISTEN|PROTESTAN|PAK|BTAK)\b/.test(text)) return 'KRISTEN';
+  if (/\b(KATOLIK|KATHOLIK)\b/.test(text)) return 'KATOLIK';
+  if (/\b(HINDU|PAH)\b/.test(text)) return 'HINDU';
+  if (/\b(BUDDHA|BUDHA|PAB)\b/.test(text)) return 'BUDDHA';
   if (/\b(KHONGHUCU|KONGHUCU)\b/.test(text)) return 'KHONGHUCU';
-  if (/\b(ISLAM|PAI)\b/.test(text)) return 'ISLAM';
+  if (/\b(ISLAM|PAI|PABP|BTA|BTAQ)\b/.test(text) || /AL-?QUR/.test(text)) return 'ISLAM';
   return 'ALL';
+}
+
+/**
+ * Memastikan mapel agama/mulok keagamaan (PAI, PABP, BTA, PAK, BTAK, dll.)
+ * hanya tampil & dihitung jika agama siswa cocok dengan agama mapelnya.
+ * Jika agama siswa kosong atau tidak ada mapel agamanya, mapel agama lain TIDAK dimunculkan/diisi otomatis.
+ */
+export function isSubjectMatchingStudentReligion(
+  subject: { name: string; code?: string | null },
+  studentReligion?: string | null
+): boolean {
+  const subjectTag = detectSubjectReligionTag(subject.name, subject.code || undefined);
+  if (subjectTag === 'ALL') return true;
+
+  const rel = normalizeReligion(studentReligion);
+  if (rel === 'ALL') return false;
+
+  return subjectTag === rel;
 }
 
 export function resolveJurusanNameForClass(

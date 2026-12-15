@@ -5,6 +5,7 @@ import { logoutAction } from "@/app/login/actions";
 import SiswaDashboardClient from "./SiswaDashboardClient";
 import { ensureDefaultSubjectsAndGrades, computeGradePredicate, computeSmartReportScore, DUMMY_TEACHER_KEYWORDS } from "@/lib/subject-seed";
 import { isClassTargetMatch } from "@/lib/cbt-schedule";
+import { isSubjectMatchingStudentReligion } from "@/lib/eraport-types";
 import { buildSingleStudentEReport } from "@/lib/eraport-service";
 import { repairMisplacedCbtGradesInPlace } from "@/lib/cbt-grade-sync";
 
@@ -25,6 +26,7 @@ export default async function PortalSiswa() {
   let studentName = authName || '';
   let studentNis = authUser || '';
   let studentClass = '';
+  let studentReligion: string | null = null;
   let isRealStudent = authToken === 'Siswa';
 
   if (authUser) {
@@ -44,6 +46,9 @@ export default async function PortalSiswa() {
         isRealStudent = user.role === 'Siswa';
         if (user.studentClass) {
           studentClass = user.studentClass;
+        }
+        if (user.religion) {
+          studentReligion = user.religion;
         }
       }
     } catch (e) {
@@ -212,8 +217,12 @@ export default async function PortalSiswa() {
       return [];
     });
 
-  // 2. Filter HANYA mata pelajaran yang diperuntukkan bagi kelas siswa ini
-  const classSubjects = allActiveSubjects.filter((s) => isClassTargetMatch(s.classTarget, studentClass));
+  // 2. Filter HANYA mata pelajaran yang sesuai kelas DAN agama siswa ini
+  const classSubjects = allActiveSubjects.filter(
+    (s) =>
+      isClassTargetMatch(s.classTarget, studentClass) &&
+      isSubjectMatchingStudentReligion({ name: s.name, code: s.code }, studentReligion)
+  );
 
   // Otomatis rapikan nilai CBT lama yang nyasar ke kolom Tugas/UTS agar masuk murni ke kolom UAS
   const rawStudentGradeRows = classSubjects
