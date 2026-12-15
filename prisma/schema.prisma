@@ -333,6 +333,33 @@ model StudentGrade {
   @@unique([subjectId, studentName])
 }
 
+model StudentGradeHistory {
+  id            String   @id @default(cuid())
+  gradeId       String
+  subjectId     String
+  studentName   String
+  studentNis    String?
+  studentClass  String
+  oldAssignment Float    @default(0)
+  oldMidExam    Float    @default(0)
+  oldFinalExam  Float    @default(0)
+  oldFinalGrade String   @default("-")
+  oldNotes      String?  @db.Text
+  oldUpdatedBy  String?
+  newAssignment Float    @default(0)
+  newMidExam    Float    @default(0)
+  newFinalExam  Float    @default(0)
+  newFinalGrade String   @default("-")
+  newNotes      String?  @db.Text
+  newUpdatedBy  String?
+  changeType    String   @default("UPDATE")
+  changedAt     DateTime @default(now())
+
+  @@index([gradeId, changedAt])
+  @@index([subjectId, changedAt])
+  @@index([studentName, changedAt])
+}
+
 model StudentEReport {
   id                   String    @id @default(cuid())
   studentId            String?

@@ -22,6 +22,7 @@ import {
   ChevronDown,
   ChevronUp,
   RotateCcw,
+  History,
 } from 'lucide-react';
 import {
   updateSingleGrade,
@@ -31,6 +32,8 @@ import {
   resetDummyGradesAction,
   resetTaskAndMidGradesAction,
   syncSubjectCbtToUasAction,
+  getSubjectGradeHistoryAction,
+  restoreGradeFromHistoryAction,
 } from './actions';
 import { computeSmartReportScore, computeGradePredicate } from '@/lib/subject-seed';
 import { parseSusulanGradeNote } from '@/lib/cbt-susulan';
@@ -71,6 +74,25 @@ interface GradeRecord {
   notes: string | null;
   updatedBy: string | null;
   updatedAt: Date | string;
+}
+
+interface GradeHistoryItem {
+  id: string;
+  gradeId: string;
+  studentName: string;
+  studentClass: string;
+  oldAssignment: number;
+  oldMidExam: number;
+  oldFinalExam: number;
+  oldFinalGrade: string;
+  oldUpdatedBy: string | null;
+  newAssignment: number;
+  newMidExam: number;
+  newFinalExam: number;
+  newFinalGrade: string;
+  newUpdatedBy: string | null;
+  changeType: string;
+  changedAt: string | Date;
 }
 
 interface GuruNilaiClientProps {
@@ -151,6 +173,10 @@ export default function GuruNilaiClient({
     | { kind: 'sync-cbt-uas' }
   >(null);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [restoringHistoryId, setRestoringHistoryId] = useState<string | null>(null);
+  const [gradeHistory, setGradeHistory] = useState<GradeHistoryItem[]>([]);
 
   const gradesCacheRef = useRef<Record<string, GradeRecord[]>>(
     activeSubject?.id ? { [activeSubject.id]: initialGrades } : {}
@@ -711,6 +737,53 @@ export default function GuruNilaiClient({
     }
   };
 
+  const handleOpenHistory = async () => {
+    if (!currentSubject) return;
+    setShowHistoryModal(true);
+    setIsLoadingHistory(true);
+    try {
+      const res = await getSubjectGradeHistoryAction(currentSubject.id);
+      if (res.error) {
+        showNotify('error', res.error);
+      } else {
+        setGradeHistory((res.history || []) as GradeHistoryItem[]);
+      }
+    } catch {
+      showNotify('error', 'Gagal memuat riwayat perubahan nilai.');
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  };
+
+  const handleRestoreFromHistory = async (item: GradeHistoryItem) => {
+    if (!currentSubject) return;
+    setRestoringHistoryId(item.id);
+    try {
+      const res = await restoreGradeFromHistoryAction(item.id);
+      if (res.error) {
+        showNotify('error', res.error);
+      } else {
+        if (res.grades) {
+          const fresh = res.grades as GradeRecord[];
+          setGrades(fresh);
+          setBaselineGrades(fresh);
+          gradesCacheRef.current[currentSubject.id] = fresh;
+          baselineGradesCacheRef.current[currentSubject.id] = fresh;
+          dirtySubjectIdsRef.current.delete(currentSubject.id);
+        }
+        showNotify('success', res.message || `Nilai ${item.studentName} berhasil dipulihkan.`);
+        const histRes = await getSubjectGradeHistoryAction(currentSubject.id);
+        if (histRes.success && histRes.history) {
+          setGradeHistory(histRes.history as GradeHistoryItem[]);
+        }
+      }
+    } catch {
+      showNotify('error', 'Gagal memulihkan nilai siswa.');
+    } finally {
+      setRestoringHistoryId(null);
+    }
+  };
+
   const handlePrint = () => {
     window.print();
   };
@@ -1222,6 +1295,17 @@ export default function GuruNilaiClient({
               <span>Reset Tugas &amp; UTS → 0</span>
             </button>
 
+            <button
+              type="button"
+              onClick={handleOpenHistory}
+              disabled={isSubjectTransitioning}
+              title="Lihat histori perubahan nilai otomatis & pulihkan nilai sebelumnya dengan 1 klik"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-gray-700 text-xs font-bold transition cursor-pointer disabled:opacity-40"
+            >
+              <History size={13} />
+              <span>Riwayat &amp; Pulihkan</span>
+            </button>
+
             {isSubjectTransitioning ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
                 <Loader2 size={13} className="animate-spin" />
@@ -1692,6 +1776,96 @@ export default function GuruNilaiClient({
                     : 'Ya, Reset Sekarang'}
                 </span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Riwayat & Pulihkan Nilai Siswa */}
+      {showHistoryModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 print:hidden">
+          <div className="w-full max-w-3xl max-h-[85vh] flex flex-col rounded-3xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-800">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 flex items-center justify-center">
+                  <History size={18} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-gray-900 dark:text-white">
+                    Riwayat Perubahan Nilai — {currentSubject?.name}
+                  </h3>
+                  <p className="text-[11px] text-gray-500">
+                    Database otomatis merekam setiap perubahan nilai. Klik Pulihkan untuk mengembalikan versi sebelumnya.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHistoryModal(false)}
+                className="p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-2.5">
+              {isLoadingHistory ? (
+                <div className="py-12 flex flex-col items-center gap-2 text-xs text-gray-500">
+                  <Loader2 size={20} className="animate-spin text-indigo-600" />
+                  <span>Memuat riwayat perubahan nilai...</span>
+                </div>
+              ) : gradeHistory.length === 0 ? (
+                <div className="py-12 text-center text-xs text-gray-500">
+                  Belum ada rekaman perubahan nilai untuk mata pelajaran ini sejak proteksi riwayat diaktifkan.
+                </div>
+              ) : (
+                gradeHistory.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-800/40"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-xs text-gray-900 dark:text-white">
+                          {item.studentName}
+                        </span>
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-200/80 dark:bg-gray-700 text-slate-700 dark:text-slate-200">
+                          {item.studentClass}
+                        </span>
+                        <span className="text-[10px] text-gray-400">
+                          {new Date(item.changedAt).toLocaleString('id-ID')}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-gray-600 dark:text-gray-300 flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                          Sebelum: T {item.oldAssignment} / UTS {item.oldMidExam} / UAS {item.oldFinalExam} ({item.oldFinalGrade})
+                        </span>
+                        <span className="text-gray-400">→</span>
+                        <span className="font-semibold text-amber-700 dark:text-amber-300">
+                          Sesudah: T {item.newAssignment} / UTS {item.newMidExam} / UAS {item.newFinalExam} ({item.newFinalGrade})
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-gray-500">
+                        Oleh: <strong>{item.newUpdatedBy || '-'}</strong> (sebelumnya: {item.oldUpdatedBy || '-'})
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleRestoreFromHistory(item)}
+                      disabled={restoringHistoryId === item.id}
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer"
+                    >
+                      {restoringHistoryId === item.id ? (
+                        <Loader2 size={13} className="animate-spin" />
+                      ) : (
+                        <RotateCcw size={13} />
+                      )}
+                      <span>Pulihkan ke Sebelum</span>
+                    </button>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>

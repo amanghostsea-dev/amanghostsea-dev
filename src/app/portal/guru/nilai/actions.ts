@@ -758,3 +758,111 @@ export async function syncSubjectCbtToUasAction(
     return { error: 'Gagal menyinkronkan nilai CBT ke kolom UAS.' };
   }
 }
+
+export async function getSubjectGradeHistoryAction(subjectId: string) {
+  try {
+    const auth = await verifySubjectGradingAuth(subjectId);
+    if (!auth.ok) {
+      return { error: auth.error };
+    }
+
+    const history = await prisma.studentGradeHistory.findMany({
+      where: { subjectId },
+      orderBy: { changedAt: 'desc' },
+      take: 150,
+    });
+
+    return { success: true, history };
+  } catch (error) {
+    console.error('Error fetching grade history:', error);
+    return { error: 'Gagal memuat riwayat perubahan nilai.' };
+  }
+}
+
+export async function restoreGradeFromHistoryAction(historyId: string) {
+  try {
+    const item = await prisma.studentGradeHistory.findUnique({
+      where: { id: historyId },
+    });
+    if (!item) {
+      return { error: 'Data riwayat perubahan nilai tidak ditemukan.' };
+    }
+
+    const auth = await verifySubjectGradingAuth(item.subjectId);
+    if (!auth.ok) {
+      return { error: auth.error };
+    }
+
+    const restoredFinalScore = computeSmartReportScore(
+      item.oldAssignment,
+      item.oldMidExam,
+      item.oldFinalExam
+    );
+    const restoredFinalGrade =
+      item.oldAssignment > 0 || item.oldMidExam > 0 || item.oldFinalExam > 0
+        ? computeGradePredicate(restoredFinalScore)
+        : item.oldFinalGrade || '-';
+
+    const restoredNotes = normalizeNotesOnManualTeacherSave(item.oldNotes, item.oldFinalExam);
+
+    const existing = await prisma.studentGrade.findUnique({
+      where: { id: item.gradeId },
+      select: { id: true },
+    });
+
+    if (existing) {
+      await prisma.studentGrade.update({
+        where: { id: item.gradeId },
+        data: {
+          assignment: item.oldAssignment,
+          midExam: item.oldMidExam,
+          finalExam: item.oldFinalExam,
+          finalGrade: restoredFinalGrade,
+          notes: restoredNotes,
+          updatedBy: `${auth.updaterName} (Pulihkan Riwayat)`,
+        },
+      });
+    } else {
+      await prisma.studentGrade.upsert({
+        where: {
+          subjectId_studentName: {
+            subjectId: item.subjectId,
+            studentName: item.studentName,
+          },
+        },
+        update: {
+          assignment: item.oldAssignment,
+          midExam: item.oldMidExam,
+          finalExam: item.oldFinalExam,
+          finalGrade: restoredFinalGrade,
+          notes: restoredNotes,
+          updatedBy: `${auth.updaterName} (Pulihkan Riwayat)`,
+        },
+        create: {
+          subjectId: item.subjectId,
+          studentName: item.studentName,
+          studentNis: item.studentNis,
+          studentClass: item.studentClass,
+          assignment: item.oldAssignment,
+          midExam: item.oldMidExam,
+          finalExam: item.oldFinalExam,
+          finalGrade: restoredFinalGrade,
+          notes: restoredNotes,
+          updatedBy: `${auth.updaterName} (Pulihkan Riwayat)`,
+        },
+      });
+    }
+
+    revalidateGradePaths();
+    const { grades } = await resolveFastGradesForSubject(auth.subject, auth.updaterName);
+
+    return {
+      success: true,
+      message: `Nilai ${item.studentName} berhasil dipulihkan ke versi sebelumnya (T:${item.oldAssignment}, UTS:${item.oldMidExam}, UAS:${item.oldFinalExam}).`,
+      grades,
+    };
+  } catch (error) {
+    console.error('Error restoring grade from history:', error);
+    return { error: 'Gagal memulihkan nilai dari riwayat.' };
+  }
+}

@@ -12,6 +12,7 @@ import {
 import {
   computeAttemptScoreFromQuestions,
   ensureSubjectsCoverExamClasses,
+  isGradeLockedByTeacherEdit,
   syncExamAttemptsBatchToGrades,
   syncSingleStudentExamToGrade,
 } from '@/lib/cbt-grade-sync';
@@ -1809,12 +1810,17 @@ export async function importExamAttemptScoresAction(params: {
       for (const item of resolvedSyncItems) {
         const key = `${item.subjectId}::${item.studentName.trim().toLowerCase()}`;
         const existingGrade = existingGradeMap.get(key);
+        const importedScore = Math.round(item.score);
+
+        // Lindungi nilai UAS yang sudah diedit manual oleh guru/admin dari penimpaan import CBT massal
+        if (existingGrade && isGradeLockedByTeacherEdit(existingGrade, importedScore)) {
+          continue;
+        }
 
         // Tugas dan UTS murni input manual guru; nilai CBT selalu masuk ke UAS (finalExam, 40%)
         const assignment = existingGrade && existingGrade.assignment > 0 ? existingGrade.assignment : 0;
         const midExam = existingGrade && existingGrade.midExam > 0 ? existingGrade.midExam : 0;
         const prevFinal = existingGrade && existingGrade.finalExam > 0 ? existingGrade.finalExam : 0;
-        const importedScore = Math.round(item.score);
         const finalExam =
           normalizeSusulanGradePolicy(exam.susulanGradePolicy) === 'MAX' && prevFinal > 0
             ? Math.max(prevFinal, importedScore)

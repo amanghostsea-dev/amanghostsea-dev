@@ -481,7 +481,7 @@ export async function syncExamAttemptsBatchToGrades(params: {
 
 export const MANUAL_GRADE_NOTE_PREFIX = 'Penyesuaian Manual Guru';
 const SYSTEM_GRADE_UPDATER_RE =
-  /^(Sistem CBT|Sinkron CBT|E-Raport Sync|Auto-Repair|Admin Utama|Auto-Sync)/i;
+  /^(Sistem CBT|Sinkron CBT|E-Raport Sync|Auto-Repair|Auto-Sync|CBT Sync|Guru Pengampu)/i;
 
 export function extractCbtSyncedScoreFromNotes(notes?: string | null): number | null {
   const raw = (notes || '').trim();
@@ -500,28 +500,34 @@ export function extractCbtSyncedScoreFromNotes(notes?: string | null): number | 
 }
 
 /**
- * Mengubah catatan otomatis CBT menjadi penanda manual saat guru mengubah UAS secara langsung,
- * sehingga nilai UAS hasil penyesuaian guru tidak tertimpa balik oleh sinkronisasi atau auto-repair CBT.
+ * Mengubah catatan otomatis CBT atau catatan kosong menjadi penanda manual saat guru/admin
+ * menyimpan nilai UAS > 0 secara langsung, sehingga tidak tertimpa balik oleh sinkronisasi CBT.
  */
 export function normalizeNotesOnManualTeacherSave(
   rawNotes: string | null | undefined,
   savedFinalExam: number
 ): string {
   const trimmed = (rawNotes || '').trim();
-  if (!trimmed) return '';
   if (trimmed.startsWith(MANUAL_GRADE_NOTE_PREFIX)) return trimmed;
   if (trimmed.startsWith('Sinkronisasi Otomatis CBT:')) {
     const synced = extractCbtSyncedScoreFromNotes(trimmed);
     if (synced !== null && Math.round(savedFinalExam) !== synced) {
       return `${MANUAL_GRADE_NOTE_PREFIX} (Skor CBT awal: ${synced})`;
     }
+    return trimmed;
+  }
+  if (
+    Math.round(savedFinalExam) > 0 &&
+    (!trimmed || trimmed.startsWith('Menunggu penilaian guru pengampu'))
+  ) {
+    return `${MANUAL_GRADE_NOTE_PREFIX} (UAS: ${Math.round(savedFinalExam)})`;
   }
   return trimmed;
 }
 
 /**
- * Menentukan apakah nilai UAS pada baris nilai sudah disesuaikan secara manual oleh guru mapel
- * sehingga sinkronisasi CBT otomatis / E-Raport Sync tidak boleh menimpanya turun.
+ * Menentukan apakah nilai UAS pada baris nilai sudah disesuaikan secara manual oleh guru/admin
+ * sehingga sinkronisasi CBT otomatis / E-Raport Sync tidak boleh menimpanya.
  */
 export function isGradeLockedByTeacherEdit(
   existing?: {
@@ -535,17 +541,26 @@ export function isGradeLockedByTeacherEdit(
   const note = (existing.notes || '').trim();
   if (note.startsWith(MANUAL_GRADE_NOTE_PREFIX)) return true;
 
-  const updater = (existing.updatedBy || '').trim();
-  const isTeacherUpdater = Boolean(updater) && !SYSTEM_GRADE_UPDATER_RE.test(updater);
-  if (!isTeacherUpdater) return false;
-
   const syncedNoteScore = extractCbtSyncedScoreFromNotes(note);
-  if (syncedNoteScore !== null && Math.round(existing.finalExam) !== syncedNoteScore) {
+  if (note.startsWith('Sinkronisasi Otomatis CBT:')) {
+    if (syncedNoteScore !== null && Math.round(existing.finalExam) !== syncedNoteScore) {
+      return true;
+    }
+    return false;
+  }
+
+  if (note.length > 0 && !note.startsWith('Menunggu penilaian guru pengampu')) {
     return true;
   }
-  if (!note.startsWith('Sinkronisasi Otomatis CBT:')) {
-    if (note.length > 0) return true;
-    if (Math.round(existing.finalExam) !== 85) return true;
+
+  const updater = (existing.updatedBy || '').trim();
+  const isTeacherOrAdminUpdater = Boolean(updater) && !SYSTEM_GRADE_UPDATER_RE.test(updater);
+  if (isTeacherOrAdminUpdater) {
+    return true;
+  }
+
+  if (Math.round(existing.finalExam) !== 85) {
+    return true;
   }
   if (
     incomingCbtScore !== undefined &&

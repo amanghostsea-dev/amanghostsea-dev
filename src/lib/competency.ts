@@ -135,6 +135,7 @@ export function buildHybridCompetencyDescription(params: {
     const cleanNote = (params.customNotes || '').trim();
     const isSystemSyncNote =
       cleanNote.startsWith('Sinkronisasi Otomatis CBT:') ||
+      cleanNote.startsWith('Penyesuaian Manual Guru') ||
       cleanNote.startsWith('Menunggu penilaian guru pengampu');
     if (cleanNote && !isSystemSyncNote && cleanNote.length > 4) {
       text = `${text} (${cleanNote})`;

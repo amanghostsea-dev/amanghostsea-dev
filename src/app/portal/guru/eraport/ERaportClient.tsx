@@ -153,6 +153,7 @@ export default function ERaportClient({
   const [searchQuery, setSearchQuery] = useState('');
   const [legerGroupFilter, setLegerGroupFilter] = useState<'ALL' | 'A' | 'B'>('ALL');
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [showSyncCbtConfirm, setShowSyncCbtConfirm] = useState(false);
 
   const classCacheRef = useRef<Record<string, ClassEReportData>>({});
   const latestNavReqRef = useRef<number>(0);
@@ -744,6 +745,12 @@ export default function ERaportClient({
 
   const handleSyncCbtGrades = () => {
     if (!selectedClass) return;
+    setShowSyncCbtConfirm(true);
+  };
+
+  const executeSyncCbtGrades = () => {
+    if (!selectedClass) return;
+    setShowSyncCbtConfirm(false);
     startTransition(async () => {
       const res = await syncClassCbtGradesToEReportAction(selectedClass);
       if (res.error) {
@@ -3556,6 +3563,47 @@ export default function ERaportClient({
           onClose={() => setShowPklBatchModal(false)}
           onSaveBatch={handleSaveBatchPkl}
         />
+      )}
+
+      {/* MODAL KONFIRMASI SINKRON CBT KE E-RAPORT */}
+      {showSyncCbtConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 print:hidden">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                <RefreshCw size={18} />
+              </div>
+              <div className="space-y-1.5">
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  Sinkronkan Nilai CBT Kelas {selectedClass}?
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Proses ini hanya mengisi kolom <strong>UAS</strong> yang masih kosong atau berasal dari CBT murni.
+                  Nilai UAS yang sudah disesuaikan secara manual oleh guru mapel/admin tetap <strong>terlindungi</strong> dan setiap perubahan otomatis dicatat dalam riwayat nilai.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowSyncCbtConfirm(false)}
+                disabled={isPending}
+                className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={executeSyncCbtGrades}
+                disabled={isPending}
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition inline-flex items-center gap-1.5"
+              >
+                <RefreshCw size={13} className={isPending ? 'animate-spin' : ''} />
+                <span>Ya, Sinkronkan Sekarang</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
