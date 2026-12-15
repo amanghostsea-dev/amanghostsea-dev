@@ -111,6 +111,120 @@ export async function getClassEReportFast(params: {
   }
 }
 
+function sanitizeEReportRowPayload(
+  input: SaveEReportInput,
+  access: Awaited<ReturnType<typeof getTeacherEReportAccess>>,
+  meta: {
+    settings: Awaited<ReturnType<typeof getEReportSettings>>;
+    headmaster: Awaited<ReturnType<typeof resolveSchoolHeadmaster>>;
+    wali: Awaited<ReturnType<typeof resolveClassWaliKelas>>;
+  },
+  existing?: {
+    id: string;
+    studentId: string | null;
+    studentNis: string | null;
+    publishedAt: Date | null;
+  } | null
+) {
+  const cleanClass = input.studentClass.trim();
+  const cleanName = input.studentName.trim();
+  const cleanSick = Math.max(0, Number(input.sickDays) || 0);
+  const cleanPermit = Math.max(0, Number(input.permitDays) || 0);
+  const cleanAbsent = Math.max(0, Number(input.absentDays) || 0);
+  const cleanEkskulJson = JSON.stringify(
+    (input.extracurriculars || []).filter((e) => e.name && e.name.trim() !== '')
+  );
+  const cleanAchievJson = JSON.stringify(
+    (input.achievements || []).filter((a) => a.title && a.title.trim() !== '')
+  );
+  const cleanPklValue =
+    input.pklItems !== undefined
+      ? serializePklItems(input.pklItems)
+      : input.pklNotes?.trim() || '';
+  const cleanP5Json = JSON.stringify(
+    (input.p5Projects || [])
+      .filter((p) => (p.title && p.title.trim() !== '') || (p.theme && p.theme.trim() !== ''))
+      .map((p) => ({
+        activityType: (p.activityType || 'Pembelajaran Kolaboratif Lintas Disiplin Ilmu').trim(),
+        theme: (p.theme || '').trim(),
+        title: (p.title || '').trim(),
+        dimension: (p.dimension || 'Kolaborasi, Kemandirian').trim(),
+        predicate: normalizeKokurikulerLevel(p.predicate),
+        description: (p.description || '').trim(),
+      }))
+  );
+  const updatedBy = `${access.userName} (${access.jabatans.join(', ') || access.userRole})`;
+  const phase = input.phase || inferFaseFromClass(cleanClass);
+
+  const updateData: Prisma.StudentEReportUncheckedUpdateInput = {
+    studentId: input.studentId || existing?.studentId || null,
+    studentNis: input.studentNis || existing?.studentNis || null,
+    studentClass: cleanClass,
+    phase,
+    waliKelasId: meta.wali.waliKelasId,
+    waliKelasName: meta.wali.waliKelasName,
+    waliKelasNip: meta.wali.waliKelasNip,
+    headmasterName: meta.headmaster.name,
+    headmasterNip: meta.headmaster.nip,
+    reportDate: meta.settings.reportDate,
+    updatedBy,
+  };
+
+  if (access.canEditBKFields) {
+    updateData.sickDays = cleanSick;
+    updateData.permitDays = cleanPermit;
+    updateData.absentDays = cleanAbsent;
+    updateData.attitudeSpiritual = input.attitudeSpiritual || 'Baik';
+    updateData.attitudeSocial = input.attitudeSocial || 'Baik';
+    updateData.homeroomNotes = input.homeroomNotes?.trim() || '';
+  }
+
+  if (access.canEditEkskulFields) {
+    updateData.extracurriculars = cleanEkskulJson;
+  }
+
+  if (access.canEditWaliFields) {
+    updateData.achievements = cleanAchievJson;
+    updateData.pklNotes = cleanPklValue;
+    updateData.p5Projects = cleanP5Json;
+    updateData.promotionStatus = input.promotionStatus || 'NAIK_KELAS';
+    updateData.isPublishedToStudent = Boolean(input.isPublishedToStudent);
+    updateData.publishedAt = input.isPublishedToStudent ? existing?.publishedAt || new Date() : null;
+  }
+
+  const createData: Prisma.StudentEReportCreateManyInput = {
+    studentId: input.studentId || null,
+    studentName: cleanName,
+    studentNis: input.studentNis || null,
+    studentClass: cleanClass,
+    academicYear: input.academicYear,
+    semester: input.semester,
+    phase,
+    sickDays: cleanSick,
+    permitDays: cleanPermit,
+    absentDays: cleanAbsent,
+    attitudeSpiritual: input.attitudeSpiritual || 'Baik',
+    attitudeSocial: input.attitudeSocial || 'Baik',
+    homeroomNotes: input.homeroomNotes?.trim() || '',
+    extracurriculars: cleanEkskulJson,
+    achievements: cleanAchievJson,
+    pklNotes: cleanPklValue,
+    p5Projects: cleanP5Json,
+    promotionStatus: input.promotionStatus || 'NAIK_KELAS',
+    isPublishedToStudent: access.canEditWaliFields ? Boolean(input.isPublishedToStudent) : false,
+    publishedAt: access.canEditWaliFields && input.isPublishedToStudent ? new Date() : null,
+    waliKelasId: meta.wali.waliKelasId,
+    waliKelasName: meta.wali.waliKelasName,
+    waliKelasNip: meta.wali.waliKelasNip,
+    headmasterName: meta.headmaster.name,
+    headmasterNip: meta.headmaster.nip,
+    reportDate: meta.settings.reportDate,
+    updatedBy,
+  };
+
+  return { cleanName, updateData, createData };
+}
+
 export async function saveStudentEReportAction(input: SaveEReportInput) {
   try {
     const auth = await getCurrentAuthParams();
@@ -135,123 +249,32 @@ export async function saveStudentEReportAction(input: SaveEReportInput) {
       return { error: 'Akun Anda tidak memiliki akses edit untuk E-Raport.' };
     }
 
-    const [settings, headmaster, wali] = await Promise.all([
+    const [settings, headmaster, wali, existing] = await Promise.all([
       getEReportSettings(),
       resolveSchoolHeadmaster(),
       resolveClassWaliKelas(input.studentClass),
+      prisma.studentEReport.findUnique({
+        where: {
+          studentName_academicYear_semester: {
+            studentName: input.studentName.trim(),
+            academicYear: input.academicYear,
+            semester: input.semester,
+          },
+        },
+        select: { id: true, studentId: true, studentNis: true, publishedAt: true },
+      }),
     ]);
 
-    const existing = await prisma.studentEReport.findUnique({
-      where: {
-        studentName_academicYear_semester: {
-          studentName: input.studentName.trim(),
-          academicYear: input.academicYear,
-          semester: input.semester,
-        },
-      },
-    });
-
-    const cleanSick = Math.max(0, Number(input.sickDays) || 0);
-    const cleanPermit = Math.max(0, Number(input.permitDays) || 0);
-    const cleanAbsent = Math.max(0, Number(input.absentDays) || 0);
-    const cleanEkskulJson = JSON.stringify(
-      (input.extracurriculars || []).filter((e) => e.name && e.name.trim() !== '')
-    );
-    const cleanAchievJson = JSON.stringify(
-      (input.achievements || []).filter((a) => a.title && a.title.trim() !== '')
-    );
-    const cleanPklValue =
-      input.pklItems !== undefined
-        ? serializePklItems(input.pklItems)
-        : input.pklNotes?.trim() || '';
-    const cleanP5Json = JSON.stringify(
-      (input.p5Projects || [])
-        .filter((p) => (p.title && p.title.trim() !== '') || (p.theme && p.theme.trim() !== ''))
-        .map((p) => ({
-          activityType: (p.activityType || 'Pembelajaran Kolaboratif Lintas Disiplin Ilmu').trim(),
-          theme: (p.theme || '').trim(),
-          title: (p.title || '').trim(),
-          dimension: (p.dimension || 'Kolaborasi, Kemandirian').trim(),
-          predicate: normalizeKokurikulerLevel(p.predicate),
-          description: (p.description || '').trim(),
-        }))
+    const { updateData, createData } = sanitizeEReportRowPayload(
+      input,
+      access,
+      { settings, headmaster, wali },
+      existing
     );
 
-    const updatePayload: Prisma.StudentEReportUncheckedUpdateInput = {
-      studentId: input.studentId || existing?.studentId || null,
-      studentNis: input.studentNis || existing?.studentNis || null,
-      studentClass: input.studentClass.trim(),
-      phase: input.phase || inferFaseFromClass(input.studentClass),
-      waliKelasId: wali.waliKelasId,
-      waliKelasName: wali.waliKelasName,
-      waliKelasNip: wali.waliKelasNip,
-      headmasterName: headmaster.name,
-      headmasterNip: headmaster.nip,
-      reportDate: settings.reportDate,
-      updatedBy: `${access.userName} (${access.jabatans.join(', ') || access.userRole})`,
-    };
-
-    if (access.canEditBKFields) {
-      updatePayload.sickDays = cleanSick;
-      updatePayload.permitDays = cleanPermit;
-      updatePayload.absentDays = cleanAbsent;
-      updatePayload.attitudeSpiritual = input.attitudeSpiritual || 'Baik';
-      updatePayload.attitudeSocial = input.attitudeSocial || 'Baik';
-      updatePayload.homeroomNotes = input.homeroomNotes?.trim() || '';
-    }
-
-    if (access.canEditEkskulFields) {
-      updatePayload.extracurriculars = cleanEkskulJson;
-    }
-
-    if (access.canEditWaliFields) {
-      updatePayload.achievements = cleanAchievJson;
-      updatePayload.pklNotes = cleanPklValue;
-      updatePayload.p5Projects = cleanP5Json;
-      updatePayload.promotionStatus = input.promotionStatus || 'NAIK_KELAS';
-      updatePayload.isPublishedToStudent = Boolean(input.isPublishedToStudent);
-      updatePayload.publishedAt = input.isPublishedToStudent ? existing?.publishedAt || new Date() : null;
-    }
-
-    const saved = await prisma.studentEReport.upsert({
-      where: {
-        studentName_academicYear_semester: {
-          studentName: input.studentName.trim(),
-          academicYear: input.academicYear,
-          semester: input.semester,
-        },
-      },
-      update: updatePayload,
-      create: {
-        studentId: input.studentId || null,
-        studentName: input.studentName.trim(),
-        studentNis: input.studentNis || null,
-        studentClass: input.studentClass.trim(),
-        academicYear: input.academicYear,
-        semester: input.semester,
-        phase: input.phase || inferFaseFromClass(input.studentClass),
-        sickDays: cleanSick,
-        permitDays: cleanPermit,
-        absentDays: cleanAbsent,
-        attitudeSpiritual: input.attitudeSpiritual || 'Baik',
-        attitudeSocial: input.attitudeSocial || 'Baik',
-        homeroomNotes: input.homeroomNotes?.trim() || '',
-        extracurriculars: cleanEkskulJson,
-        achievements: cleanAchievJson,
-        pklNotes: cleanPklValue,
-        p5Projects: cleanP5Json,
-        promotionStatus: input.promotionStatus || 'NAIK_KELAS',
-        isPublishedToStudent: access.canEditWaliFields ? Boolean(input.isPublishedToStudent) : false,
-        publishedAt: access.canEditWaliFields && input.isPublishedToStudent ? new Date() : null,
-        waliKelasId: wali.waliKelasId,
-        waliKelasName: wali.waliKelasName,
-        waliKelasNip: wali.waliKelasNip,
-        headmasterName: headmaster.name,
-        headmasterNip: headmaster.nip,
-        reportDate: settings.reportDate,
-        updatedBy: `${access.userName} (${access.jabatans.join(', ') || access.userRole})`,
-      },
-    });
+    const saved = existing
+      ? await prisma.studentEReport.update({ where: { id: existing.id }, data: updateData })
+      : await prisma.studentEReport.create({ data: createData });
 
     revalidatePath('/portal/guru/eraport');
     revalidatePath('/portal/siswa');
@@ -278,31 +301,76 @@ export async function batchSaveClassEReportsAction(
       return { error: 'Akses ditolak: Modul E-Raport hanya aktif untuk Admin Utama dan Wali Kelas.' };
     }
 
+    const cleanClass = className.trim();
     const isAllowedClass =
       access.isFullSchoolAccess ||
-      access.allowedClasses.some((c) => c.toUpperCase() === className.trim().toUpperCase());
+      access.allowedClasses.some((c) => c.toUpperCase() === cleanClass.toUpperCase());
 
     if (!isAllowedClass) {
       return { error: `Anda tidak memiliki izin mengelola E-Raport untuk kelas ${className}.` };
     }
 
-    let savedCount = 0;
-    for (const row of rows) {
-      const res = await saveStudentEReportAction({
-        ...row,
-        studentClass: className,
-        academicYear,
-        semester,
-      });
-      if (res.success) savedCount++;
+    if (!access.canEditBKFields && !access.canEditEkskulFields && !access.canEditWaliFields) {
+      return { error: 'Akun Anda tidak memiliki akses edit untuk E-Raport.' };
+    }
+
+    const validRows = (rows || []).filter((r) => (r.studentName || '').trim().length > 0);
+    if (validRows.length === 0) {
+      return { success: true, count: 0, message: `Tidak ada data E-Raport untuk disimpan.` };
+    }
+
+    const cleanNames = Array.from(new Set(validRows.map((r) => r.studentName.trim())));
+    const [settings, headmaster, wali, existingReports] = await Promise.all([
+      getEReportSettings(),
+      resolveSchoolHeadmaster(),
+      resolveClassWaliKelas(cleanClass),
+      prisma.studentEReport.findMany({
+        where: {
+          academicYear,
+          semester,
+          studentName: { in: cleanNames },
+        },
+        select: { id: true, studentName: true, studentId: true, studentNis: true, publishedAt: true },
+      }),
+    ]);
+
+    const existingByName = new Map(existingReports.map((r) => [r.studentName.trim().toLowerCase(), r]));
+    const toCreate: Prisma.StudentEReportCreateManyInput[] = [];
+    const toUpdate: Array<{ id: string; data: Prisma.StudentEReportUncheckedUpdateInput }> = [];
+
+    for (const row of validRows) {
+      const existing = existingByName.get(row.studentName.trim().toLowerCase()) || null;
+      const { updateData, createData } = sanitizeEReportRowPayload(
+        { ...row, studentClass: cleanClass, academicYear, semester },
+        access,
+        { settings, headmaster, wali },
+        existing
+      );
+      if (existing) {
+        toUpdate.push({ id: existing.id, data: updateData });
+      } else {
+        toCreate.push(createData);
+      }
+    }
+
+    if (toCreate.length > 0) {
+      await prisma.studentEReport.createMany({ data: toCreate, skipDuplicates: true });
+    }
+
+    const CHUNK_SIZE = 12;
+    for (let i = 0; i < toUpdate.length; i += CHUNK_SIZE) {
+      const chunk = toUpdate.slice(i, i + CHUNK_SIZE);
+      await Promise.all(
+        chunk.map((u) => prisma.studentEReport.update({ where: { id: u.id }, data: u.data }))
+      );
     }
 
     revalidatePath('/portal/guru/eraport');
     revalidatePath('/portal/siswa');
     return {
       success: true,
-      count: savedCount,
-      message: `Berhasil menyimpan data E-Raport untuk ${savedCount} siswa kelas ${className}.`,
+      count: validRows.length,
+      message: `Berhasil menyimpan data E-Raport untuk ${validRows.length} siswa kelas ${className}.`,
     };
   } catch (error: unknown) {
     return { error: getEReportActionErrorMessage(error, 'Gagal menyimpan massal E-Raport.') };
@@ -433,51 +501,75 @@ export async function batchSaveClassPklAction(params: {
       return { error: `Anda tidak memiliki otorisasi menyimpan nilai Prakerin untuk kelas ${cleanClass}.` };
     }
 
-    const [settings, headmaster, wali] = await Promise.all([
+    const validRows = (params.rows || [])
+      .map((row) => ({
+        ...row,
+        cleanName: (row.studentName || '').trim(),
+        cleanPklValue: serializePklItems(row.pklItems || []),
+      }))
+      .filter((row) => row.cleanName.length > 0);
+
+    if (validRows.length === 0) {
+      return {
+        success: true,
+        count: 0,
+        message: 'Tidak ada perubahan data Prakerin untuk disimpan.',
+      };
+    }
+
+    const cleanNames = Array.from(new Set(validRows.map((r) => r.cleanName)));
+    const [settings, headmaster, wali, existingReports] = await Promise.all([
       getEReportSettings(),
       resolveSchoolHeadmaster(),
       resolveClassWaliKelas(cleanClass),
+      prisma.studentEReport.findMany({
+        where: {
+          academicYear: params.academicYear,
+          semester: params.semester,
+          studentName: { in: cleanNames },
+        },
+        select: { id: true, studentName: true },
+      }),
     ]);
 
+    const existingIdByName = new Map(
+      existingReports.map((r) => [r.studentName.trim().toLowerCase(), r.id])
+    );
     const phase = inferFaseFromClass(cleanClass);
     const updatedBy = `${access.userName} (${access.jabatans.join(', ') || access.userRole})`;
-    let savedCount = 0;
 
-    for (const row of params.rows || []) {
-      const cleanName = (row.studentName || '').trim();
-      if (!cleanName) continue;
-      const cleanPklValue = serializePklItems(row.pklItems || []);
+    const toCreate: Prisma.StudentEReportCreateManyInput[] = [];
+    const toUpdate: Array<{ id: string; data: Prisma.StudentEReportUncheckedUpdateInput }> = [];
 
-      await prisma.studentEReport.upsert({
-        where: {
-          studentName_academicYear_semester: {
-            studentName: cleanName,
-            academicYear: params.academicYear,
-            semester: params.semester,
+    for (const row of validRows) {
+      const existingId = existingIdByName.get(row.cleanName.toLowerCase());
+      if (existingId) {
+        toUpdate.push({
+          id: existingId,
+          data: {
+            studentId: row.studentId || undefined,
+            studentNis: row.studentNis || undefined,
+            studentClass: cleanClass,
+            pklNotes: row.cleanPklValue,
+            waliKelasId: wali.waliKelasId,
+            waliKelasName: wali.waliKelasName,
+            waliKelasNip: wali.waliKelasNip,
+            headmasterName: headmaster.name,
+            headmasterNip: headmaster.nip,
+            reportDate: settings.reportDate,
+            updatedBy,
           },
-        },
-        update: {
-          studentId: row.studentId || undefined,
-          studentNis: row.studentNis || undefined,
-          studentClass: cleanClass,
-          pklNotes: cleanPklValue,
-          waliKelasId: wali.waliKelasId,
-          waliKelasName: wali.waliKelasName,
-          waliKelasNip: wali.waliKelasNip,
-          headmasterName: headmaster.name,
-          headmasterNip: headmaster.nip,
-          reportDate: settings.reportDate,
-          updatedBy,
-        },
-        create: {
+        });
+      } else {
+        toCreate.push({
           studentId: row.studentId || null,
-          studentName: cleanName,
+          studentName: row.cleanName,
           studentNis: row.studentNis || null,
           studentClass: cleanClass,
           academicYear: params.academicYear,
           semester: params.semester,
           phase,
-          pklNotes: cleanPklValue,
+          pklNotes: row.cleanPklValue,
           waliKelasId: wali.waliKelasId,
           waliKelasName: wali.waliKelasName,
           waliKelasNip: wali.waliKelasNip,
@@ -485,17 +577,28 @@ export async function batchSaveClassPklAction(params: {
           headmasterNip: headmaster.nip,
           reportDate: settings.reportDate,
           updatedBy,
-        },
-      });
-      savedCount++;
+        });
+      }
+    }
+
+    if (toCreate.length > 0) {
+      await prisma.studentEReport.createMany({ data: toCreate, skipDuplicates: true });
+    }
+
+    const CHUNK_SIZE = 12;
+    for (let i = 0; i < toUpdate.length; i += CHUNK_SIZE) {
+      const chunk = toUpdate.slice(i, i + CHUNK_SIZE);
+      await Promise.all(
+        chunk.map((u) => prisma.studentEReport.update({ where: { id: u.id }, data: u.data }))
+      );
     }
 
     revalidatePath('/portal/guru/eraport');
     revalidatePath('/portal/siswa');
     return {
       success: true,
-      count: savedCount,
-      message: `Data & nilai Prakerin untuk ${savedCount} siswa kelas ${cleanClass} berhasil disimpan.`,
+      count: validRows.length,
+      message: `Data & nilai Prakerin untuk ${validRows.length} siswa kelas ${cleanClass} berhasil disimpan.`,
     };
   } catch (error: unknown) {
     return { error: getEReportActionErrorMessage(error, 'Gagal menyimpan nilai Prakerin kelas.') };

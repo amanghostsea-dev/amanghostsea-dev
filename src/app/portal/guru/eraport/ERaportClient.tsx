@@ -750,8 +750,21 @@ export default function ERaportClient({
       if (res.error) {
         showFeedback('error', res.error);
       } else {
+        const serializedPkl =
+          st.pklItems && st.pklItems.length > 0 ? serializePklItems(st.pklItems) : st.pklNotes || '';
+        const savedRow: EReportStudentRow = { ...st, pklNotes: serializedPkl };
+        setStudentEdits((prev) => ({ ...prev, [st.studentKey]: savedRow }));
+        setClassData((prev) => {
+          if (!prev) return prev;
+          const updated = {
+            ...prev,
+            students: prev.students.map((s) => (s.studentKey === st.studentKey ? savedRow : s)),
+          };
+          const key = buildCacheKey(selectedClass, selectedYear, selectedSemester);
+          classCacheRef.current[key] = updated;
+          return updated;
+        });
         showFeedback('success', `Data E-Raport ${st.studentName} berhasil disimpan.`);
-        void reloadActiveClassData();
       }
     });
   };
@@ -896,20 +909,46 @@ export default function ERaportClient({
 
   const handleSaveBatchPkl = async (updatedByStudentKey: Record<string, PklItem[]>) => {
     if (!classData) return { error: 'Data kelas belum dimuat.' };
-    const rows = mergedStudents.map((st) => ({
-      studentId: st.studentId,
-      studentName: st.studentName,
-      studentNis: st.studentNis,
-      pklItems: (updatedByStudentKey[st.studentKey] ?? st.pklItems ?? []).map((p) =>
-        normalizePklItem(p)
-      ),
-    }));
+
+    const normalizedByKey = new Map<string, { items: PklItem[]; serialized: string }>();
+    const changedRows: Array<{
+      studentId?: string | null;
+      studentName: string;
+      studentNis?: string | null;
+      pklItems: PklItem[];
+    }> = [];
+
+    for (const st of mergedStudents) {
+      const nextItems = (updatedByStudentKey[st.studentKey] ?? st.pklItems ?? [])
+        .map((p) => normalizePklItem(p))
+        .filter((p) => p.partnerName.length > 0);
+      const prevItems = (st.pklItems || [])
+        .map((p) => normalizePklItem(p))
+        .filter((p) => p.partnerName.length > 0);
+      const nextSerialized = serializePklItems(nextItems);
+      const prevSerialized = serializePklItems(prevItems);
+
+      normalizedByKey.set(st.studentKey, { items: nextItems, serialized: nextSerialized });
+      if (nextSerialized !== prevSerialized) {
+        changedRows.push({
+          studentId: st.studentId,
+          studentName: st.studentName,
+          studentNis: st.studentNis,
+          pklItems: nextItems,
+        });
+      }
+    }
+
+    if (changedRows.length === 0) {
+      showFeedback('success', 'Tidak ada perubahan data Prakerin / DU/DI.');
+      return { success: true };
+    }
 
     const res = await batchSaveClassPklAction({
       className: classData.className,
       academicYear: selectedYear,
       semester: selectedSemester,
-      rows,
+      rows: changedRows,
     });
 
     if (res.error) {
@@ -920,21 +959,33 @@ export default function ERaportClient({
     setStudentEdits((prev) => {
       const next = { ...prev };
       for (const st of mergedStudents) {
-        const items = (updatedByStudentKey[st.studentKey] ?? st.pklItems ?? [])
-          .map((p) => normalizePklItem(p))
-          .filter((p) => p.partnerName.length > 0);
+        const entry = normalizedByKey.get(st.studentKey);
+        if (!entry) continue;
         const cur = prev[st.studentKey] || st;
         next[st.studentKey] = {
           ...cur,
-          pklItems: items,
-          pklNotes: serializePklItems(items),
+          pklItems: entry.items,
+          pklNotes: entry.serialized,
         };
       }
       return next;
     });
 
-    showFeedback('success', res.message || 'Nilai Prakerin se-kelas berhasil disimpan.');
-    void reloadActiveClassData();
+    setClassData((prev) => {
+      if (!prev) return prev;
+      const updated: ClassEReportData = {
+        ...prev,
+        students: prev.students.map((st) => {
+          const entry = normalizedByKey.get(st.studentKey);
+          return entry ? { ...st, pklItems: entry.items, pklNotes: entry.serialized } : st;
+        }),
+      };
+      const key = buildCacheKey(selectedClass, selectedYear, selectedSemester);
+      classCacheRef.current[key] = updated;
+      return updated;
+    });
+
+    showFeedback('success', res.message || `Data Prakerin untuk ${changedRows.length} siswa berhasil disimpan.`);
     return { success: true };
   };
 
