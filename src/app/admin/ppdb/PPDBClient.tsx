@@ -22,6 +22,7 @@ import {
   QrCode
 } from 'lucide-react';
 import { updateSubmissionStatus, verifyPayment } from '@/app/admin/ppdb/actions';
+import { parsePrestasiEntries } from '@/lib/ppdb-prestasi';
 
 function parseDocumentUrls(docStr: string | null | undefined): string[] {
   if (!docStr) return [];
@@ -321,6 +322,25 @@ export default function PPDBClient({ initialSubmissions }: { initialSubmissions:
                                 SKTM: {sub.afirmasiNumber}
                               </span>
                             )}
+                          </div>
+                        )}
+                        {sub.jalur === 'beasiswa' && sub.prestasiType && (
+                          <div className="mt-1.5 flex flex-col gap-1">
+                            {parsePrestasiEntries(sub.prestasiType).map((entry, idx) => (
+                              <span
+                                key={idx}
+                                className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 dark:bg-purple-950/40 dark:text-purple-200 border border-purple-200/70 dark:border-purple-800/60 w-fit max-w-[230px]"
+                                title={[entry.category, entry.level, entry.title].filter(Boolean).join(' • ')}
+                              >
+                                <span className="font-bold shrink-0">{entry.category}</span>
+                                {entry.level && (
+                                  <span className="text-purple-600 dark:text-purple-300 shrink-0">({entry.level})</span>
+                                )}
+                                {entry.title && (
+                                  <span className="truncate font-medium">· {entry.title}</span>
+                                )}
+                              </span>
+                            ))}
                           </div>
                         )}
                       </td>

@@ -29,10 +29,20 @@ import {
   Layers,
   GraduationCap,
   QrCode,
-  Download
+  Download,
+  Plus,
+  Trash2
 } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
+import {
+  MAX_PPDB_PRESTASI_ENTRIES,
+  MAX_PPDB_PRESTASI_FILES,
+  PPDB_PRESTASI_CATEGORIES,
+  PPDB_PRESTASI_LEVELS,
+  type PrestasiEntry,
+  serializePrestasiEntries,
+} from "@/lib/ppdb-prestasi";
 import { useRouter } from 'next/navigation';
 import FileUpload from '@/components/FileUpload';
 import { PPDBPaymentConfig, DEFAULT_PPDB_PAYMENT_CONFIG, getTrackConfig } from '@/app/admin/settings/types';
@@ -204,7 +214,28 @@ export default function PPDBClient({
 
   // Form States
   const [jalur, setJalur] = useState<'normal' | 'afirmasi' | 'beasiswa'>('normal');
+  const [prestasiEntries, setPrestasiEntries] = useState<PrestasiEntry[]>([
+    { category: '', level: 'Kabupaten/Kota', title: '' },
+  ]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const handleAddPrestasi = () => {
+    setPrestasiEntries((prev) =>
+      prev.length < MAX_PPDB_PRESTASI_ENTRIES
+        ? [...prev, { category: '', level: 'Kabupaten/Kota', title: '' }]
+        : prev
+    );
+  };
+
+  const handleRemovePrestasi = (index: number) => {
+    setPrestasiEntries((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== index) : prev));
+  };
+
+  const handleUpdatePrestasi = (index: number, field: keyof PrestasiEntry, value: string) => {
+    setPrestasiEntries((prev) =>
+      prev.map((item, i) => (i === index ? { ...item, [field]: value } : item))
+    );
+  };
   const [showPayment, setShowPayment] = useState(false);
   const [paymentSuccess, setPaymentSuccess] = useState(false);
   const [applicantData, setApplicantData] = useState<any>(null);
@@ -341,6 +372,18 @@ export default function PPDBClient({
     }
 
     if (jalur === 'beasiswa') {
+      const hasIncompleteEntry = prestasiEntries.some(
+        (entry) => !entry.category.trim() || !entry.title.trim()
+      );
+      if (prestasiEntries.length === 0 || hasIncompleteEntry) {
+        warning(
+          'Rincian Prestasi Belum Lengkap',
+          'Pastikan setiap baris prestasi sudah dipilih kategori dan diisi nama prestasi atau peringkatnya.'
+        );
+        setIsSubmitting(false);
+        return;
+      }
+
       const docPrestasi = data.documentPrestasi as string;
       if (!docPrestasi || docPrestasi === '[]' || docPrestasi.trim() === '') {
         warning('Bukti Prestasi Diperlukan', 'Silakan unggah minimal 1 berkas bukti prestasi (surat ranking kelas / piagam / sertifikat) terlebih dahulu.');
@@ -1435,45 +1478,150 @@ export default function PPDBClient({
 
                 {/* Syarat Khusus Jalur Prestasi */}
                 {jalur === 'beasiswa' && (
-                  <div className={`p-6 rounded-3xl border-2 transition-all ${
+                  <div className={`p-6 rounded-3xl border-2 transition-all space-y-5 ${
                     isDarkMode 
                       ? 'border-purple-500/40 bg-purple-950/20 text-white' 
                       : 'border-purple-300 bg-purple-50/70 text-slate-900'
                   }`}>
-                    <div className="flex items-center gap-3 mb-4">
-                      <Award className="text-purple-500" size={22} />
-                      <div>
-                        <h3 className="font-extrabold text-base">Syarat Khusus: Berkas Prestasi</h3>
-                        <p className="text-xs text-slate-400">Unggah bukti prestasi akademik (ranking raport) atau piagam penghargaan</p>
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <Award className="text-purple-500 shrink-0" size={22} />
+                        <div>
+                          <h3 className="font-extrabold text-base">Syarat Khusus: Daftar &amp; Berkas Prestasi</h3>
+                          <p className={`text-xs ${isDarkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                            Bisa menambahkan hingga {MAX_PPDB_PRESTASI_ENTRIES} prestasi dan mengunggah hingga {MAX_PPDB_PRESTASI_FILES} foto bukti sekaligus
+                          </p>
+                        </div>
                       </div>
+                      {prestasiEntries.length < MAX_PPDB_PRESTASI_ENTRIES && (
+                        <button
+                          type="button"
+                          onClick={handleAddPrestasi}
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-purple-600 hover:bg-purple-700 text-white shadow-sm transition-all cursor-pointer shrink-0"
+                        >
+                          <Plus size={14} />
+                          <span>Tambah Prestasi ({prestasiEntries.length}/{MAX_PPDB_PRESTASI_ENTRIES})</span>
+                        </button>
+                      )}
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-2xl bg-black/20 border border-white/10">
-                      <div>
-                        <label className="block text-xs font-semibold uppercase mb-1 font-mono">
-                          Jenis Prestasi <span className="text-red-400">*</span>
-                        </label>
-                        <select
-                          required
-                          name="prestasiType"
-                          defaultValue=""
-                          className="w-full px-4 py-2.5 rounded-xl border border-white/20 bg-slate-900 text-white text-sm outline-none focus:border-purple-400"
+                    <input
+                      type="hidden"
+                      name="prestasiType"
+                      value={serializePrestasiEntries(prestasiEntries)}
+                    />
+
+                    <div className="space-y-3">
+                      {prestasiEntries.map((entry, idx) => (
+                        <div
+                          key={idx}
+                          className={`p-4 rounded-2xl border transition-all ${
+                            isDarkMode
+                              ? 'bg-black/25 border-white/10'
+                              : 'bg-white/90 border-purple-200/80 shadow-xs'
+                          }`}
                         >
-                          <option value="" disabled>Pilih Jenis Prestasi</option>
-                          <option value="Akademik">Akademik (Ranking 1-3 Raport)</option>
-                          <option value="Non-Akademik">Non-Akademik (Juara Lomba / OSN / O2SN / FLS2N)</option>
-                          <option value="Tahfidz">Tahfidz Quran / Keagamaan</option>
-                        </select>
-                      </div>
-                      <div>
-                        <FileUpload
-                          name="documentPrestasi"
-                          label="Unggah Piagam / Sertifikat / Bukti Ranking"
-                          colorTheme="blue"
-                          helperText="Foto piagam/raport format JPG/PNG/WEBP (Otomatis dikompres)"
-                          required={true}
-                        />
-                      </div>
+                          <div className="flex items-center justify-between mb-3">
+                            <span className={`text-xs font-bold uppercase tracking-wider font-mono ${
+                              isDarkMode ? 'text-purple-300' : 'text-purple-700'
+                            }`}>
+                              Prestasi #{idx + 1}
+                            </span>
+                            {prestasiEntries.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemovePrestasi(idx)}
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-red-500 hover:text-red-600 transition-colors cursor-pointer"
+                                title="Hapus rincian prestasi ini"
+                              >
+                                <Trash2 size={13} />
+                                <span>Hapus</span>
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                            <div className="md:col-span-4">
+                              <label className="block text-[11px] font-semibold uppercase mb-1 font-mono">
+                                Kategori <span className="text-red-400">*</span>
+                              </label>
+                              <select
+                                required
+                                value={entry.category}
+                                onChange={(e) => handleUpdatePrestasi(idx, 'category', e.target.value)}
+                                className={`w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none focus:border-purple-400 ${
+                                  isDarkMode
+                                    ? 'border-white/20 bg-slate-900 text-white'
+                                    : 'border-slate-300 bg-white text-slate-900'
+                                }`}
+                              >
+                                <option value="" disabled>Pilih Kategori</option>
+                                {PPDB_PRESTASI_CATEGORIES.map((cat) => (
+                                  <option key={cat.value} value={cat.value}>
+                                    {cat.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div className="md:col-span-3">
+                              <label className="block text-[11px] font-semibold uppercase mb-1 font-mono">
+                                Tingkat
+                              </label>
+                              <select
+                                value={entry.level}
+                                onChange={(e) => handleUpdatePrestasi(idx, 'level', e.target.value)}
+                                className={`w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none focus:border-purple-400 ${
+                                  isDarkMode
+                                    ? 'border-white/20 bg-slate-900 text-white'
+                                    : 'border-slate-300 bg-white text-slate-900'
+                                }`}
+                              >
+                                {PPDB_PRESTASI_LEVELS.map((lvl) => (
+                                  <option key={lvl} value={lvl}>
+                                    {lvl}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div className="md:col-span-5">
+                              <label className="block text-[11px] font-semibold uppercase mb-1 font-mono">
+                                Nama Prestasi / Peringkat <span className="text-red-400">*</span>
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                maxLength={120}
+                                value={entry.title}
+                                onChange={(e) => handleUpdatePrestasi(idx, 'title', e.target.value)}
+                                placeholder="Contoh: Juara 1 OSN / Ranking 2 Kelas IX"
+                                className={`w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none focus:border-purple-400 ${
+                                  isDarkMode
+                                    ? 'border-white/20 bg-slate-900 text-white placeholder:text-slate-500'
+                                    : 'border-slate-300 bg-white text-slate-900 placeholder:text-slate-400'
+                                }`}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className={`p-4 rounded-2xl border ${
+                      isDarkMode
+                        ? 'bg-black/20 border-white/10'
+                        : 'bg-white/90 border-purple-200/80'
+                    }`}>
+                      <FileUpload
+                        name="documentPrestasi"
+                        label="Unggah Foto Piagam / Sertifikat / Bukti Ranking (Bisa Pilih Banyak Foto)"
+                        colorTheme="blue"
+                        helperText={`Bisa unggah hingga ${MAX_PPDB_PRESTASI_FILES} foto piagam, sertifikat, atau raport format JPG/PNG/WEBP (Otomatis dikompres)`}
+                        multiple={true}
+                        maxFiles={MAX_PPDB_PRESTASI_FILES}
+                        required={true}
+                      />
                     </div>
                   </div>
                 )}

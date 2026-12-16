@@ -66,6 +66,23 @@ export async function POST(request: Request) {
     const cleanGender = data.gender === 'Perempuan' ? 'Perempuan' : 'Laki-laki';
     const cleanMajor = sanitizeString(data.major, 100);
     const jalur = sanitizeString(data.jalur || data.jalurPendaftaran || 'normal', 50);
+    const cleanPrestasiType = sanitizeString(data.prestasiType, 1000);
+
+    if (jalur === 'beasiswa') {
+      const rawDocPrestasi = typeof data.documentPrestasi === 'string' ? data.documentPrestasi.trim() : '';
+      if (!cleanPrestasiType) {
+        return NextResponse.json(
+          { error: 'Silakan lengkapi minimal 1 kategori dan nama prestasi terlebih dahulu.' },
+          { status: 400 }
+        );
+      }
+      if (!rawDocPrestasi || rawDocPrestasi === '[]') {
+        return NextResponse.json(
+          { error: 'Silakan unggah minimal 1 foto bukti prestasi (piagam / sertifikat / raport).' },
+          { status: 400 }
+        );
+      }
+    }
 
     // 4. Check if NISN already exists (Anti-Duplicate)
     const existingApplicant = await prisma.ppdbApplicant.findUnique({
@@ -97,7 +114,7 @@ export async function POST(request: Request) {
         major: cleanMajor,
         afirmasiNumber: sanitizeString(data.afirmasiNumber, 100) || null,
         kipNumber: sanitizeString(data.kipNumber, 100) || null,
-        prestasiType: sanitizeString(data.prestasiType, 100) || null,
+        prestasiType: cleanPrestasiType || null,
         documentKk: data.documentKk || null,
         documentAfirmasi: data.documentAfirmasi || null,
         documentKip: data.documentKip || null,
