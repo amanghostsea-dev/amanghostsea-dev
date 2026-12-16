@@ -2,6 +2,7 @@
 
 import React, { useState, useRef } from 'react';
 import { UploadCloud, CheckCircle2, AlertCircle, FileText, X, Loader2, ExternalLink, Plus } from 'lucide-react';
+import { compressImageToUploadFile } from '@/lib/client-image-compressor';
 
 interface UploadedFileItem {
   url: string;
@@ -100,37 +101,67 @@ export default function FileUpload({
   };
 
   const MAX_FILE_SIZE = 4.5 * 1024 * 1024;
+  const MAX_PRE_COMPRESS_IMAGE_SIZE = 20 * 1024 * 1024;
+  const RASTER_MIME_RE = /^image\/(jpeg|jpg|png|webp)$/i;
 
-  const handleUploadSingle = async (file: File) => {
-    if (file.size > MAX_FILE_SIZE) {
-      setErrorMessage(`Ukuran file "${file.name}" (${formatFileSize(file.size)}) melebihi batas 4.5MB. Silakan gunakan file lebih kecil atau kompres terlebih dahulu.`);
-      return;
+  const uploadProcessedFile = async (
+    rawFile: File
+  ): Promise<{ url: string; fileName: string; size: number }> => {
+    const isRasterImage = RASTER_MIME_RE.test(rawFile.type || '');
+    if (isRasterImage && rawFile.size > MAX_PRE_COMPRESS_IMAGE_SIZE) {
+      throw new Error(
+        `Ukuran foto "${rawFile.name}" (${formatFileSize(rawFile.size)}) terlalu besar (maks 20MB).`
+      );
+    }
+    if (!isRasterImage && rawFile.size > MAX_FILE_SIZE) {
+      throw new Error(
+        `Ukuran file "${rawFile.name}" (${formatFileSize(rawFile.size)}) melebihi batas 4.5MB. Silakan gunakan file lebih kecil atau kompres terlebih dahulu.`
+      );
     }
 
+    const fileToSend = isRasterImage
+      ? await compressImageToUploadFile(rawFile, { maxWidth: 1400, maxHeight: 1400, quality: 0.78 })
+      : rawFile;
+
+    if (fileToSend.size > MAX_FILE_SIZE) {
+      throw new Error(
+        `Ukuran file "${rawFile.name}" (${formatFileSize(fileToSend.size)}) masih melebihi batas 4.5MB setelah kompresi.`
+      );
+    }
+
+    const formData = new FormData();
+    formData.append('file', fileToSend);
+
+    const res = await fetch('/api/upload', {
+      method: 'POST',
+      body: formData,
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || `Gagal mengunggah ${rawFile.name}.`);
+    }
+
+    return {
+      url: data.url,
+      fileName: data.fileName || fileToSend.name,
+      size: data.size || fileToSend.size,
+    };
+  };
+
+  const handleUploadSingle = async (file: File) => {
     setErrorMessage('');
     setIsUploading(true);
 
-    const formData = new FormData();
-    formData.append('file', file);
-
     try {
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData,
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.error || 'Gagal mengunggah berkas.');
-      }
-
-      setFileUrl(data.url);
-      setFileName(data.fileName);
-      setFileSize(formatFileSize(data.size));
-      if (onChange) onChange(data.url);
-    } catch (err: any) {
-      setErrorMessage(err.message || 'Terjadi kesalahan saat mengunggah.');
+      const uploaded = await uploadProcessedFile(file);
+      setFileUrl(uploaded.url);
+      setFileName(uploaded.fileName);
+      setFileSize(formatFileSize(uploaded.size));
+      if (onChange) onChange(uploaded.url);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Terjadi kesalahan saat mengunggah.';
+      setErrorMessage(msg);
     } finally {
       setIsUploading(false);
     }
@@ -142,13 +173,6 @@ export default function FileUpload({
       return;
     }
 
-    for (const file of files) {
-      if (file.size > MAX_FILE_SIZE) {
-        setErrorMessage(`Berkas "${file.name}" (${formatFileSize(file.size)}) melebihi batas 4.5MB. Silakan kompres atau pilih berkas lain.`);
-        return;
-      }
-    }
-
     setErrorMessage('');
     setIsUploading(true);
     const newItems: UploadedFileItem[] = [];
@@ -156,33 +180,22 @@ export default function FileUpload({
     try {
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        setUploadProgressText(`Mengunggah berkas ${i + 1} dari ${files.length}...`);
-
-        const formData = new FormData();
-        formData.append('file', file);
-
-        const res = await fetch('/api/upload', {
-          method: 'POST',
-          body: formData,
-        });
-
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.error || `Gagal mengunggah ${file.name}`);
-        }
-
+        setUploadProgressText(`Mengompres & mengunggah berkas ${i + 1} dari ${files.length}...`);
+        const uploaded = await uploadProcessedFile(file);
         newItems.push({
-          url: data.url,
-          fileName: data.fileName || file.name,
-          fileSize: formatFileSize(data.size || file.size),
+          url: uploaded.url,
+          fileName: uploaded.fileName,
+          fileSize: formatFileSize(uploaded.size),
         });
       }
 
       const updatedList = [...fileList, ...newItems];
       setFileList(updatedList);
       if (onChange) onChange(JSON.stringify(updatedList.map(f => f.url)));
-    } catch (err: any) {
-      setErrorMessage(err.message || 'Terjadi kesalahan saat mengunggah sebagian berkas.');
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Terjadi kesalahan saat mengunggah sebagian berkas.';
+      setErrorMessage(msg);
     } finally {
       setIsUploading(false);
       setUploadProgressText('');

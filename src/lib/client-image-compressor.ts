@@ -361,3 +361,74 @@ export async function processScanImageDataUrl(srcUrl: string): Promise<string> {
   inFlightScanCache.set(trimmedUrl, task);
   return task;
 }
+
+const RASTER_IMAGE_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+
+/**
+ * Mengompresi foto dokumen (KK, KIP, Ijazah, Bukti Bayar, Sertifikat) di browser menjadi
+ * JPEG yang tajam namun hemat (~100-250 KB) sebelum dikirim ke /api/upload.
+ * File non-gambar (PDF) atau gambar kecil <= 150 KB dibiarkan apa adanya.
+ */
+export async function compressImageToUploadFile(
+  file: File,
+  options: { maxWidth?: number; maxHeight?: number; quality?: number } = {}
+): Promise<File> {
+  if (typeof window === 'undefined') return file;
+  const mime = (file.type || '').toLowerCase();
+  if (!RASTER_IMAGE_TYPES.has(mime)) return file;
+  if (file.size <= 150 * 1024) return file;
+
+  const { maxWidth = 1400, maxHeight = 1400, quality = 0.78 } = options;
+
+  try {
+    const objectUrl = URL.createObjectURL(file);
+    const compressedBlob = await new Promise<Blob | null>((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(objectUrl);
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (!w || !h) {
+          resolve(null);
+          return;
+        }
+        if (w > maxWidth || h > maxHeight) {
+          const ratio = Math.min(maxWidth / w, maxHeight / h);
+          w = Math.round(w * ratio);
+          h = Math.round(h * ratio);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, w, h);
+        canvas.toBlob((blob) => resolve(blob), 'image/jpeg', quality);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        resolve(null);
+      };
+      img.src = objectUrl;
+    });
+
+    if (!compressedBlob || compressedBlob.size >= file.size) {
+      return file;
+    }
+
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'dokumen';
+    return new File([compressedBlob], `${baseName}.jpg`, {
+      type: 'image/jpeg',
+      lastModified: Date.now(),
+    });
+  } catch {
+    return file;
+  }
+}
