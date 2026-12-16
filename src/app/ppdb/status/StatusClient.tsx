@@ -974,7 +974,7 @@ export default function StatusClient({ schoolName, contactPhone = '082246464677'
                       name="paymentProofTransfer"
                       label="Unggah Struk / Screenshot Bukti Transfer (Wajib)"
                       colorTheme="blue"
-                      helperText="Foto bukti transfer dari m-Banking atau struk ATM (JPG, PNG, PDF maks 4.5MB)"
+                      helperText="Foto/screenshot bukti transfer format JPG/PNG/WEBP (Otomatis dikompres)"
                       required={true}
                       onChange={(url: string) => setTransferProofUrl(url)}
                     />
@@ -1033,7 +1033,7 @@ export default function StatusClient({ schoolName, contactPhone = '082246464677'
                       name="paymentProofQris"
                       label="Unggah Tangkapan Layar (Screenshot) Bukti QRIS (Wajib)"
                       colorTheme="purple"
-                      helperText="Screenshot status transaksi berhasil dari aplikasi e-wallet / m-banking (Maks: 4.5MB)"
+                      helperText="Screenshot transaksi QRIS format JPG/PNG/WEBP (Otomatis dikompres)"
                       required={true}
                       onChange={(url: string) => setTransferProofUrl(url)}
                     />

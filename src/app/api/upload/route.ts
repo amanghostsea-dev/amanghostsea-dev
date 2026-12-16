@@ -19,6 +19,7 @@ export async function POST(request: Request) {
 
     const formData = await request.formData();
     const file = formData.get('file') as File | null;
+    const imageOnly = formData.get('imageOnly') === '1';
 
     if (!file) {
       return NextResponse.json({ error: 'Tidak ada file yang dipilih.' }, { status: 400 });
@@ -28,23 +29,34 @@ export async function POST(request: Request) {
     const MAX_SIZE = 4.5 * 1024 * 1024;
     if (file.size > MAX_SIZE) {
       return NextResponse.json(
-        { error: 'Ukuran file melebihi batas maksimal 4.5MB. Silakan gunakan foto/PDF dengan ukuran lebih kecil atau kompres terlebih dahulu.' },
+        { error: 'Ukuran file melebihi batas maksimal 4.5MB. Silakan gunakan foto/gambar dengan ukuran lebih kecil atau kompres terlebih dahulu.' },
         { status: 400 }
       );
     }
 
-    // Validasi Tipe File (PDF dan Gambar)
-    const allowedTypes = [
-      'application/pdf',
-      'image/jpeg',
-      'image/jpg',
-      'image/png',
-      'image/webp'
-    ];
-
-    if (!allowedTypes.includes(file.type.toLowerCase())) {
+    const normalizedType = (file.type || '').toLowerCase();
+    if (imageOnly && (normalizedType === 'application/pdf' || /\.pdf$/i.test(file.name))) {
       return NextResponse.json(
-        { error: 'Format file tidak didukung. Harap unggah file PDF, JPG, PNG, atau WEBP.' },
+        {
+          error:
+            'Berkas PDF tidak didukung di PPDB. Harap ubah ke Foto / Gambar (JPG, PNG, atau WEBP) — cukup buka PDF lalu screenshot atau foto dengan kamera HP.',
+        },
+        { status: 400 }
+      );
+    }
+
+    // Validasi Tipe File (Gambar saja jika imageOnly, atau PDF + Gambar untuk modul lain seperti CV BKK)
+    const allowedTypes = imageOnly
+      ? ['image/jpeg', 'image/jpg', 'image/png', 'image/webp']
+      : ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+
+    if (!allowedTypes.includes(normalizedType)) {
+      return NextResponse.json(
+        {
+          error: imageOnly
+            ? 'Format file tidak didukung. Harap unggah khusus Foto / Gambar berformat JPG, PNG, atau WEBP.'
+            : 'Format file tidak didukung. Harap unggah file PDF, JPG, PNG, atau WEBP.',
+        },
         { status: 400 }
       );
     }

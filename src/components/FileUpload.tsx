@@ -1,8 +1,25 @@
 'use client';
 
 import React, { useState, useRef } from 'react';
-import { UploadCloud, CheckCircle2, AlertCircle, FileText, X, Loader2, ExternalLink, Plus } from 'lucide-react';
+import {
+  UploadCloud,
+  CheckCircle2,
+  AlertCircle,
+  AlertTriangle,
+  Image as ImageIcon,
+  Camera,
+  X,
+  Loader2,
+  ExternalLink,
+  Plus,
+} from 'lucide-react';
 import { compressImageToUploadFile } from '@/lib/client-image-compressor';
+
+interface UploadErrorNotice {
+  kind: 'pdf' | 'generic';
+  fileName?: string;
+  message: string;
+}
 
 interface UploadedFileItem {
   url: string;
@@ -27,11 +44,11 @@ export default function FileUpload({
   name,
   label,
   required = false,
-  accept = '.pdf,.jpg,.jpeg,.png,.webp',
+  accept = '.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp',
   value,
   onChange,
   colorTheme = 'blue',
-  helperText = 'Format PDF, JPG, PNG, WEBP (Maks 4.5MB)',
+  helperText = 'Khusus Foto/Gambar (JPG, PNG, WEBP) • Otomatis Terkompres',
   multiple = false,
   maxFiles = 10,
 }: FileUploadProps) {
@@ -61,7 +78,7 @@ export default function FileUpload({
 
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [uploadProgressText, setUploadProgressText] = useState<string>('');
-  const [errorMessage, setErrorMessage] = useState<string>('');
+  const [errorNotice, setErrorNotice] = useState<UploadErrorNotice | null>(null);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -103,34 +120,59 @@ export default function FileUpload({
   const MAX_FILE_SIZE = 4.5 * 1024 * 1024;
   const MAX_PRE_COMPRESS_IMAGE_SIZE = 20 * 1024 * 1024;
   const RASTER_MIME_RE = /^image\/(jpeg|jpg|png|webp)$/i;
+  const RASTER_EXT_RE = /\.(jpe?g|png|webp)$/i;
+
+  const isPdfFile = (file: File) =>
+    file.type.toLowerCase() === 'application/pdf' || /\.pdf$/i.test(file.name);
+
+  const isAllowedImageFile = (file: File) => {
+    const mime = (file.type || '').toLowerCase();
+    if (RASTER_MIME_RE.test(mime)) return true;
+    return !mime && RASTER_EXT_RE.test(file.name);
+  };
+
+  const toUploadErrorNotice = (err: unknown, fallback: string): UploadErrorNotice => {
+    const message = err instanceof Error ? err.message : fallback;
+    if (message.startsWith('__PDF__:')) {
+      return { kind: 'pdf', fileName: message.slice('__PDF__:'.length), message };
+    }
+    return { kind: 'generic', message };
+  };
 
   const uploadProcessedFile = async (
     rawFile: File
-  ): Promise<{ url: string; fileName: string; size: number }> => {
-    const isRasterImage = RASTER_MIME_RE.test(rawFile.type || '');
-    if (isRasterImage && rawFile.size > MAX_PRE_COMPRESS_IMAGE_SIZE) {
+  ): Promise<{ url: string; fileName: string; sizeLabel: string }> => {
+    if (isPdfFile(rawFile)) {
+      throw new Error(`__PDF__:${rawFile.name}`);
+    }
+
+    if (!isAllowedImageFile(rawFile)) {
+      throw new Error(
+        `Format berkas "${rawFile.name}" belum didukung. Harap unggah khusus Foto / Gambar berformat JPG, PNG, atau WEBP.`
+      );
+    }
+
+    if (rawFile.size > MAX_PRE_COMPRESS_IMAGE_SIZE) {
       throw new Error(
         `Ukuran foto "${rawFile.name}" (${formatFileSize(rawFile.size)}) terlalu besar (maks 20MB).`
       );
     }
-    if (!isRasterImage && rawFile.size > MAX_FILE_SIZE) {
-      throw new Error(
-        `Ukuran file "${rawFile.name}" (${formatFileSize(rawFile.size)}) melebihi batas 4.5MB. Silakan gunakan file lebih kecil atau kompres terlebih dahulu.`
-      );
-    }
 
-    const fileToSend = isRasterImage
-      ? await compressImageToUploadFile(rawFile, { maxWidth: 1400, maxHeight: 1400, quality: 0.78 })
-      : rawFile;
+    const fileToSend = await compressImageToUploadFile(rawFile, {
+      maxWidth: 1400,
+      maxHeight: 1400,
+      quality: 0.78,
+    });
 
     if (fileToSend.size > MAX_FILE_SIZE) {
       throw new Error(
-        `Ukuran file "${rawFile.name}" (${formatFileSize(fileToSend.size)}) masih melebihi batas 4.5MB setelah kompresi.`
+        `Ukuran foto "${rawFile.name}" (${formatFileSize(fileToSend.size)}) masih melebihi batas 4.5MB setelah kompresi.`
       );
     }
 
     const formData = new FormData();
     formData.append('file', fileToSend);
+    formData.append('imageOnly', '1');
 
     const res = await fetch('/api/upload', {
       method: 'POST',
@@ -142,50 +184,59 @@ export default function FileUpload({
       throw new Error(data.error || `Gagal mengunggah ${rawFile.name}.`);
     }
 
+    const finalSize = data.size || fileToSend.size;
+    const sizeLabel =
+      rawFile.size > finalSize + 1024
+        ? `${formatFileSize(rawFile.size)} → ${formatFileSize(finalSize)} (Terkompres)`
+        : formatFileSize(finalSize);
+
     return {
       url: data.url,
       fileName: data.fileName || fileToSend.name,
-      size: data.size || fileToSend.size,
+      sizeLabel,
     };
   };
 
   const handleUploadSingle = async (file: File) => {
-    setErrorMessage('');
+    setErrorNotice(null);
     setIsUploading(true);
 
     try {
       const uploaded = await uploadProcessedFile(file);
       setFileUrl(uploaded.url);
       setFileName(uploaded.fileName);
-      setFileSize(formatFileSize(uploaded.size));
+      setFileSize(uploaded.sizeLabel);
       if (onChange) onChange(uploaded.url);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Terjadi kesalahan saat mengunggah.';
-      setErrorMessage(msg);
+      setErrorNotice(toUploadErrorNotice(err, 'Terjadi kesalahan saat mengunggah.'));
     } finally {
       setIsUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
   const handleUploadMultiple = async (files: File[]) => {
     if (fileList.length + files.length > maxFiles) {
-      setErrorMessage(`Maksimal hanya dapat mengunggah ${maxFiles} berkas prestasi.`);
+      setErrorNotice({
+        kind: 'generic',
+        message: `Maksimal hanya dapat mengunggah ${maxFiles} berkas foto.`,
+      });
       return;
     }
 
-    setErrorMessage('');
+    setErrorNotice(null);
     setIsUploading(true);
     const newItems: UploadedFileItem[] = [];
 
     try {
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        setUploadProgressText(`Mengompres & mengunggah berkas ${i + 1} dari ${files.length}...`);
+        setUploadProgressText(`Mengompres & mengunggah foto ${i + 1} dari ${files.length}...`);
         const uploaded = await uploadProcessedFile(file);
         newItems.push({
           url: uploaded.url,
           fileName: uploaded.fileName,
-          fileSize: formatFileSize(uploaded.size),
+          fileSize: uploaded.sizeLabel,
         });
       }
 
@@ -193,9 +244,7 @@ export default function FileUpload({
       setFileList(updatedList);
       if (onChange) onChange(JSON.stringify(updatedList.map(f => f.url)));
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : 'Terjadi kesalahan saat mengunggah sebagian berkas.';
-      setErrorMessage(msg);
+      setErrorNotice(toUploadErrorNotice(err, 'Terjadi kesalahan saat mengunggah sebagian foto.'));
     } finally {
       setIsUploading(false);
       setUploadProgressText('');
@@ -240,7 +289,7 @@ export default function FileUpload({
     setFileUrl('');
     setFileName('');
     setFileSize('');
-    setErrorMessage('');
+    setErrorNotice(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (onChange) onChange('');
   };
@@ -360,9 +409,15 @@ export default function FileUpload({
                 <UploadCloud className={`text-slate-400 group-hover:${themeColors.icon}`} size={22} />
               </div>
               <p className="text-sm font-semibold text-slate-700 group-hover:text-purple-600 transition-colors">
-                Klik untuk pilih berkas prestasi (bisa pilih beberapa file sekaligus)
+                Klik untuk pilih foto / gambar prestasi (bisa pilih beberapa foto)
               </p>
-              <p className="text-xs text-slate-400 mt-1">PDF, JPG, JPEG, PNG, atau WEBP (Maks {maxFiles} berkas)</p>
+              <div className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200/80 text-[11px] font-bold text-blue-700">
+                <ImageIcon size={12} />
+                <span>Khusus Gambar: JPG, PNG, WEBP (Maks {maxFiles} foto • Otomatis Terkompres)</span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1.5 leading-snug">
+                Berkas masih PDF? Buka file PDF-nya lalu <strong>Screenshot / Foto</strong> dengan HP sebelum diunggah.
+              </p>
             </div>
           ) : fileList.length > 0 && fileList.length < maxFiles && !isUploading ? (
             <button
@@ -398,9 +453,15 @@ export default function FileUpload({
                 <UploadCloud className={`text-slate-400 group-hover:${themeColors.icon}`} size={22} />
               </div>
               <p className="text-sm font-semibold text-slate-700 group-hover:text-blue-600 transition-colors">
-                Klik untuk pilih file atau seret ke sini
+                Klik untuk pilih foto / gambar atau seret ke sini
               </p>
-              <p className="text-xs text-slate-400 mt-1">PDF, JPG, JPEG, PNG, atau WEBP</p>
+              <div className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200/80 text-[11px] font-bold text-blue-700">
+                <ImageIcon size={12} />
+                <span>Khusus Foto / Gambar (JPG, PNG, WEBP) • Otomatis Terkompres</span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1.5 leading-snug">
+                Berkas masih berupa PDF? Cukup buka lalu <strong>Screenshot / Foto</strong> dengan kamera HP.
+              </p>
             </div>
           )}
 
@@ -457,17 +518,64 @@ export default function FileUpload({
         </>
       )}
 
-      {/* Error Message */}
-      {errorMessage && (
-        <div className="mt-2 flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400">
-          <AlertCircle size={14} className="shrink-0" />
-          <span>{errorMessage}</span>
+      {/* Smart Error & Guided Notice */}
+      {errorNotice && errorNotice.kind === 'pdf' && (
+        <div className="mt-2.5 p-3.5 rounded-2xl border border-amber-300 bg-amber-50 text-amber-950 shadow-sm space-y-2">
+          <div className="flex items-start gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-amber-200/80 text-amber-800 flex items-center justify-center shrink-0">
+              <AlertTriangle size={17} />
+            </div>
+            <div className="flex-1 min-w-0 text-left">
+              <p className="text-xs sm:text-sm font-extrabold text-amber-950">
+                File PDF tidak didukung — Gunakan Foto / Gambar (JPG atau PNG)
+              </p>
+              <p className="text-[11px] text-amber-900 mt-0.5 leading-relaxed">
+                File{' '}
+                {errorNotice.fileName ? (
+                  <strong className="font-mono">{errorNotice.fileName}</strong>
+                ) : (
+                  'yang dipilih'
+                )}{' '}
+                berformat <strong>PDF</strong>. Agar pendaftaran cepat diproses, sistem PPDB hanya menerima{' '}
+                <strong>Foto / Gambar</strong>:
+              </p>
+              <ol className="mt-1.5 list-decimal pl-4 text-[11px] text-amber-900 space-y-0.5 leading-snug">
+                <li>Buka file PDF tersebut di HP/laptop Anda.</li>
+                <li>Ambil <strong>Screenshot</strong> layar atau <strong>foto langsung berkas aslinya</strong> dengan kamera yang jelas terbaca.</li>
+                <li>Klik tombol di bawah untuk mengunggah gambar hasil screenshot/foto tersebut.</li>
+              </ol>
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setErrorNotice(null)}
+              className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-amber-800 hover:bg-amber-100 cursor-pointer"
+            >
+              Tutup
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+            >
+              <Camera size={13} />
+              <span>Pilih Foto / Gambar</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {errorNotice && errorNotice.kind === 'generic' && (
+        <div className="mt-2 p-2.5 rounded-xl border border-red-200 bg-red-50 flex items-center gap-2 text-xs text-red-700">
+          <AlertCircle size={15} className="shrink-0" />
+          <span>{errorNotice.message}</span>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="ml-auto underline font-medium hover:text-red-700"
+            className="ml-auto shrink-0 underline font-bold hover:text-red-900 cursor-pointer"
           >
-            Coba lagi
+            Pilih Gambar
           </button>
         </div>
       )}

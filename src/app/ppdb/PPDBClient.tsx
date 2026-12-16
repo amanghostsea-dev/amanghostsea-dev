@@ -1448,7 +1448,7 @@ export default function PPDBClient({
                             name="documentKip"
                             label="Unggah Foto/Scan Kartu KIP"
                             colorTheme="green"
-                            helperText="Format JPG/PNG/PDF (Maks: 4.5MB)"
+                            helperText="Khusus Foto/Gambar JPG/PNG/WEBP (Otomatis dikompres)"
                             required={true}
                           />
                         </div>
@@ -1475,7 +1475,7 @@ export default function PPDBClient({
                             name="documentAfirmasi"
                             label="Unggah Berkas Surat SKTM"
                             colorTheme="green"
-                            helperText="Scan surat keterangan tidak mampu resmi (Maks: 4.5MB)"
+                            helperText="Foto/scan SKTM format JPG/PNG/WEBP (Otomatis dikompres)"
                             required={true}
                           />
                         </div>
@@ -1521,7 +1521,7 @@ export default function PPDBClient({
                           name="documentPrestasi"
                           label="Unggah Piagam / Sertifikat / Bukti Ranking"
                           colorTheme="blue"
-                          helperText="Format JPG/PNG/PDF (Maks: 4.5MB)"
+                          helperText="Foto piagam/raport format JPG/PNG/WEBP (Otomatis dikompres)"
                           required={true}
                         />
                       </div>
@@ -1808,7 +1808,7 @@ export default function PPDBClient({
                             name="paymentProof"
                             label="Unggah Struk Bukti Transfer (Wajib)"
                             colorTheme="blue"
-                            helperText="Screenshot m-banking atau foto struk ATM (Maks: 4.5MB)"
+                            helperText="Screenshot m-banking / foto struk ATM format JPG/PNG/WEBP"
                             required={true}
                             onChange={(url: string) => setTransferProofUrl(url)}
                           />
@@ -1903,7 +1903,7 @@ export default function PPDBClient({
                             name="paymentProof"
                             label="Unggah Tangkapan Layar (Screenshot) Bukti QRIS (Wajib)"
                             colorTheme="purple"
-                            helperText="Screenshot status transaksi berhasil dari aplikasi e-wallet / m-banking (Maks: 4.5MB)"
+                            helperText="Screenshot transaksi berhasil format JPG/PNG/WEBP"
                             required={true}
                             onChange={(url: string) => setTransferProofUrl(url)}
                           />
