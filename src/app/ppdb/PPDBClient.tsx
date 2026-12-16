@@ -23,7 +23,6 @@ import {
   Copy,
   Banknote,
   Building,
-  FileText,
   Search,
   Radio,
   Cpu,
@@ -205,7 +204,6 @@ export default function PPDBClient({
 
   // Form States
   const [jalur, setJalur] = useState<'normal' | 'afirmasi' | 'beasiswa'>('normal');
-  const [afirmasiType, setAfirmasiType] = useState<'kip' | 'sktm' | 'both'>('kip');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showPayment, setShowPayment] = useState(false);
   const [paymentSuccess, setPaymentSuccess] = useState(false);
@@ -330,18 +328,13 @@ export default function PPDBClient({
       const docKip = (data.documentKip as string || '').trim();
       const docAfirmasi = (data.documentAfirmasi as string || '').trim();
 
-      if (afirmasiType === 'kip' && !docKip) {
-        warning('Berkas KIP Diperlukan', 'Silakan unggah Berkas / Foto Kartu Indonesia Pintar (KIP) terlebih dahulu.');
+      if (!docKip) {
+        warning('Berkas KIP Diperlukan', 'Silakan unggah Foto/Scan Kartu Indonesia Pintar (KIP/PIP) terlebih dahulu.');
         setIsSubmitting(false);
         return;
       }
-      if (afirmasiType === 'sktm' && !docAfirmasi) {
-        warning('Surat SKTM Diperlukan', 'Silakan unggah Surat Keterangan Tidak Mampu (SKTM) dari pihak berwenang terlebih dahulu.');
-        setIsSubmitting(false);
-        return;
-      }
-      if (afirmasiType === 'both' && !docKip && !docAfirmasi) {
-        warning('Berkas Afirmasi Diperlukan', 'Silakan unggah minimal salah satu berkas afirmasi: Berkas Kartu KIP atau Surat SKTM.');
+      if (!docAfirmasi) {
+        warning('Surat SKTM Diperlukan', 'Silakan unggah Foto/Scan Surat SKTM / PKH dari pihak berwenang terlebih dahulu.');
         setIsSubmitting(false);
         return;
       }
@@ -1381,106 +1374,62 @@ export default function PPDBClient({
                     <div className="flex items-center gap-3 mb-4">
                       <HeartHandshake className="text-emerald-500" size={22} />
                       <div>
-                        <h3 className="font-extrabold text-base">Syarat Khusus: Berkas Afirmasi</h3>
-                        <p className="text-xs text-slate-400">Pilih dokumen yang ingin dilampirkan (Bebas Biaya Formulir)</p>
+                        <h3 className="font-extrabold text-base">Syarat Khusus: Berkas Afirmasi (Wajib Lengkap)</h3>
+                        <p className="text-xs text-slate-400">
+                          Wajib mengisi dan mengunggah Foto Kartu KIP/PIP serta Surat SKTM/PKH (Bebas Biaya Formulir)
+                        </p>
                       </div>
                     </div>
 
-                    {/* Selector Jenis Dokumen */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-5">
-                      <button
-                        type="button"
-                        onClick={() => setAfirmasiType('kip')}
-                        className={`p-3 rounded-xl border text-left font-bold text-xs transition-all duration-150 active:scale-[0.98] select-none cursor-pointer flex items-center gap-2.5 ${
-                          afirmasiType === 'kip' 
-                            ? 'bg-emerald-600 text-white border-emerald-500 shadow-md' 
-                            : 'bg-white/10 border-white/10 text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        <CreditCard size={16} />
-                        <span>Kartu KIP / PIP</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setAfirmasiType('sktm')}
-                        className={`p-3 rounded-xl border text-left font-bold text-xs transition-all duration-150 active:scale-[0.98] select-none cursor-pointer flex items-center gap-2.5 ${
-                          afirmasiType === 'sktm' 
-                            ? 'bg-emerald-600 text-white border-emerald-500 shadow-md' 
-                            : 'bg-white/10 border-white/10 text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        <FileText size={16} />
-                        <span>Surat SKTM / PKH</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setAfirmasiType('both')}
-                        className={`p-3 rounded-xl border text-left font-bold text-xs transition-all duration-150 active:scale-[0.98] select-none cursor-pointer flex items-center gap-2.5 ${
-                          afirmasiType === 'both' 
-                            ? 'bg-emerald-600 text-white border-emerald-500 shadow-md' 
-                            : 'bg-white/10 border-white/10 text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        <CheckCircle2 size={16} />
-                        <span>Keduanya (KIP & SKTM)</span>
-                      </button>
+                    {/* Input Fields untuk KIP (Wajib) */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4 p-4 rounded-2xl bg-black/20 border border-white/10">
+                      <div>
+                        <label className="block text-xs font-semibold uppercase mb-1 font-mono">
+                          Nomor Kartu KIP / PIP <span className="text-red-400">*</span>
+                        </label>
+                        <input
+                          required
+                          type="text"
+                          name="kipNumber"
+                          placeholder="Contoh: KIP-8921820"
+                          className="w-full px-4 py-2.5 rounded-xl border border-white/20 bg-slate-900 text-white text-sm outline-none focus:border-emerald-400"
+                        />
+                      </div>
+                      <div>
+                        <FileUpload
+                          name="documentKip"
+                          label="Unggah Foto/Scan Kartu KIP"
+                          colorTheme="green"
+                          helperText="Khusus Foto/Gambar JPG/PNG/WEBP (Otomatis dikompres)"
+                          required={true}
+                        />
+                      </div>
                     </div>
 
-                    {/* Input Fields untuk KIP */}
-                    {(afirmasiType === 'kip' || afirmasiType === 'both') && (
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4 p-4 rounded-2xl bg-black/20 border border-white/10">
-                        <div>
-                          <label className="block text-xs font-semibold uppercase mb-1 font-mono">
-                            Nomor Kartu KIP / PIP <span className="text-red-400">*</span>
-                          </label>
-                          <input 
-                            required 
-                            type="text" 
-                            name="kipNumber" 
-                            placeholder="Contoh: KIP-8921820"
-                            className="w-full px-4 py-2.5 rounded-xl border border-white/20 bg-slate-900 text-white text-sm outline-none focus:border-emerald-400"
-                          />
-                        </div>
-                        <div>
-                          <FileUpload
-                            name="documentKip"
-                            label="Unggah Foto/Scan Kartu KIP"
-                            colorTheme="green"
-                            helperText="Khusus Foto/Gambar JPG/PNG/WEBP (Otomatis dikompres)"
-                            required={true}
-                          />
-                        </div>
+                    {/* Input Fields untuk SKTM (Wajib) */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-2xl bg-black/20 border border-white/10">
+                      <div>
+                        <label className="block text-xs font-semibold uppercase mb-1 font-mono">
+                          Nomor Surat SKTM / PKH <span className="text-red-400">*</span>
+                        </label>
+                        <input
+                          required
+                          type="text"
+                          name="afirmasiNumber"
+                          placeholder="Nomor surat resmi dari kelurahan"
+                          className="w-full px-4 py-2.5 rounded-xl border border-white/20 bg-slate-900 text-white text-sm outline-none focus:border-emerald-400"
+                        />
                       </div>
-                    )}
-
-                    {/* Input Fields untuk SKTM */}
-                    {(afirmasiType === 'sktm' || afirmasiType === 'both') && (
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-2xl bg-black/20 border border-white/10">
-                        <div>
-                          <label className="block text-xs font-semibold uppercase mb-1 font-mono">
-                            Nomor Surat SKTM / PKH <span className="text-red-400">*</span>
-                          </label>
-                          <input 
-                            required 
-                            type="text" 
-                            name="afirmasiNumber" 
-                            placeholder="Nomor surat resmi dari kelurahan"
-                            className="w-full px-4 py-2.5 rounded-xl border border-white/20 bg-slate-900 text-white text-sm outline-none focus:border-emerald-400"
-                          />
-                        </div>
-                        <div>
-                          <FileUpload
-                            name="documentAfirmasi"
-                            label="Unggah Berkas Surat SKTM"
-                            colorTheme="green"
-                            helperText="Foto/scan SKTM format JPG/PNG/WEBP (Otomatis dikompres)"
-                            required={true}
-                          />
-                        </div>
+                      <div>
+                        <FileUpload
+                          name="documentAfirmasi"
+                          label="Unggah Berkas Surat SKTM"
+                          colorTheme="green"
+                          helperText="Foto/scan SKTM format JPG/PNG/WEBP (Otomatis dikompres)"
+                          required={true}
+                        />
                       </div>
-                    )}
+                    </div>
                   </div>
                 )}
 

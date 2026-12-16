@@ -306,11 +306,11 @@ export default function FileUpload({
 
   return (
     <div className="w-full">
-      <div className="flex items-center justify-between mb-2">
-        <label className="block text-sm font-semibold text-slate-700">
+      <div className="flex flex-col gap-0.5 mb-2">
+        <label className="block text-sm font-semibold text-slate-700 leading-snug">
           {label} {required && <span className="text-red-500">*</span>}
         </label>
-        <span className="text-xs text-slate-400 font-medium">{helperText}</span>
+        <span className="text-[11px] text-slate-500 font-medium leading-snug">{helperText}</span>
       </div>
 
       {/* Hidden inputs */}
