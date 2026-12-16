@@ -13,6 +13,7 @@ import {
   computeAttemptScoreFromQuestions,
   ensureSubjectsCoverExamClasses,
   isGradeLockedByTeacherEdit,
+  isSystemAutoGradeNote,
   syncExamAttemptsBatchToGrades,
   syncSingleStudentExamToGrade,
 } from '@/lib/cbt-grade-sync';
@@ -1828,7 +1829,9 @@ export async function importExamAttemptScoresAction(params: {
 
         const finalNumeric = computeSmartReportScore(assignment, midExam, finalExam);
         const finalGradeLetter = computeGradePredicate(finalNumeric);
-        const notes = `Sinkronisasi Otomatis CBT: ${exam.title} (Skor: ${finalExam})`;
+        const existingNote = (existingGrade?.notes || '').trim();
+        const notes =
+          existingNote && !isSystemAutoGradeNote(existingNote) ? existingNote : '';
 
         if (existingGrade) {
           gradesToUpdate.push({

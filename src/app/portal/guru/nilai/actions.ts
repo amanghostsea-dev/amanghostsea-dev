@@ -411,7 +411,7 @@ export async function updateSingleGrade(
   }
 ) {
   const cookieStore = await cookies();
-  const updaterName = cookieStore.get('auth_name')?.value || 'Guru Pengampu';
+  const updaterName = cookieStore.get('auth_name')?.value || 'Guru Mapel';
 
   try {
     const assignment = clampScore(data.assignment);

@@ -85,73 +85,24 @@ function buildUasGradeSlotValues(params: {
 }
 
 function resolveCrossExamMaxUas(params: {
-  examTitle: string;
   policy: SusulanGradePolicy;
   regulerScore: number | null;
-  susulanScore: number | null;
   effectiveScore: number;
   existing?: { finalExam: number; notes: string | null } | null;
 }): {
   finalUasScore: number;
-  regulerForNote: number | null;
-  susulanForNote: number | null;
-  preservePrevNote: boolean;
 } {
   let finalUasScore = Math.round(params.effectiveScore);
-  let regulerForNote = params.regulerScore;
-  let susulanForNote = params.susulanScore;
-  let preservePrevNote = false;
-
-  // Jika sudah ada nilai UAS hasil sinkron CBT dari paket ujian berbeda (misal paket reguler vs paket susulan terpisah),
-  // pastikan kebijakan MAX selalu mempertahankan nilai tertinggi di kolom UAS (40%).
-  const prevNote = (params.existing?.notes || '').trim();
   const prevScore =
     params.existing && params.existing.finalExam > 0 ? Math.round(params.existing.finalExam) : 0;
-  const isPrevFromDifferentCbtExam =
-    prevNote.startsWith('Sinkronisasi Otomatis CBT:') &&
-    !prevNote.startsWith(`Sinkronisasi Otomatis CBT: ${params.examTitle} (`);
 
-  if (
-    params.policy === 'MAX' &&
-    isPrevFromDifferentCbtExam &&
-    prevScore > 0 &&
-    regulerForNote === null
-  ) {
-    if (prevScore > finalUasScore || (prevScore === finalUasScore && /susulan/i.test(prevNote))) {
-      finalUasScore = prevScore;
-      preservePrevNote = true;
-    } else {
-      const isSusulanExam =
-        susulanForNote !== null || /\bsusulan\b/i.test(params.examTitle);
-      finalUasScore = Math.max(prevScore, finalUasScore);
-      if (isSusulanExam) {
-        regulerForNote = prevScore;
-        susulanForNote = susulanForNote ?? Math.round(params.effectiveScore);
-      }
-    }
+  // Jika sudah ada nilai UAS hasil sinkron CBT dari paket ujian berbeda (misal paket reguler vs susulan terpisah),
+  // pastikan kebijakan MAX selalu mempertahankan nilai tertinggi di kolom UAS (40%).
+  if (params.policy === 'MAX' && prevScore > 0 && params.regulerScore === null) {
+    finalUasScore = Math.max(prevScore, finalUasScore);
   }
 
-  return { finalUasScore, regulerForNote, susulanForNote, preservePrevNote };
-}
-
-function buildSusulanSyncNote(params: {
-  examTitle: string;
-  regulerScore: number | null;
-  susulanScore: number | null;
-  effectiveScore: number;
-  policy: SusulanGradePolicy;
-}): string {
-  if (params.regulerScore !== null && params.susulanScore !== null) {
-    return `Sinkronisasi Otomatis CBT: ${params.examTitle} (Terjadwal: ${Math.round(
-      params.regulerScore
-    )} | Susulan: ${Math.round(params.susulanScore)} → Final (${params.policy}): ${
-      params.effectiveScore
-    })`;
-  }
-  if (params.susulanScore !== null) {
-    return `Sinkronisasi Otomatis CBT: ${params.examTitle} (Susulan Murni: ${params.effectiveScore})`;
-  }
-  return `Sinkronisasi Otomatis CBT: ${params.examTitle} (Skor: ${params.effectiveScore})`;
+  return { finalUasScore };
 }
 
 async function findExistingStudentGrade(params: {
@@ -269,10 +220,8 @@ async function syncSingleStudentExamInternal(params: {
   });
 
   const resolved = resolveCrossExamMaxUas({
-    examTitle: params.exam.title,
     policy,
     regulerScore: regulerAttempt?.score ?? null,
-    susulanScore: susulanAttempt?.score ?? null,
     effectiveScore,
     existing: existingGrade,
   });
@@ -286,16 +235,8 @@ async function syncSingleStudentExamInternal(params: {
     existing: existingGrade,
   });
 
-  const notes =
-    resolved.preservePrevNote && existingGrade?.notes
-      ? existingGrade.notes
-      : buildSusulanSyncNote({
-          examTitle: params.exam.title,
-          regulerScore: resolved.regulerForNote,
-          susulanScore: resolved.susulanForNote,
-          effectiveScore: resolved.finalUasScore,
-          policy,
-        });
+  const existingNote = (existingGrade?.notes || '').trim();
+  const preservedNotes = existingNote && !isSystemAutoGradeNote(existingNote) ? existingNote : '';
 
   const updater = params.updatedByLabel || 'Sistem CBT Otomatis';
   const resolvedNis =
@@ -312,7 +253,7 @@ async function syncSingleStudentExamInternal(params: {
         midExam: slots.midExam,
         finalExam: slots.finalExam,
         finalGrade: slots.finalGrade,
-        notes,
+        notes: preservedNotes,
         updatedBy: updater,
         updatedAt: new Date(),
       },
@@ -329,7 +270,7 @@ async function syncSingleStudentExamInternal(params: {
         midExam: slots.midExam,
         finalExam: slots.finalExam,
         finalGrade: slots.finalGrade,
-        notes,
+        notes: '',
         updatedBy: updater,
       },
     });
@@ -412,10 +353,8 @@ export async function syncExamAttemptsBatchToGrades(params: {
     });
 
     const resolved = resolveCrossExamMaxUas({
-      examTitle: params.exam.title,
       policy: activePolicy,
       regulerScore: regulerAttempt?.score ?? null,
-      susulanScore: susulanAttempt?.score ?? null,
       effectiveScore,
       existing: existingGrade,
     });
@@ -430,16 +369,8 @@ export async function syncExamAttemptsBatchToGrades(params: {
       existing: existingGrade,
     });
 
-    const notes =
-      resolved.preservePrevNote && existingGrade?.notes
-        ? existingGrade.notes
-        : buildSusulanSyncNote({
-            examTitle: params.exam.title,
-            regulerScore: resolved.regulerForNote,
-            susulanScore: resolved.susulanForNote,
-            effectiveScore: resolved.finalUasScore,
-            policy: activePolicy,
-          });
+    const existingNote = (existingGrade?.notes || '').trim();
+    const preservedNotes = existingNote && !isSystemAutoGradeNote(existingNote) ? existingNote : '';
 
     if (existingGrade) {
       await prisma.studentGrade.update({
@@ -449,7 +380,7 @@ export async function syncExamAttemptsBatchToGrades(params: {
           midExam: slots.midExam,
           finalExam: slots.finalExam,
           finalGrade: slots.finalGrade,
-          notes,
+          notes: preservedNotes,
           studentClass,
           studentNis: representative.studentNis || existingGrade.studentNis,
           updatedBy: updater,
@@ -467,7 +398,7 @@ export async function syncExamAttemptsBatchToGrades(params: {
           midExam: slots.midExam,
           finalExam: slots.finalExam,
           finalGrade: slots.finalGrade,
-          notes,
+          notes: '',
           updatedBy: updater,
         },
       });
@@ -482,6 +413,27 @@ export async function syncExamAttemptsBatchToGrades(params: {
 export const MANUAL_GRADE_NOTE_PREFIX = 'Penyesuaian Manual Guru';
 const SYSTEM_GRADE_UPDATER_RE =
   /^(Sistem CBT|Sinkron CBT|E-Raport Sync|Auto-Repair|Auto-Sync|CBT Sync|Guru Pengampu)/i;
+
+const SYSTEM_AUTO_NOTE_PREFIXES = [
+  'Sinkronisasi Otomatis CBT:',
+  'Penyesuaian Manual Guru',
+  'Penyesuaian Baseline CBT',
+  'Menunggu penilaian guru pengampu',
+  'Mata pelajaran baru ditambahkan',
+  'Mata pelajaran ditambahkan secara kolektif',
+];
+
+/**
+ * Menentukan apakah isi kolom notes merupakan teks otomatis bawaan sistem
+ * (bukan catatan internal manual yang diketik oleh guru).
+ */
+export function isSystemAutoGradeNote(rawNotes?: string | null): boolean {
+  const trimmed = (rawNotes || '').trim();
+  if (!trimmed) return false;
+  return SYSTEM_AUTO_NOTE_PREFIXES.some((prefix) =>
+    trimmed.toLowerCase().startsWith(prefix.toLowerCase())
+  );
+}
 
 export function extractCbtSyncedScoreFromNotes(notes?: string | null): number | null {
   const raw = (notes || '').trim();
@@ -500,27 +452,17 @@ export function extractCbtSyncedScoreFromNotes(notes?: string | null): number | 
 }
 
 /**
- * Mengubah catatan otomatis CBT atau catatan kosong menjadi penanda manual saat guru/admin
- * menyimpan nilai UAS > 0 secara langsung, sehingga tidak tertimpa balik oleh sinkronisasi CBT.
+ * Menjaga agar kolom catatan internal guru murni opsional dan tetap kosong bila guru tidak mengetiknya,
+ * sekaligus membersihkan sisa teks otomatis sistem yang lama.
  */
 export function normalizeNotesOnManualTeacherSave(
   rawNotes: string | null | undefined,
-  savedFinalExam: number
+  _savedFinalExam: number
 ): string {
+  void _savedFinalExam;
   const trimmed = (rawNotes || '').trim();
-  if (trimmed.startsWith(MANUAL_GRADE_NOTE_PREFIX)) return trimmed;
-  if (trimmed.startsWith('Sinkronisasi Otomatis CBT:')) {
-    const synced = extractCbtSyncedScoreFromNotes(trimmed);
-    if (synced !== null && Math.round(savedFinalExam) !== synced) {
-      return `${MANUAL_GRADE_NOTE_PREFIX} (Skor CBT awal: ${synced})`;
-    }
-    return trimmed;
-  }
-  if (
-    Math.round(savedFinalExam) > 0 &&
-    (!trimmed || trimmed.startsWith('Menunggu penilaian guru pengampu'))
-  ) {
-    return `${MANUAL_GRADE_NOTE_PREFIX} (UAS: ${Math.round(savedFinalExam)})`;
+  if (!trimmed || isSystemAutoGradeNote(trimmed)) {
+    return '';
   }
   return trimmed;
 }

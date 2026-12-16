@@ -236,7 +236,7 @@ export async function ensureDefaultSubjectsAndGrades(
               midExam: 0,
               finalExam: 0,
               finalGrade: '-',
-              notes: 'Menunggu penilaian guru pengampu.',
+              notes: '',
               updatedBy: subj.teacherName || 'Guru Pengampu',
             },
           });
