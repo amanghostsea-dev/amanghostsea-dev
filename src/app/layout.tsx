@@ -27,6 +27,14 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   title: "SMK Garuda Mahadhika - Pusat Keunggulan Vokasi Digital",
   description: "Portal Resmi dan Penerimaan Peserta Didik Baru (PPDB) SMK Garuda Mahadhika",
+  icons: {
+    icon: [
+      { url: "/api/favicon", type: "image/png" },
+      { url: "/favicon.ico" },
+    ],
+    shortcut: "/api/favicon",
+    apple: "/api/favicon",
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
