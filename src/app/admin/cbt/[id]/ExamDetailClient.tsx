@@ -503,7 +503,7 @@ export default function ExamDetailClient({
       } catch {}
     };
 
-    const pollInterval = setInterval(syncWithProctor, 15000);
+    const pollInterval = setInterval(syncWithProctor, 30000);
     return () => clearInterval(pollInterval);
   }, [exam.id, examStatus, examToken]);
 

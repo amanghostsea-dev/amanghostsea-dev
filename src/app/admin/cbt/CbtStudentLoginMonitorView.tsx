@@ -119,13 +119,23 @@ export default function CbtStudentLoginMonitorView({
     }
   }, [onActiveLoginCountChange]);
 
-  // Initial fetch and auto-refresh polling every 10 seconds
+  // Initial fetch and auto-refresh polling every 30s only when tab is visible
   useEffect(() => {
     fetchLogins(false);
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       fetchLogins(true);
-    }, 10000);
-    return () => clearInterval(interval);
+    }, 30000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        fetchLogins(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [fetchLogins]);
 
   // Eksekusi Reset Sesi Login Siswa

@@ -468,7 +468,7 @@ export default function ERaportClient({
     }
   };
 
-  // Segarkan otomatis nilai mapel dari DB saat tab E-Raport kembali aktif & polling ringan tiap 15 detik di Tab Leger/Cetak
+  // Segarkan otomatis nilai mapel dari DB hanya saat tab E-Raport kembali aktif (hemat Fast Origin Transfer Vercel)
   useEffect(() => {
     const syncIfDue = (minGapMs: number) => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
@@ -479,19 +479,13 @@ export default function ERaportClient({
       void reloadActiveClassData(selectedClass, selectedYear, selectedSemester, true);
     };
 
-    const onVisible = () => syncIfDue(4000);
+    const onVisible = () => syncIfDue(60000);
     document.addEventListener('visibilitychange', onVisible);
-
-    const intervalId =
-      activeTab === 'leger' || activeTab === 'cetak'
-        ? setInterval(() => syncIfDue(14000), 15000)
-        : null;
 
     return () => {
       document.removeEventListener('visibilitychange', onVisible);
-      if (intervalId) clearInterval(intervalId);
     };
-  }, [selectedClass, selectedYear, selectedSemester, activeTab, isPending, isLoadingClass]);
+  }, [selectedClass, selectedYear, selectedSemester, isPending, isLoadingClass]);
 
   const navigateWithParams = async (
     nextClass: string,
@@ -848,7 +842,7 @@ export default function ERaportClient({
     setActiveTab(nextTab);
     if ((nextTab === 'leger' || nextTab === 'cetak') && selectedClass && !isPending && !isLoadingClass) {
       const now = Date.now();
-      if (now - lastAutoSyncAtRef.current >= 3000) {
+      if (now - lastAutoSyncAtRef.current >= 15000) {
         lastAutoSyncAtRef.current = now;
         void reloadActiveClassData(selectedClass, selectedYear, selectedSemester, true);
       }

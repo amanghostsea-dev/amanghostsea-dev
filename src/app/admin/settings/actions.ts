@@ -16,11 +16,12 @@ import {
   getPPDBPaymentConfig as libGetPPDBPaymentConfig,
   getKopSuratConfig as libGetKopSuratConfig
 } from '@/lib/settings';
+import { offloadWebSettingsImages } from '@/lib/web-image-storage';
 
 export async function saveWebSettings(data: any) {
   try {
     const existing = (await getWebSettings()) || {};
-    const merged = { ...existing, ...data };
+    const merged = await offloadWebSettingsImages({ ...existing, ...data });
     const value = JSON.stringify(merged);
     await prisma.setting.upsert({
       where: { key: 'webSettings' },
@@ -61,7 +62,7 @@ export async function getKopSuratConfig(): Promise<KopSuratConfig> {
 export async function saveKopSuratConfig(kopSurat: KopSuratConfig) {
   try {
     const existing = (await getWebSettings()) || {};
-    const merged = { ...existing, kopSurat };
+    const merged = await offloadWebSettingsImages({ ...existing, kopSurat });
     const value = JSON.stringify(merged);
     await prisma.setting.upsert({
       where: { key: 'webSettings' },

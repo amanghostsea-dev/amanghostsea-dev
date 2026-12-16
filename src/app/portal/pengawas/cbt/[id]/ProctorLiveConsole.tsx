@@ -338,7 +338,7 @@ export default function ProctorLiveConsole({
 
     const timer = setInterval(() => {
       refreshAttemptsLive();
-    }, 10000);
+    }, 20000);
     return () => clearInterval(timer);
   }, [examStatus, refreshAttemptsLive]);
 

@@ -244,29 +244,6 @@ export default function GuruNilaiClient({
     }
   }, [initialGrades, initialCompetencyConfig, activeSubject?.id]);
 
-  // Preload 1-2 mapel berikutnya di background agar pindah mapel terasa instan
-  useEffect(() => {
-    if (!activeSubject?.id || subjects.length <= 1) return;
-    const idx = subjects.findIndex((s) => s.id === activeSubject.id);
-    const nextCandidates = [subjects[idx + 1], subjects[idx + 2]].filter(Boolean);
-    const timer = setTimeout(() => {
-      nextCandidates.forEach(async (cand) => {
-        if (!cand || gradesCacheRef.current[cand.id]) return;
-        const res = await getSubjectGradesFast(cand.id);
-        if (res?.success && res.grades && !gradesCacheRef.current[cand.id]) {
-          const loaded = res.grades as GradeRecord[];
-          gradesCacheRef.current[cand.id] = loaded;
-          baselineGradesCacheRef.current[cand.id] = loaded;
-          if (res.competencyConfig) {
-            compCacheRef.current[cand.id] = res.competencyConfig;
-            baselineCompCacheRef.current[cand.id] = res.competencyConfig;
-          }
-        }
-      });
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [activeSubject?.id, subjects]);
-
   const showNotify = (type: 'success' | 'error', message: string) => {
     setNotification({ type, message });
     setTimeout(() => setNotification(null), 4000);

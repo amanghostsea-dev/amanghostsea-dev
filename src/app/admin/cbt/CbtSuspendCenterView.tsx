@@ -91,12 +91,22 @@ export default function CbtSuspendCenterView({
     }
   }, []);
 
-  // Polling data secara realtime tiap 10 detik agar pemantauan otomatis & up-to-date
+  // Polling tiap 30 detik hanya saat tab terlihat + refresh saat tab dibuka kembali
   useEffect(() => {
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       fetchSuspendedStudents(true);
-    }, 10000);
-    return () => clearInterval(interval);
+    }, 30000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        fetchSuspendedStudents(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [fetchSuspendedStudents]);
 
   // Eksekusi Buka Suspend Per Siswa (dipanggil dari Modern Modal)
