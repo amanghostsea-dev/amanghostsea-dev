@@ -38,25 +38,49 @@ async function resolveFastGradesForSubject(
     prisma.setting.findUnique({ where: { key: compKey } }),
   ]);
 
+  const studentById = new Map(allStudents.map((st) => [st.id, st]));
   const studentByName = new Map(
     allStudents.map((st) => [st.name.trim().toLowerCase(), st])
   );
-  const existingByName = new Map(
-    existingSubjectGrades.map((g) => [g.studentName.trim().toLowerCase(), g])
-  );
+  const studentByNis = new Map<string, (typeof allStudents)[number]>();
+  for (const st of allStudents) {
+    if (st.nisn && st.nisn.trim()) studentByNis.set(st.nisn.trim().toLowerCase(), st);
+    if (st.username && st.username.trim()) studentByNis.set(st.username.trim().toLowerCase(), st);
+  }
+
+  const findGradeForStudent = (
+    list: typeof existingSubjectGrades,
+    st: (typeof allStudents)[number]
+  ) => {
+    const stNameLower = st.name.trim().toLowerCase();
+    const stNisLower = (st.nisn || st.username || '').trim().toLowerCase();
+    return list.find(
+      (g) =>
+        (g.studentId && g.studentId === st.id) ||
+        (stNisLower && g.studentNis && g.studentNis.trim().toLowerCase() === stNisLower) ||
+        g.studentName.trim().toLowerCase() === stNameLower
+    );
+  };
+
+  const findStudentForGrade = (g: (typeof existingSubjectGrades)[number]) => {
+    if (g.studentId && studentById.has(g.studentId)) return studentById.get(g.studentId);
+    if (g.studentNis) {
+      const byNis = studentByNis.get(g.studentNis.trim().toLowerCase());
+      if (byNis) return byNis;
+    }
+    return studentByName.get(g.studentName.trim().toLowerCase());
+  };
 
   // Filter siswa yang berada di kelas target DAN agamanya sesuai mapel tanpa N+1 query
   const targetStudents = allStudents.filter((st) => {
-    const sClass =
-      st.studentClass ||
-      existingByName.get(st.name.trim().toLowerCase())?.studentClass ||
-      '';
+    const existingGrade = findGradeForStudent(existingSubjectGrades, st);
+    const sClass = st.studentClass || existingGrade?.studentClass || '';
     if (sClass && !isClassTargetMatch(activeSubject.classTarget, sClass)) return false;
     return isSubjectMatchingStudentReligion(activeSubject, st.religion);
   });
 
   const missingRowsToCreate = targetStudents
-    .filter((st) => !existingByName.has(st.name.trim().toLowerCase()))
+    .filter((st) => !findGradeForStudent(existingSubjectGrades, st))
     .map((st) => ({
       subjectId: activeSubject.id,
       studentId: st.id,
@@ -83,10 +107,10 @@ async function resolveFastGradesForSubject(
     });
   }
 
-  // Ambil data nilai HANYA untuk siswa aktif ber-role Siswa di kelas & agama terkait (cocok nama & bukan baris CSV yatim)
+  // Ambil data nilai HANYA untuk siswa aktif ber-role Siswa di kelas & agama terkait (selaras dengan lookup E-Raport)
   const filteredGrades = allGrades.filter((g) => {
     if (isCorruptedStudentName(g.studentName)) return false;
-    const matchedStudent = studentByName.get(g.studentName.trim().toLowerCase());
+    const matchedStudent = findStudentForGrade(g);
     if (!matchedStudent) return false;
     const effectiveClass = matchedStudent.studentClass || g.studentClass;
     if (!isClassTargetMatch(activeSubject.classTarget, effectiveClass)) return false;

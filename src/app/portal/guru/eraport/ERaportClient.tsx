@@ -468,22 +468,27 @@ export default function ERaportClient({
     }
   };
 
-  // Segarkan otomatis nilai mapel dari DB hanya saat tab E-Raport kembali aktif (hemat Fast Origin Transfer Vercel)
+  const syncClassDataIfDue = async (minGapMs: number) => {
+    if (!selectedClass || isPending || isLoadingClass) return;
+    const now = Date.now();
+    if (now - lastAutoSyncAtRef.current < minGapMs) return;
+    lastAutoSyncAtRef.current = now;
+    await reloadActiveClassData(selectedClass, selectedYear, selectedSemester, true);
+  };
+
+  // Segarkan otomatis nilai mapel dari DB saat Wali Kelas kembali ke tab/jendela E-Raport (jeda 8 detik agar tetap hemat Fast Origin Transfer)
   useEffect(() => {
-    const syncIfDue = (minGapMs: number) => {
+    const onVisibleOrFocus = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-      if (!selectedClass || isPending || isLoadingClass) return;
-      const now = Date.now();
-      if (now - lastAutoSyncAtRef.current < minGapMs) return;
-      lastAutoSyncAtRef.current = now;
-      void reloadActiveClassData(selectedClass, selectedYear, selectedSemester, true);
+      void syncClassDataIfDue(8000);
     };
 
-    const onVisible = () => syncIfDue(60000);
-    document.addEventListener('visibilitychange', onVisible);
+    document.addEventListener('visibilitychange', onVisibleOrFocus);
+    window.addEventListener('focus', onVisibleOrFocus);
 
     return () => {
-      document.removeEventListener('visibilitychange', onVisible);
+      document.removeEventListener('visibilitychange', onVisibleOrFocus);
+      window.removeEventListener('focus', onVisibleOrFocus);
     };
   }, [selectedClass, selectedYear, selectedSemester, isPending, isLoadingClass]);
 
@@ -840,12 +845,8 @@ export default function ERaportClient({
 
   const handleTabSwitch = (nextTab: typeof activeTab) => {
     setActiveTab(nextTab);
-    if ((nextTab === 'leger' || nextTab === 'cetak') && selectedClass && !isPending && !isLoadingClass) {
-      const now = Date.now();
-      if (now - lastAutoSyncAtRef.current >= 15000) {
-        lastAutoSyncAtRef.current = now;
-        void reloadActiveClassData(selectedClass, selectedYear, selectedSemester, true);
-      }
+    if (nextTab === 'leger' || nextTab === 'input' || nextTab === 'cetak') {
+      void syncClassDataIfDue(5000);
     }
   };
 

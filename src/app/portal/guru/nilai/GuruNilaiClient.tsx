@@ -172,7 +172,7 @@ export default function GuruNilaiClient({
     | { kind: 'reset-row-task-mid'; row: GradeRecord }
     | { kind: 'sync-cbt-uas' }
   >(null);
-  const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [notification, setNotification] = useState<{ type: 'success' | 'error' | 'warning'; message: string } | null>(null);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [restoringHistoryId, setRestoringHistoryId] = useState<string | null>(null);
@@ -193,6 +193,7 @@ export default function GuruNilaiClient({
   );
   const dirtySubjectIdsRef = useRef<Set<string>>(new Set());
   const latestRequestRef = useRef<number>(0);
+  const lastAutoSyncAtRef = useRef<number>(0);
 
   // Sinkronkan state saat props server berubah (sesuai aturan React 19 tanpa cascading effect)
   const [syncedServerKey, setSyncedServerKey] = useState(
@@ -244,9 +245,9 @@ export default function GuruNilaiClient({
     }
   }, [initialGrades, initialCompetencyConfig, activeSubject?.id]);
 
-  const showNotify = (type: 'success' | 'error', message: string) => {
+  const showNotify = (type: 'success' | 'error' | 'warning', message: string) => {
     setNotification({ type, message });
-    setTimeout(() => setNotification(null), 4000);
+    setTimeout(() => setNotification(null), type === 'warning' ? 6000 : 4000);
   };
 
   const currentSubject = subjects.find((s) => s.id === selectedSubjectId) || activeSubject;
@@ -265,8 +266,8 @@ export default function GuruNilaiClient({
       if (dirtyRows.length > 0 || isTpListDirty) {
         dirtySubjectIdsRef.current.add(loadedSubjectId);
         showNotify(
-          'success',
-          'Draft mapel sebelumnya disimpan sementara di sesi. Kembali ke mapel tersebut lalu klik Simpan untuk menyimpan permanen.'
+          'warning',
+          'Perubahan mapel sebelumnya baru tersimpan di browser dan BELUM masuk ke Database / Leger Wali Kelas! Kembali ke mapel tersebut lalu klik Simpan Perubahan.'
         );
       }
     }
@@ -670,10 +671,10 @@ export default function GuruNilaiClient({
     }
   }, [loadedSubjectId, hasUnsavedChanges]);
 
-  // Segarkan otomatis dari DB saat tab dibuka kembali hanya jika benar-benar tidak ada draft & tidak sedang fokus mengetik
+  // Segarkan otomatis dari DB saat tab/jendela dibuka kembali (jeda 8 detik) hanya jika benar-benar tidak ada draft & tidak sedang fokus mengetik
   useEffect(() => {
     const activeSubId = currentSubject?.id;
-    const handleVisibility = async () => {
+    const handleVisibilityOrFocus = async () => {
       if (document.visibilityState !== 'visible') return;
       if (
         !activeSubId ||
@@ -688,6 +689,9 @@ export default function GuruNilaiClient({
       }
       const activeTag = document.activeElement?.tagName;
       if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+      const now = Date.now();
+      if (now - lastAutoSyncAtRef.current < 8000) return;
+      lastAutoSyncAtRef.current = now;
       try {
         const res = await getSubjectGradesFast(activeSubId);
         if (res?.success && res.grades) {
@@ -696,11 +700,21 @@ export default function GuruNilaiClient({
           setBaselineGrades(fresh);
           gradesCacheRef.current[activeSubId] = fresh;
           baselineGradesCacheRef.current[activeSubId] = fresh;
+          if (res.competencyConfig) {
+            setCompConfig(res.competencyConfig);
+            setBaselineCompConfig(res.competencyConfig);
+            compCacheRef.current[activeSubId] = res.competencyConfig;
+            baselineCompCacheRef.current[activeSubId] = res.competencyConfig;
+          }
         }
       } catch {}
     };
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+    };
   }, [currentSubject?.id, hasUnsavedChanges, isSaving, isResetting, rowSavingId, isSubjectTransitioning]);
 
   const handleSaveAll = async () => {
@@ -971,6 +985,8 @@ export default function GuruNilaiClient({
           className={`p-4 rounded-2xl flex items-center gap-3 text-sm font-semibold shadow-lg transition-all animate-in fade-in slide-in-from-top-4 ${
             notification.type === 'success'
               ? 'bg-emerald-500 text-white shadow-emerald-500/20'
+              : notification.type === 'warning'
+              ? 'bg-amber-500 text-white shadow-amber-500/20'
               : 'bg-rose-500 text-white shadow-rose-500/20'
           }`}
         >
