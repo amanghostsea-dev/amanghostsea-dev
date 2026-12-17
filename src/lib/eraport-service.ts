@@ -115,6 +115,7 @@ export async function saveClassPrintConfigToDb(
       input.showDigitalStampAndSign !== undefined
         ? input.showDigitalStampAndSign
         : current.showDigitalStampAndSign,
+    showAverage: input.showAverage !== undefined ? input.showAverage : current.showAverage,
   });
 
   if (clean) {

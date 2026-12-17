@@ -571,19 +571,30 @@ export default function ERaportDocumentView({
                 ))
               )}
 
-              {/* Baris Rata-Rata & Peringkat HANYA ditampilkan pada mode Hybrid */}
-              {isHybridMode && (
+              {/* Baris Nilai Rata-Rata Keseluruhan & Jumlah Nilai */}
+              {resolvedPrint.showAverage && (
                 <tr className="bg-slate-100 font-bold text-black">
-                  <td colSpan={3} className="border border-black py-2 px-3 text-right">
+                  <td
+                    colSpan={isHybridMode ? 3 : 2}
+                    className="border border-black py-2 px-3 text-right"
+                  >
                     Nilai Rata-Rata Keseluruhan
                   </td>
                   <td className="border border-black py-2 px-1.5 text-center font-mono text-xs">
-                    {student.totalEvaluated > 0 ? student.averageScore : '-'}
+                    {student.totalEvaluated > 0 ? student.averageScore.toFixed(1) : '-'}
                   </td>
-                  <td colSpan={2} className="border border-black py-2 px-2.5 text-[11px]">
-                    {canShowRank ? (
+                  <td
+                    colSpan={isHybridMode ? 2 : 1}
+                    className="border border-black py-2 px-2.5 text-[11px]"
+                  >
+                    {isHybridMode && canShowRank ? (
                       <span>
                         Peringkat Kelas: <strong className="underline">{rankDisplayText}</strong> •{' '}
+                      </span>
+                    ) : null}
+                    {student.totalEvaluated > 0 ? (
+                      <span>
+                        Jumlah Nilai: <strong className="font-mono">{student.totalScore}</strong> •{' '}
                       </span>
                     ) : null}
                     Ketuntasan: {student.passedCount} / {student.totalEvaluated} Mapel Dinilai

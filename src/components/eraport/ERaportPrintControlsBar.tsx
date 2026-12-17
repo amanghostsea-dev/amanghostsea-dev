@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { FileText, Maximize2, ShieldCheck, Sparkles } from 'lucide-react';
+import { Calculator, FileText, Maximize2, ShieldCheck, Sparkles } from 'lucide-react';
 import {
   EReportPaperSize,
   EReportPrintConfig,
@@ -155,6 +155,22 @@ export default function ERaportPrintControlsBar({
         >
           <ShieldCheck size={12} />
           <span>{config.showDigitalStampAndSign ? 'TTD Digital: ON' : 'TTD Basah (Polos)'}</span>
+        </button>
+
+        {/* 5. Tampilkan Nilai Rata-Rata di Rapor */}
+        <button
+          type="button"
+          disabled={isSaving}
+          onClick={() => patch({ showAverage: !config.showAverage })}
+          title="Tampilkan atau sembunyikan baris Nilai Rata-Rata Keseluruhan dan Jumlah Nilai pada cetakan rapor"
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition cursor-pointer disabled:opacity-60 ${
+            config.showAverage
+              ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200'
+              : 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+          }`}
+        >
+          <Calculator size={12} />
+          <span>{config.showAverage ? 'Rata-Rata: ON' : 'Rata-Rata: OFF'}</span>
         </button>
       </div>
 

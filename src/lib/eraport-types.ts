@@ -190,6 +190,7 @@ export interface EReportPrintConfig {
   marginPreset: EReportPrintMargin;
   density: EReportPrintDensity;
   showDigitalStampAndSign: boolean;
+  showAverage: boolean;
 }
 
 export const DEFAULT_ERAPORT_PRINT_CONFIG: EReportPrintConfig = {
@@ -197,6 +198,7 @@ export const DEFAULT_ERAPORT_PRINT_CONFIG: EReportPrintConfig = {
   marginPreset: 'standard',
   density: 'normal',
   showDigitalStampAndSign: true,
+  showAverage: true,
 };
 
 export const EREPORT_PAPER_SPECS: Record<
@@ -278,6 +280,7 @@ export function normalizePrintConfig(input: unknown): EReportPrintConfig {
     marginPreset,
     density,
     showDigitalStampAndSign: raw.showDigitalStampAndSign !== false,
+    showAverage: raw.showAverage !== false,
   };
 }
 
